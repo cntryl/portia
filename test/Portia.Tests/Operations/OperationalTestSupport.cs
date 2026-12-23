@@ -63,6 +63,8 @@ sealed class MemoryOperationalStore : IOperationalStore, IOperationalReactionChe
         ? JsonSerializer.Deserialize(bytes, FitzJsonContext.Default.OperationalProcessorState)
         : null;
 
+    internal int Writes { get; private set; }
+
     bool Exchange(OperationalProcessorState replacement, long expectedRevision, Guid expectedOwner)
     {
         lock (_documents)
@@ -76,6 +78,7 @@ sealed class MemoryOperationalStore : IOperationalStore, IOperationalReactionChe
                 return false;
 
             Assert.Equal(expectedRevision + 1, replacement.Revision);
+            Writes++;
             _documents[replacement.Target] = JsonSerializer.SerializeToUtf8Bytes(replacement,
                 FitzJsonContext.Default.OperationalProcessorState);
             return true;

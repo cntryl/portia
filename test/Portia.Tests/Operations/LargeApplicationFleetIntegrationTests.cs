@@ -16,8 +16,13 @@ public sealed class LargeApplicationFleetIntegrationTests
     const int Arrivals = 5;
 
     /// <summary>Workers catch up on existing history and keep advancing without running out of memory.</summary>
-    [Fact]
-    public async Task ShouldCatchUpAndKeepAdvancingGivenLargeApplicationOnConstrainedWorkers()
+    [Theory]
+    [InlineData(LargeApplication.ProjectionCount, LargeApplication.ReactorCount, 3)]
+    public async Task ShouldCatchUpAndKeepAdvancingGivenLargeApplicationOnConstrainedWorkers(
+        int projectionCount,
+        int reactorCount,
+        int workerCount
+    )
     {
         // Arrange
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -26,7 +31,7 @@ public sealed class LargeApplicationFleetIntegrationTests
         var output = TestContext.Current.TestOutputHelper!;
         var name = "portia-large-" + Guid.NewGuid().ToString("N");
         var (fitz, cassie) = (name + "-fitz", name + "-cassie");
-        var workers = Enumerable.Range(1, 3).Select(index => $"{name}-worker{index}").ToArray();
+        var workers = Enumerable.Range(1, workerCount).Select(index => $"{name}-worker{index}").ToArray();
         var binaries = Path.GetFullPath("../../../../../test/Portia.Operations.TestWorker/bin/" +
             $"{new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name}/net11.0", AppContext.BaseDirectory);
         var containers = new List<string>();
@@ -63,7 +68,8 @@ public sealed class LargeApplicationFleetIntegrationTests
                 _ = await DockerAsync("create", "--name", worker, "--network", name, "--cpus", "0.5",
                     "--memory", "512m", "--memory-swap", "512m", "--init",
                     "--mount", $"type=bind,source={binaries},target=/app,readonly", WorkerImage,
-                    "dotnet", "/app/Portia.Operations.TestWorker.dll", "large-fleet", worker);
+                    "dotnet", "/app/Portia.Operations.TestWorker.dll", "large-fleet", worker,
+                    projectionCount.ToString(CultureInfo.InvariantCulture), reactorCount.ToString(CultureInfo.InvariantCulture));
             }
 
             // Act
@@ -95,8 +101,8 @@ public sealed class LargeApplicationFleetIntegrationTests
             {
                 var tails = await Task.WhenAll(Enumerable.Range(0, LargeApplication.AreaCount)
                     .Select(area => events.GetTailCursorAsync(LargeApplication.Area(area), ct).AsTask()));
-                var reactors = Enumerable.Range(0, LargeApplication.ReactorCount).ToHashSet();
-                var projections = Enumerable.Range(0, LargeApplication.ProjectionCount).ToHashSet();
+                var reactors = Enumerable.Range(0, reactorCount).ToHashSet();
+                var projections = Enumerable.Range(0, projectionCount).ToHashSet();
                 await using var connection = await models.OpenConnectionAsync(ct);
 
                 while (reactors.Count + projections.Count > 0)

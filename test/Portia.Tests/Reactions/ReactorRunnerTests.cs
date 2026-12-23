@@ -431,8 +431,64 @@ public sealed class ReactorRunnerTests
         return store;
     }
 
+    /// <summary>Startup, ordinary idle passes and takeover only read the stored cursor.</summary>
+    [Fact]
+    public async Task ShouldSaveOnceGivenOneSuccessfulBatchAndIdleSuccessor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var checkpoints = new RecordingCheckpointStore();
+        var identity = new CheckpointIdentity("standalone", Source);
+        var handler = new RecordingSingleReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, identity.ComponentName);
+        var events = await StoreValuesAsync(1, 2, 3, 4, 5);
+
+        // Act
+        var startup = await checkpoints.LoadAsync(identity, ct);
+        var committed = await new ReactorRunner(events).RunAsync(reactor, startup, ct: ct);
+        var progress = await checkpoints.LoadAsync(identity, ct);
+        var resumed = await new ReactorRunner(events).RunAsync(reactor, progress, ct: ct);
+
+        // Assert
+        Assert.Equal(ProjectionCheckpoint.Start, startup);
+        Assert.Equal(committed, resumed);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL], handler.AggregateVersions);
+        Assert.Equal(committed.Cursor.ToString(), Assert.Single(checkpoints.SavedCursors));
+    }
+
+    /// <summary>A lost reply requires reloading the saved cursor before another invocation.</summary>
+    [Fact]
+    public async Task ShouldResumeAtCommittedCursorGivenLostSaveResponse()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await StoreValuesAsync(1, 2);
+        var checkpoints = new RecordingCheckpointStore { LoseReply = true };
+        var handler = new RecordingSingleReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "lost-reply");
+        var runner = new ReactorRunner(events);
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var saved = await checkpoints.LoadAsync(identity, ct);
+        var resumed = await runner.RunAsync(reactor, saved, ct: ct);
+
+        // Assert
+        var diagnostic = Assert.IsType<ProcessorFailureException>(failure);
+        Assert.Equal(ProcessorFailureStage.Committing, diagnostic.Stage);
+        Assert.IsType<IOException>(diagnostic.InnerException);
+        Assert.True(diagnostic.CommitOutcomeUnknown);
+        Assert.Equal(await events.CursorAfterAsync(Source, 2), saved.Cursor);
+        Assert.Equal(saved, resumed);
+        Assert.Equal([1UL, 2UL], handler.AggregateVersions);
+        Assert.Single(checkpoints.SavedCursors);
+    }
+
     sealed class RecordingCheckpointStore : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
     {
+        internal bool LoseReply { get; init; }
         ProjectionCheckpoint _checkpoint;
 
         public List<string> SavedCursors { get; } = [];
@@ -468,7 +524,9 @@ public sealed class ReactorRunnerTests
 
             _checkpoint = checkpoint;
             SavedCursors.Add(checkpoint.Cursor.ToString());
-            return ValueTask.CompletedTask;
+            return LoseReply
+                ? ValueTask.FromException(new IOException("reply lost"))
+                : ValueTask.CompletedTask;
         }
     }
 

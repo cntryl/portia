@@ -13,6 +13,31 @@ public sealed class OperationalReactorBatchingTests
     readonly BatchedControl _control = new();
     readonly MemoryOperationalStore _journal = new();
 
+    /// <summary>Measures committed state transitions through idle, success and reassignment.</summary>
+    [Fact]
+    public async Task ShouldMeasureCheckpointCostGivenWorkAndReassignment()
+    {
+        // Arrange
+        var session = await AcquireAsync();
+        var startup = _journal.Writes;
+
+        // Act
+        _ = await DrainAsync(session);
+        var idle = _journal.Writes;
+        await AppendAsync(1, 5);
+        _ = await DrainAsync(session);
+        var committed = _journal.Writes;
+        var successor = await AcquireAsync();
+        var checkpoint = await DrainAsync(successor);
+
+        // Assert
+        Assert.Equal(await TailAsync(), checkpoint);
+        Assert.Equal(5, _control.Handled.Count);
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"startup={startup}, idle={idle - startup}, batch={committed - idle}, takeover={_journal.Writes - committed}");
+        Assert.True(committed > idle);
+    }
+
     /// <summary>One attempt covers a backlog, so its journal cost does not depend on the number of events.</summary>
     [Fact]
     public async Task ShouldCommitOneAttemptGivenBacklog()

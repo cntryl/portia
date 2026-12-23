@@ -12,7 +12,7 @@ namespace Cntryl.Portia;
 // Isolated process hosted by LargeApplicationFleetIntegrationTests.
 static partial class Program
 {
-    static async Task RunLargeFleetAsync(string worker)
+    static async Task RunLargeFleetAsync(string worker, int projections, int reactors)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddFilter("Cntryl.Portia", LogLevel.Warning);
@@ -32,7 +32,7 @@ static partial class Program
                 WorkerId = worker
             }).UseOperations(Route))
             .AddLargeRequestCatalog()
-            .AddLargeProcessors(typeof(Changed))
+            .AddLargeProcessors(typeof(Changed), projections, reactors)
             .AddWorkers();
         using var host = builder.Build();
         await host.RunAsync();

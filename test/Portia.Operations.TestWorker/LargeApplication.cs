@@ -54,12 +54,17 @@ static class LargeApplication
     }
 
     // Every processor follows one area of the shared history, as a feature follows its own aggregates.
-    internal static PortiaBuilder AddLargeProcessors(this PortiaBuilder application, Type source)
+    internal static PortiaBuilder AddLargeProcessors(
+        this PortiaBuilder application,
+        Type source,
+        int projections,
+        int reactors
+    )
     {
         var projector = typeof(LargeApplication).GetMethod(nameof(AddProjector), BindingFlags.Static | BindingFlags.NonPublic)!;
         var reactor = typeof(LargeApplication).GetMethod(nameof(AddObserver), BindingFlags.Static | BindingFlags.NonPublic)!;
 
-        for (var index = 0; index < ReactorCount; index++)
+        for (var index = 0; index < reactors; index++)
         {
             var types = new[]
             {
@@ -68,7 +73,7 @@ static class LargeApplication
             };
             _ = reactor.MakeGenericMethod(types).Invoke(null, [application, index, source]);
 
-            if (index < ProjectionCount)
+            if (index < projections)
                 _ = projector.MakeGenericMethod(types).Invoke(null, [application, index]);
         }
 

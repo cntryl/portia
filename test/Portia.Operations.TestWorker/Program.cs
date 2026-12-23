@@ -33,7 +33,8 @@ static partial class Program
 
         if (mode == "large-fleet")
         {
-            await RunLargeFleetAsync(args[1]);
+            await RunLargeFleetAsync(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture),
+                int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
             return;
         }
 
