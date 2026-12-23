@@ -55,7 +55,8 @@ public sealed class FleetRedistributionTests
             foreach (var (route, scope) in state.Active)
                 Assert.Equal(original[route], scope);
 
-            Assert.Equal(4, state.Disposed.Count);
+            // A released partition leaves the active set just before its scope is disposed.
+            await Until(() => state.Disposed.Count == 4);
             membership.Observer.Set("a", "b", "c");
             await AdvanceReconciliation(clock, options.ReconciliationInterval);
             await Until(() => !state.Active.ContainsKey(Partitions[5]));
@@ -65,10 +66,11 @@ public sealed class FleetRedistributionTests
             membership.Observer.Set("a");
 
             // A partition that is still releasing its lease starts again on a later reconciliation.
-            for (var attempt = 0; attempt < 100 && state.Active.Count != 8; attempt++)
-                await AdvanceReconciliation(clock, options.ReconciliationInterval);
-
-            await Until(() => state.Active.Count == 8);
+            await Until(() =>
+            {
+                clock.Advance(options.ReconciliationInterval);
+                return state.Active.Count == 8;
+            });
             Assert.Equal(13, state.Starts);
         }
         finally
