@@ -403,7 +403,8 @@ sealed record PatternScaleOptions(
     bool Qualify,
     bool Containers,
     string? PriorWorkerAssembly,
-    int? Victim)
+    int? Victim,
+    bool RestartBroker)
 {
     const string Usage = """
         pattern-scale [--smoke] [--tenants N] [--projectors N] [--reactors N] [--areas N]
@@ -411,6 +412,7 @@ sealed record PatternScaleOptions(
                       [--client-queue N] [--client-in-flight N] [--quota N]
                       [--endpoint ws://host:port/ws] [--metrics http://host:port/metrics] [--artifacts DIR]
                       [--workers N] [--kill-worker] [--lease-ttl S] [--qualify] [--containers]
+                      [--restart-broker]
                       [--prior-worker PATH --victim 0|1]
         """;
 
@@ -421,6 +423,7 @@ sealed record PatternScaleOptions(
         var kill = false;
         var qualify = false;
         var containers = false;
+        var restart = false;
 
         for (var index = 0; index < args.Length; index++)
         {
@@ -428,6 +431,8 @@ sealed record PatternScaleOptions(
                 smoke = true;
             else if (args[index] == "--kill-worker")
                 kill = true;
+            else if (args[index] == "--restart-broker")
+                restart = true;
             else if (args[index] == "--qualify")
                 qualify = true;
             else if (args[index] == "--containers")
@@ -460,7 +465,8 @@ sealed record PatternScaleOptions(
             Qualify: qualify,
             Containers: containers || qualify,
             PriorWorkerAssembly: values.Remove("prior-worker", out var priorWorker) ? Path.GetFullPath(priorWorker) : null,
-            Victim: Optional("victim"));
+            Victim: Optional("victim"),
+            RestartBroker: restart);
 
         if (values.Count > 0)
             throw new ArgumentException($"Unknown options: {string.Join(", ", values.Keys)}.{Environment.NewLine}{Usage}");
@@ -500,6 +506,10 @@ sealed record PatternScaleOptions(
 
         if (options.Containers && (options.Workers is null || options.Endpoint is not null))
             throw new ArgumentException("--containers requires --workers, the dedicated benchmark broker and KV checkpoints.");
+
+        // A prior worker build does not report how many processors have started again.
+        if (options.RestartBroker && (options.Workers is null || options.Endpoint is not null || options.PriorWorkerAssembly is not null))
+            throw new ArgumentException("--restart-broker requires --workers, the dedicated benchmark broker and current workers.");
 
         if (options.Qualify && (smoke || options.Tenants != 1000 || options.Projectors != 215 || options.Reactors != 258 ||
                                 options.Areas != 40 || options.Workers != 8 || options.Limit <= TimeSpan.FromMinutes(30)))
@@ -545,6 +555,7 @@ sealed record PatternScaleOptions(
         Containers,
         PriorWorkerAssembly,
         Victim,
+        RestartBroker,
         workerEnvironment = WorkerEnvironment
     };
 }

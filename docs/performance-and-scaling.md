@@ -377,6 +377,42 @@ survivors restored readiness in 16.7 seconds. All 3,732 expected effects were pr
 two stale writes were rejected. These measurements describe one run. Placement varies with the
 tenant namespace, and the same Docker Desktop broker was serving another run during startup.
 
+### Restart Fitz under a loaded fleet
+
+Fitz keeps leases in memory, so restarting it takes every shard from every worker. The workers get
+their shards back within seconds. Every processor then starts again, and each one loads its
+checkpoint and reads its source. `--restart-broker` measures both parts:
+
+```sh
+dotnet "$bench" pattern-scale --containers --workers 8 --tenants 1000 --projectors 50 --reactors 50 \
+  --areas 10 --samples 40 --startup 300 --restart-broker
+```
+
+The run restarts the dedicated broker once every processor is idle. When Fitz answers again, it appends
+40 events for random tenants and measures how long their processors take to handle them. It fails if a
+shard stays unowned, a processor does not run again, or an event is not handled and saved.
+
+These are three local runs of each size on December 23, 2026, with .NET 11 on Linux Arm64 containers and
+`latest` Fitz. Eight workers each had half a CPU and 512 MiB. Times start when Fitz answers again, after
+an outage of about 5 seconds.
+
+| | 25,000 processors | 100,000 processors |
+|---|---:|---:|
+| All 256 shards owned | 4.5–5.3 s | 4.1–5.2 s |
+| Every processor has run | 7.9–10.7 s | 14.2–15.6 s |
+| New event reaches its first processor, median | 3.9–4.1 s | 6.1–6.6 s |
+| New event reaches its first processor, slowest | 6.1–8.8 s | 11.8–14.4 s |
+| Broker CPU, average (100% is one CPU) | 68–101% | 162–181% |
+| Broker CPU, highest reading | 164–216% | 274–347% |
+
+- **The reload did not overload Fitz.** It served up to 14,700 requests per second and reported no refused
+  requests. Under 2% of requests waited more than 1 ms inside Fitz, and none waited 50 ms. It turned away
+  18 to 36 connection attempts while it was still starting, and the clients retried them.
+- **New events wait in line with idle processors.** A processor that has not started yet cannot be woken,
+  so its first pass runs in turn whether or not it has work. The wait grows with the number of
+  processors on each worker. More workers or more CPU shorten it.
+- **Nothing was lost.** Every event reached every processor on its area, and its effect was saved.
+
 ### Measure Accounts requests and projection catch-up
 
 Dispatch the standalone `Accounts performance` workflow on the candidate branch with the `accounts_baseline` commit input.

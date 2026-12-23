@@ -74,6 +74,9 @@ public sealed class PatternScaleQualificationTests
     [InlineData("--containers")]
     [InlineData("--containers --workers 2 --endpoint ws://localhost:4090/ws")]
     [InlineData("--workers 1 --kill-worker")]
+    [InlineData("--smoke --restart-broker")]
+    [InlineData("--smoke --workers 2 --restart-broker --endpoint ws://localhost:4090/ws")]
+    [InlineData("--smoke --workers 2 --kill-worker --restart-broker --prior-worker prior.dll --victim 0")]
     [InlineData("--workers 0")]
     [InlineData("--samples 0")]
     [InlineData("--startup 0")]
@@ -141,5 +144,20 @@ public sealed class PatternScaleQualificationTests
         Assert.True(options.Containers);
         Assert.Equal(2, options.Workers);
         Assert.True(options.KillWorker);
+    }
+
+    /// <summary>A broker restart can be measured on a fleet that uses the dedicated broker.</summary>
+    [Fact]
+    public void ShouldAllowBrokerRestartGivenFleetOnDedicatedBroker()
+    {
+        // Arrange
+        string[] arguments = ["--smoke", "--workers", "2", "--restart-broker"];
+
+        // Act
+        var options = PatternScaleOptions.Parse(arguments);
+
+        // Assert
+        Assert.True(options.RestartBroker);
+        Assert.False(options.KillWorker);
     }
 }
