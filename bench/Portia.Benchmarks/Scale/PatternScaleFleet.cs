@@ -12,7 +12,7 @@ namespace Cntryl.Portia;
 ///     measures startup until their owned workloads cover the shape, the idle cost, append-to-handled latency
 ///     across processes, and optionally the recovery after one worker is killed.
 /// </summary>
-static class PatternScaleFleet
+static partial class PatternScaleFleet
 {
     const string WorkerCommand = "pattern-scale-worker";
     const string LeaseExpirations = "fitz_lease_forced_releases_total";
@@ -302,6 +302,13 @@ static class PatternScaleFleet
 
             EnsureNoUnexpectedExits(workers, "probes");
 
+            if (options.RestartBroker)
+            {
+                await RestartBrokerAsync(broker!, metrics!, client, shape, options, workers, events, probes, durability,
+                    log, random, ct);
+                await ProbeAsync("wakeup.after_restart", shape, options, events, probes, log, durability, random, ct);
+            }
+
             if (options.KillWorker)
             {
 
@@ -559,6 +566,7 @@ static class PatternScaleFleet
                     worker,
                     active = meters.Active,
                     ready = meters.Ready,
+                    readyStarts = meters.ReadyStarts,
                     routeCount = host.ApiRouteCount,
                     installationEmitTicks = installation?.Emit?.Ticks ?? 0,
                     handled = counters.Handled,
@@ -689,6 +697,7 @@ static class PatternScaleFleet
         long _samples;
         long _active;
         long _ready;
+        long _readyStarts;
         double _cpu;
         long _workingSet;
         long _cgroupMemory;
@@ -724,6 +733,7 @@ static class PatternScaleFleet
         internal string? ContainerName { get; set; }
         internal long Active => Interlocked.Read(ref _active);
         internal long Ready => Interlocked.Read(ref _ready);
+        internal long ReadyStarts => Interlocked.Read(ref _readyStarts);
         internal int ApiRoutes => Volatile.Read(ref _apiRoutes);
         internal long Handled => Interlocked.Read(ref _handled);
         internal long EffectBatches => Interlocked.Read(ref _effectBatches);
@@ -965,6 +975,11 @@ static class PatternScaleFleet
 
                         Interlocked.Exchange(ref _active, root.GetProperty("active").GetInt64());
                         Interlocked.Exchange(ref _ready, root.GetProperty("ready").GetInt64());
+
+                        // A prior worker build does not report this.
+                        if (root.TryGetProperty("readyStarts", out var readyStarts))
+                            Interlocked.Exchange(ref _readyStarts, readyStarts.GetInt64());
+
                         Interlocked.Increment(ref _samples);
                         break;
                     case "handled" when probes.TryGetValue(root.GetProperty("probe").GetGuid(), out var probe):
@@ -990,6 +1005,7 @@ static class PatternScaleFleet
         readonly System.Diagnostics.Metrics.MeterListener _listener = new();
         long _active;
         long _ready;
+        long _readyStarts;
         long _reactorCheckpointCommits;
         long _projectorCheckpointCommits;
 
@@ -1007,9 +1023,15 @@ static class PatternScaleFleet
             _listener.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
             {
                 if (instrument.Name == "portia.workload.active")
+                {
                     Interlocked.Add(ref _active, value);
-                else
-                    Interlocked.Add(ref _ready, value);
+                    return;
+                }
+
+                Interlocked.Add(ref _ready, value);
+
+                if (value > 0)
+                    Interlocked.Add(ref _readyStarts, value);
             });
             // Every successful processor batch ends in exactly one checkpoint commit.
             _listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
@@ -1035,6 +1057,7 @@ static class PatternScaleFleet
 
         internal long Active => Interlocked.Read(ref _active);
         internal long Ready => Interlocked.Read(ref _ready);
+        internal long ReadyStarts => Interlocked.Read(ref _readyStarts);
         internal long ReactorCheckpointCommits => Interlocked.Read(ref _reactorCheckpointCommits);
         internal long ProjectorCheckpointCommits => Interlocked.Read(ref _projectorCheckpointCommits);
 
