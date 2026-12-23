@@ -58,14 +58,11 @@ public sealed class FitzScheduleQueueHandoffTests
         const int burst = 96;
         const string route = "schedule://test/shared/action/run";
         var clock = new ManualTestClock();
-        var admission = queueLimited ? new WorkerAdmission(4, clock) : constrained ? new WorkerAdmission(2, clock) : null;
+        var admission = queueLimited
+            ? new WorkerAdmission(4, clock, dependencyCapacities: [new WorkerDependencyCapacity("fitz.queue", 1)])
+            : constrained ? new WorkerAdmission(2, clock) : null;
 
-        if (queueLimited)
-        {
-            admission!.Register(["fitz.queue"]);
-            admission.Align(new Dictionary<string, PeerTarget> { ["fitz.queue"] = new(1, clock.GetUtcNow()) }, true);
-        }
-        else if (admission is not null)
+        if (!queueLimited && admission is not null)
         {
             var pressure = new WorkerHostPressureSample(1, 57L * 1024 * 1024, 512L * 1024 * 1024, true, false);
             admission.ObserveHostPressure(pressure);

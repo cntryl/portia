@@ -1403,7 +1403,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
                 return new FitzWorkloadCoordinatorWorker(
                     client,
                     connection,
-                    new FitzWorkloadCoordinator(connection, configuration, null, null));
+                    new FitzWorkloadCoordinator(client.Lease, configuration.Fleet!, null, null));
             }
             catch
             {

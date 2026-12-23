@@ -3,19 +3,16 @@ using Microsoft.Extensions.Logging;
 namespace Cntryl.Portia;
 
 sealed class FitzWorkloadCoordinator(
-    FitzApplicationConnection connection,
-    PortiaFitzBuilder configuration,
+    ILeaseClient leases,
+    FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger,
     TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
 {
     public WorkerAdmission? Admission { private get; set; }
 
-    public TimeSpan PartitionStopTimeout => configuration.Fleet?.PartitionStopTimeout ?? TimeSpan.FromSeconds(30);
+    public TimeSpan PartitionStopTimeout => options.PartitionStopTimeout;
 
-    public TimeSpan ReconciliationInterval => Options.ReconciliationInterval;
-
-    FleetRunOptions Options => configuration.Fleet ?? new FleetRunOptions
-    { MembershipSelector = "lease://portia/portia-members/*" };
+    public TimeSpan ReconciliationInterval => options.ReconciliationInterval;
 
     public Task RunAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -50,16 +47,7 @@ sealed class FitzWorkloadCoordinator(
         }, ct);
     }
 
-    ShardedWorkloadCoordinator CreateCoordinator()
-    {
-        var options = Options;
-        return new ShardedWorkloadCoordinator(new FitzPartitionLeaseCompetitor(connection.Coordination.Lease),
-                new FitzFleetMembership(connection.Coordination.Lease)
-                {
-                    Hints = options.ShareAdmissionHints && Admission is not null
-                        ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System,
-                            connection.Client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize)
-                        : null
-                }, options, logger, clock, admission: Admission);
-    }
+    ShardedWorkloadCoordinator CreateCoordinator() =>
+        new(new FitzPartitionLeaseCompetitor(leases), new FitzFleetMembership(leases), options, logger, clock,
+            admission: Admission);
 }

@@ -104,58 +104,6 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
             $"The old callback was cancelled and the worker resumed with fresh grants after {elapsed.Elapsed}.");
     }
 
-    /// <summary>A joining member inherits pressure before starting its first callback.</summary>
-    [Fact]
-    public async Task ShouldRespectPeerCapacityGivenRestartUnderLoad()
-    {
-        // Arrange
-        await using var first = await _broker.CreateClientAsync();
-        await using var second = await _broker.CreateClientAsync();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        var ct = deadline.Token;
-        var clock = new ManualTestClock();
-        var live = new WorkerAdmission(64, clock);
-        var joining = new WorkerAdmission(64, clock);
-        string[] dependencies = [WorkerAdmission.Events];
-        using var active = await live.EnterAsync(dependencies, false, ct);
-        active.Pressure(WorkerAdmission.Events);
-        var liveOptions = new FleetRunOptions
-        {
-            MembershipSelector = $"lease://portia-integration/hints-{Uuid.CreateVersion4()}/*",
-            WorkerId = "first"
-        };
-        var joiningOptions = liveOptions with { WorkerId = "second" };
-        var prefix = liveOptions.MembershipSelector[..^1];
-
-        // Keep both broker leases held through the test. Renewal and handoff have their own cases.
-        await using var liveLease = await first.Lease.AcquireAsync(prefix + liveOptions.WorkerId,
-            liveOptions.LeaseTtl, TimeSpan.Zero, ct);
-        await using var liveInventory = await first.Lease.ObserveAsync(liveOptions.MembershipSelector, ct: ct);
-        await new FitzAdmissionHints(first.Kv, live, clock).RunAsync(liveOptions, liveInventory,
-            static (_, _) => Task.CompletedTask, ct);
-
-        await using var joiningLease = await second.Lease.AcquireAsync(prefix + joiningOptions.WorkerId,
-            joiningOptions.LeaseTtl, TimeSpan.Zero, ct);
-        await using var joiningInventory = await second.Lease.ObserveAsync(joiningOptions.MembershipSelector, ct: ct);
-        joining.Register(dependencies);
-        var admitted = 0;
-
-        // Act
-        await new FitzAdmissionHints(second.Kv, joining, clock).RunAsync(joiningOptions, joiningInventory, async (_, work) =>
-        {
-            var attempts = Enumerable.Range(0, 4).Select(_ => joining.EnterAsync(dependencies, false, work)).ToArray();
-            admitted = attempts.Count(attempt => attempt.IsCompletedSuccessfully);
-
-            foreach (var attempt in attempts)
-                (await attempt).Dispose();
-        }, ct);
-
-        // Assert
-        Assert.Equal(2, admitted);
-        Assert.Equal(3, live.Observe(dependencies).Single().InFlight + admitted);
-    }
-
     /// <summary>
     ///     Verifies that a lease held by <see cref="FleetPartitionRunner" /> survives well past its
     ///     own TTL, as long as the callback holding it keeps running — proving Fitz really does

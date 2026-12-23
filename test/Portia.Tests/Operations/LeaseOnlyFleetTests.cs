@@ -91,7 +91,17 @@ public sealed class LeaseOnlyFleetTests
             var owner = provider.GetRequiredService<IProcessorOwnerProbe>();
             var clients = new[] { connection.Client, connection.Coordination }.Distinct().ToArray();
             var workloads = Enumerable.Range(0, 64).Select(index => new WorkloadIdentity($"work{index}")).ToArray();
-            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var active = new ConcurrentDictionary<WorkloadIdentity, byte>();
+            var starts = 0;
+            var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var peer = new FitzClient(settings);
+            await peer.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(10)), ct);
+            var peerServices = new ServiceCollection();
+            _ = peerServices.AddPortia().AddFitz(peer, fitz =>
+                fitz.DisableRequestWorkers().UseFleet(options with { WorkerId = "second" }));
+            await using var second = peerServices.BuildServiceProvider();
+            var joining = second.GetRequiredService<IWorkloadCoordinator>();
+            ((IAdmissionCoordinator)joining).Admission = new WorkerAdmission(2, TimeProvider.System);
 
             foreach (var current in clients)
                 await current.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(10)), ct);
@@ -99,7 +109,7 @@ public sealed class LeaseOnlyFleetTests
             // Act
             var controls = new List<Exception?>();
 
-            foreach (var current in clients)
+            foreach (var current in clients.Append(peer))
             {
                 controls.Add(await Record.ExceptionAsync(() => current.Kv.BeginAsync("kv://fleet/test/key", KvMode.ReadOnly, ct)));
                 controls.Add(await Record.ExceptionAsync(() => current.Queue.EnqueueAsync("queue://fleet/test/work", ReadOnlyMemory<byte>.Empty, ct: ct)));
@@ -109,15 +119,42 @@ public sealed class LeaseOnlyFleetTests
             var controlsByConnection = connections.Select(item => item.Drain()).Where(calls => calls.Length > 0).ToArray();
             var run = coordinator.RunAsync(() => workloads, async (identity, cancel) =>
             {
-                if (identity == workloads[0])
-                    _ = ready.TrySetResult();
+                _ = Interlocked.Increment(ref starts);
+                active[identity] = 0;
 
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancel);
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancel);
+                }
+                finally
+                {
+                    _ = active.TryRemove(identity, out _);
+                }
             }, ct);
-            await ready.Task.WaitAsync(ct);
+            await WaitForCoverageAsync();
             await Task.Delay(TimeSpan.FromSeconds(4), ct);
             var observed = await owner.ObserveAsync(workloads[0], ct);
             var leases = await connection.Coordination.Lease.ListAsync("lease://fleet/members-shards/*", ct: ct);
+            using var leave = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var other = joining.RunAsync(() => workloads, async (identity, cancel) =>
+            {
+                _ = joined.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancel);
+            }, leave.Token);
+            await joined.Task.WaitAsync(ct);
+            await leave.CancelAsync();
+            await other;
+            await WaitForCoverageAsync();
+            var beforeRestart = Volatile.Read(ref starts);
+
+            _ = await DockerAsync("rm", "-f", "--volumes", name);
+            await StartAsync(endpoint + ":4090");
+
+            while (Volatile.Read(ref starts) < beforeRestart + workloads.Length)
+                await Task.Delay(50, ct);
+
+            await WaitForCoverageAsync();
+            var recovered = await owner.ObserveAsync(workloads[0], ct);
             await deadline.CancelAsync();
             await run;
             var calls = connections.SelectMany(item => item.Drain()).ToArray();
@@ -125,7 +162,9 @@ public sealed class LeaseOnlyFleetTests
             // Assert
             TestContext.Current.TestOutputHelper!.WriteLine(string.Join(", ", calls.GroupBy(call => call)
                 .Select(group => $"{group.Key}={group.Count()}")));
-            Assert.Equal(clients.Length, controlsByConnection.Length);
+            Assert.True(recovered.HasOwner);
+            Assert.Empty(active);
+            Assert.Equal(clients.Length + 1, controlsByConnection.Length);
             Assert.All(controlsByConnection, frames => Assert.Equal([100, 200, 605], frames));
             Assert.Equal(mode == "shared" ? 1 : 2, clients.Length);
             Assert.All(controls, error => Assert.Contains("permission denied",
@@ -136,7 +175,13 @@ public sealed class LeaseOnlyFleetTests
             Assert.Contains(400, calls);
             Assert.Contains(401, calls);
             Assert.Contains(403, calls);
-            Assert.Contains(100, calls);
+            Assert.All(calls, call => Assert.InRange(call, 400, 499));
+
+            async Task WaitForCoverageAsync()
+            {
+                while (active.Count != workloads.Length)
+                    await Task.Delay(50, ct);
+            }
         }
         finally
         {

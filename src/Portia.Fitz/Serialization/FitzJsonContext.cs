@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 namespace Cntryl.Portia;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
-[JsonSerializable(typeof(AdmissionHint))]
 [JsonSerializable(typeof(RequestMetadata))]
 [JsonSerializable(typeof(RequestError))]
 [JsonSerializable(typeof(string[]))]

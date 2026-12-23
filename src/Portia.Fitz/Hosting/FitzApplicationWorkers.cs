@@ -79,7 +79,7 @@ sealed class FitzApplicationWorkers(
             if (schedules?.Any(declaration => declaration.EnqueueOnFiring) == true)
                 _ = required.Add(typeof(IScheduledRequestQueueHandoff));
 
-            // Register before the fleet samples peers, including for dynamically created schedules.
+            // Dynamically created schedules share the local queue admission budget.
             if (available.IsService(typeof(IScheduledRequestQueueHandoff)))
                 admission?.Register([configuration.ScheduleQueueDependency]);
         }

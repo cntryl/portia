@@ -7,7 +7,6 @@ interface IAdmissionCoordinator
     WorkerAdmission Admission { set; }
 }
 
-readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
 sealed record CapacityClassifier(
     Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false,
     string? Dependency = null);
@@ -81,7 +80,7 @@ sealed class WorkerAdmission(
             {
                 var b = GetBudget(name);
                 return new ProcessorAdmissionStatus(name, b.Target, Maximum, b.Active, b.Waiting, b.Adjusted,
-                    b.Reason, b.Start, b.Observed, b.Fallback);
+                    b.Reason);
             });
         }
     }
@@ -241,38 +240,6 @@ sealed class WorkerAdmission(
     {
         lock (_sync)
             return _budgets.ToDictionary(pair => pair.Key, pair => pair.Value.Target, StringComparer.Ordinal);
-    }
-
-    internal void Align(Dictionary<string, PeerTarget> peers, bool joining)
-    {
-        lock (_sync)
-        {
-            foreach (var budget in _budgets.Values)
-            {
-                var found = peers.TryGetValue(budget.Name, out var peer);
-                var target = Math.Min(budget.MaximumTarget, found ? peer.Target : 4);
-                var lower = found && target < budget.Target;
-
-                if (joining || lower && budget.LowerPeer && peer.Observed > budget.Observed)
-                {
-                    var initial = budget.Generation == 0 ? target : Math.Min(budget.Target, target);
-                    budget.Target = joining ? initial : budget.Target - 1;
-                    budget.Adjusted = clock.GetUtcNow();
-                    budget.Reason = found ? "fleet" : "cold_start";
-                    budget.Resume = budget.Adjusted.AddSeconds(2);
-                }
-
-                if (joining)
-                    budget.Start = found ? target : null;
-
-                if (found && !joining && peer.Observed < budget.Observed)
-                    continue;
-
-                budget.Observed = found ? peer.Observed : null;
-                budget.LowerPeer = lower;
-                budget.Fallback = !found;
-            }
-        }
     }
 
     internal async Task<Permit> EnterAsync(
@@ -517,10 +484,6 @@ sealed class WorkerAdmission(
         internal int MaximumTarget { get; } = maximumTarget;
         internal int Active;
         internal int Waiting;
-        internal bool LowerPeer;
-        internal bool Fallback;
-        internal int? Start;
-        internal DateTimeOffset? Observed;
         internal long Generation;
         internal string Reason = reason;
         internal DateTimeOffset? Saturated;

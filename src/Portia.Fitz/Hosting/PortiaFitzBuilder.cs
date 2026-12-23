@@ -138,7 +138,9 @@ public sealed class PortiaFitzBuilder
         }
 
         services.TryAddSingleton(provider => new FitzWorkloadCoordinator(
-            provider.GetRequiredService<FitzApplicationConnection>(), this, provider.GetService<ILogger<FleetPartitionRunner>>(),
+            provider.GetRequiredService<FitzApplicationConnection>().Coordination.Lease,
+            Fleet ?? new FleetRunOptions { MembershipSelector = "lease://portia/portia-members/*" },
+            provider.GetService<ILogger<FleetPartitionRunner>>(),
             provider.GetService<TimeProvider>()));
         _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadPartitionCoordinator>(
             provider => provider.GetRequiredService<FitzWorkloadCoordinator>());

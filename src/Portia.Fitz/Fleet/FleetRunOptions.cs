@@ -6,9 +6,6 @@ public sealed record FleetRunOptions
     /// <summary>Gets the dedicated membership selector, shaped lease://realm/area/*.</summary>
     public required string MembershipSelector { get; init; }
 
-    /// <summary>Exchange advisory worker targets in a fleet-specific Fitz KV resource. Defaults to true.</summary>
-    public bool ShareAdmissionHints { get; init; } = true;
-
     /// <summary>
     ///     Gets the worker ID, or null to generate one UUIDv4 per run. Configure a stable unique value when
     ///     each deployment replica has an identity to preserve its rendezvous placement across reconnects.

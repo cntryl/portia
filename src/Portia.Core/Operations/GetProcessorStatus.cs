@@ -157,12 +157,9 @@ public sealed class ProcessorWorkerAdmissionStatus(
 /// <param name="Queued">Waiting passes requiring the dependency.</param>
 /// <param name="AdjustedAt">Most recent target decision.</param>
 /// <param name="Reason">Safe classification of that decision.</param>
-/// <param name="FleetStart">Initial target supplied by live peers, if available.</param>
-/// <param name="HintObservedAt">Observation time of the lowest valid peer target.</param>
-/// <param name="Fallback">Whether fleet exchange is enabled but no valid hint is available.</param>
 public sealed record ProcessorAdmissionStatus(
     string Dependency, int Target, int Maximum, int InFlight, int Queued, DateTimeOffset AdjustedAt,
-    string Reason, int? FleetStart, DateTimeOffset? HintObservedAt, bool Fallback);
+    string Reason);
 
 /// <summary>Historical journal evidence for one attempt, independent of current ownership.</summary>
 /// <param name="Id">Durable attempt identity.</param>
