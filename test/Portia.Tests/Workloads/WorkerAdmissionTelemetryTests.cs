@@ -15,7 +15,9 @@ public sealed class WorkerAdmissionTelemetryTests
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
+        // Metrics reach every listener in the process, so both names must be this test's own.
         var dependency = $"measured-{workerIsFull}";
+        var idle = $"idle-{workerIsFull}";
         var gate = new WorkerAdmission(workerIsFull ? 1 : 8, new ManualTestClock(),
             [new CapacityClassifier(static (_, _) => null, PoolSize: 1, Dependency: dependency)]);
         var waits = new ConcurrentQueue<string?>();
@@ -24,7 +26,7 @@ public sealed class WorkerAdmissionTelemetryTests
             static tag => tag.Key == "portia.dependency").Value));
         listener.Start();
         var held = await gate.EnterAsync(workerIsFull ? [] : [dependency], false, ct);
-        var waiting = gate.EnterAsync(["events", dependency], false, ct);
+        var waiting = gate.EnterAsync([idle, dependency], false, ct);
 
         // Act
         held.Dispose();
@@ -32,7 +34,7 @@ public sealed class WorkerAdmissionTelemetryTests
 
         // Assert
         Assert.Contains(workerIsFull ? "worker" : dependency, waits);
-        Assert.DoesNotContain(workerIsFull ? dependency : "events", waits);
+        Assert.DoesNotContain(workerIsFull ? dependency : idle, waits);
     }
 
     /// <summary>Each pressure sample publishes the target, the maximum, and whether memory has paused admission.</summary>
