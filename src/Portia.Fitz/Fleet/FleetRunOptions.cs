@@ -50,8 +50,9 @@ public sealed record FleetRunOptions
     /// <summary>
     ///     Gets the number of tenant-affine shards workloads are owned through; defaults to 256. One lease
     ///     is held per shard, so lease traffic is independent of how many tenants and processors exist.
+    ///     Use about 64 for each worker in the largest planned fleet to spread work evenly.
     ///     Every worker and status caller of an application must use the same value; changing it requires
-    ///     restarting the whole fleet. At most 65,536.
+    ///     stopping the whole fleet first. At most 65,536.
     /// </summary>
     public int ShardCount { get; init; } = DefaultShardCount;
 

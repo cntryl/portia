@@ -184,7 +184,11 @@ order in which to refactor them.
 
 Portia uses Fitz lease inventory to assign work across the fleet. Workloads are owned through a
 fixed set of `FleetRunOptions.ShardCount` shard leases (256 by default), so lease traffic does not
-grow with tenants or processors. A shard runs all its workloads; one failing workload restarts on
+grow with tenants or processors. The default stays at 256 although 1,024 spreads work better and costs
+little: a new default would reach a running fleet during an ordinary rolling upgrade, and workers with
+different shard counts can run the same tenant at the same time. Applications that plan for more than
+a few workers [choose a larger value](performance-and-scaling.md#choose-a-shard-count) before their
+first run. A shard runs all its workloads; one failing workload restarts on
 its own without releasing the shard. Portia does not reinterpret Fitz's broker-local lease token as
 a durable application fencing protocol: a revoked worker's late commit is rejected by the
 projector's checkpoint check inside its KV transaction or by the conditional reactor checkpoint. If
