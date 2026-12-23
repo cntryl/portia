@@ -333,10 +333,13 @@ static partial class Program
         }
     }
 
-    internal sealed class FleetReactor<T>(IEventStore events) : IReactor
+    internal sealed class FleetReactor<T>(IEventStore events, WorkloadContext workload) : IReactor
     {
         public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
         {
+            if (await HoldAsync(workload.Identity.Name))
+                ct = CancellationToken.None;
+
             var effect = context.CreateEffectId("qualification");
             var stream = new EventStreamAddress(FleetRealm, "effects", effect.ToString());
 
@@ -348,6 +351,22 @@ static partial class Program
             await events.AppendAsync(stream, 0, [processed], ct);
             return Result.Success;
         }
+    }
+
+    // Models work that cannot be interrupted: the named reactor finishes it whether or not the worker is stopping.
+    static async Task<bool> HoldAsync(string reactor)
+    {
+        var hold = Path.Combine(Signals, "hold-" + reactor);
+
+        if (!File.Exists(hold))
+            return false;
+
+        await File.WriteAllTextAsync(Path.Combine(Signals, "holding"), reactor);
+
+        while (File.Exists(hold))
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+
+        return true;
     }
 
     [RequestRoute("qualification", "work", "tick", "run")]

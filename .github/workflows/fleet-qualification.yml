@@ -1,0 +1,53 @@
+name: Fleet qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: fleet-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Together these run every FleetQualification test. A new test class in Portia.Tests joins the
+        # second entry. A filter that matches no tests fails its job.
+        include:
+          - name: 3, 6, and 9 workers
+            project: Portia.Tests
+            filter: --filter-class *ConstrainedFleetIntegrationTests
+          - name: Large application and slow stop
+            project: Portia.Tests
+            filter: --filter-not-class *ConstrainedFleetIntegrationTests
+          - name: Installation
+            project: Portia.Fitz.Tests
+            filter: ''
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Authenticate container pulls
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # Each test limits its own workers, so the tests run one at a time to leave them that capacity.
+      - name: Qualify
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROJECT: ${{ matrix.project }}
+          FILTER: ${{ matrix.filter }}
+        run: |
+          set -f
+          # shellcheck disable=SC2086
+          dotnet test --project "test/$PROJECT/$PROJECT.csproj" --configuration Release \
+            --filter-trait Category=FleetQualification $FILTER --parallel none --output Detailed
