@@ -189,7 +189,6 @@ public sealed class TestProcessorFence
                               $"checkpoint='{checkpoint.Cursor.Value ?? "start"}', target='{entry.Target.Value ?? "start"}', " +
                               $"sourceTail='{sourceTail.Value ?? "start"}', owner='unknown', failure='unknown'";
                     var ownerEvidence = "unknown";
-                    var failureEvidence = "unknown";
 
                     try
                     {
@@ -204,21 +203,8 @@ public sealed class TestProcessorFence
                         ownerEvidence = $"unavailable ({ex.GetType().Name})";
                     }
 
-                    try
-                    {
-                        if (provider.GetService<IOperationalStore>() is { } journal)
-                        {
-                            var state = await journal.ReadAsync(new OperationalTarget(entry.Registration.Name,
-                                pattern.ToString(), new OperationalScope(entry.Identity.Tenant?.Value),
-                                entry.Registration.ProjectionIdentity?.RebuildId), ct).ConfigureAwait(false);
-                            failureEvidence = state?.Attempts.LastOrDefault(attempt => attempt.FailureKind is not null)?.FailureKind
-                                              ?? "unknown";
-                        }
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        failureEvidence = $"unavailable ({ex.GetType().Name})";
-                    }
+                    var failureEvidence = provider.GetService<ProcessorRuntimeStatusRegistry>()?.Observe(entry.Identity)?.Reason
+                        ?? "unknown";
 
                     pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{pattern}', " +
                               $"checkpoint='{checkpoint.Cursor.Value ?? "start"}', target='{entry.Target.Value ?? "start"}', " +

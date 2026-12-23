@@ -76,9 +76,7 @@ static partial class Program
         builder.Logging.AddFilter("Cntryl.Portia", LogLevel.Warning);
         builder.Logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.Critical);
         builder.Services.AddPortiaProbes();
-        builder.Configuration["PORTIA_SYSTEM_ADMIN_ROLE"] = "qualification-operators";
         builder.Services.AddSingleton(gates);
-        builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
         builder.Services.AddScoped<IRequestActorValidator, FleetRequestActor>();
         builder.Services.AddScoped<IScheduledRequestActorValidator, FleetScheduleActor>();
         builder.Services.AddSingleton<IDomainEventSerializer>(new JsonDomainEventSerializer(new DomainEventTypeCatalog()
@@ -96,7 +94,7 @@ static partial class Program
             {
                 MembershipSelector = "lease://qualification/members/*",
                 WorkerId = worker
-            }).UseOperations(Route))
+            }).UseKvCheckpoints(Route, KvDurability.Sync))
             .AddRequestHandler<FleetTickHandler>()
             .AddRequestSchedule(new FleetTick(), new RequestScheduleSpec("* * * * *"),
                 RequestRouteValues.None, RequestActor.CreateSystem("qualification-scheduler"))

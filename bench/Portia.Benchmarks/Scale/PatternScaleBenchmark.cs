@@ -132,8 +132,8 @@ static class PatternScaleBenchmark
         var counters = new ScaleCounters();
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new PortiaMeters();
-        await using var host = new ScaleHost(client, shape, observations, counters, exceptions, operations: options.Operations);
-        var durability = new PatternScaleDurability(client, shape, options.Operations, host.Events);
+        await using var host = new ScaleHost(client, shape, observations, counters, exceptions);
+        var durability = new PatternScaleDurability(client, shape, host.Events);
         var process = Process.GetCurrentProcess();
         await log.WriteAsync("row", new { shape.Tenants, shape.Projectors, shape.Reactors, shape.Areas, shape.Workloads });
 
@@ -400,7 +400,6 @@ sealed record PatternScaleOptions(
     int? Workers,
     bool KillWorker,
     TimeSpan LeaseTtl,
-    bool Operations,
     bool Qualify,
     bool Containers,
     string? PriorWorkerAssembly,
@@ -411,7 +410,7 @@ sealed record PatternScaleOptions(
                       [--limit S] [--startup S] [--idle S] [--samples N] [--probe S]
                       [--client-queue N] [--client-in-flight N] [--quota N]
                       [--endpoint ws://host:port/ws] [--metrics http://host:port/metrics] [--artifacts DIR]
-                      [--workers N] [--kill-worker] [--lease-ttl S] [--operations] [--qualify] [--containers]
+                      [--workers N] [--kill-worker] [--lease-ttl S] [--qualify] [--containers]
                       [--prior-worker PATH --victim 0|1]
         """;
 
@@ -420,7 +419,6 @@ sealed record PatternScaleOptions(
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var smoke = false;
         var kill = false;
-        var operations = false;
         var qualify = false;
         var containers = false;
 
@@ -430,8 +428,6 @@ sealed record PatternScaleOptions(
                 smoke = true;
             else if (args[index] == "--kill-worker")
                 kill = true;
-            else if (args[index] == "--operations")
-                operations = true;
             else if (args[index] == "--qualify")
                 qualify = true;
             else if (args[index] == "--containers")
@@ -461,7 +457,6 @@ sealed record PatternScaleOptions(
             Workers: Optional("workers") ?? (qualify ? 8 : null),
             KillWorker: kill || qualify,
             LeaseTtl: Seconds("lease-ttl", 10),
-            Operations: operations,
             Qualify: qualify,
             Containers: containers || qualify,
             PriorWorkerAssembly: values.Remove("prior-worker", out var priorWorker) ? Path.GetFullPath(priorWorker) : null,
@@ -503,7 +498,7 @@ sealed record PatternScaleOptions(
         if (options.Workers is not null && options.Quota is not null)
             throw new ArgumentException("--quota is a separate single-process measurement.");
 
-        if (options.Containers && (options.Workers is null || options.Endpoint is not null || options.Operations))
+        if (options.Containers && (options.Workers is null || options.Endpoint is not null))
             throw new ArgumentException("--containers requires --workers, the dedicated benchmark broker and KV checkpoints.");
 
         if (options.Qualify && (smoke || options.Tenants != 1000 || options.Projectors != 215 || options.Reactors != 258 ||
@@ -546,7 +541,6 @@ sealed record PatternScaleOptions(
         Workers,
         KillWorker,
         leaseTtlSeconds = LeaseTtl.TotalSeconds,
-        Operations,
         Qualify,
         Containers,
         PriorWorkerAssembly,

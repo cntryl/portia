@@ -44,27 +44,12 @@ in [Compose](compose.yaml). Stop the local services with `docker compose down`.
 Durability tests use their own persistent volumes and test worker processes to exercise broker
 recreation. [Executable qualification](docs/operations.md#executable-qualification)
 
-The mixed-version tests build the same test worker against v0.24.10 and the current framework.
-The acknowledgement test withholds a synchronous Fitz completion reply, kills that worker, and
-verifies the successor starts from the committed cursor in both directions with standalone
-checkpoints and with operational journals. The filtering handoff test alternates filtered and
-full readers on one source and verifies committed writes, effects, checkpoints and source evidence.
+The durability suite kills a worker before its synchronous checkpoint save and after commit
+but before the reply, with and without broker recreation. The filtering tests alternate full
+and filtered readers and verify model writes, effects, checkpoints and source evidence.
 
-```sh
-baseline_worker_tree="$(mktemp -d "${TMPDIR:-/tmp}/portia-mixed-worker.XXXXXX")"
-git worktree add --detach "$baseline_worker_tree" v0.24.10
-cp test/Portia.Operations.TestWorker/{Program.cs,Program.MixedAcknowledgement.cs,Program.Filtering.cs,FilteringFixture.cs} \
-  "$baseline_worker_tree/test/Portia.Operations.TestWorker/"
-dotnet build "$baseline_worker_tree/test/Portia.Operations.TestWorker" -c Release
-PORTIA_MIXED_BASELINE_WORKER="$baseline_worker_tree/test/Portia.Operations.TestWorker/bin/Release/net11.0/Portia.Operations.TestWorker.dll" \
-  dotnet test --project test/Portia.Tests -c Release \
-    --filter-method '*ShouldResumeCommittedProgressGivenLostAcknowledgementAcrossWorkerVersions' \
-      '*ShouldPreserveFilteredProgressGivenMixedVersionHandoffs' \
-    --minimum-expected-tests 6 --fail-skips on
-```
-
-Run the constrained fleet qualification when changing workload admission, ownership, recovery, or
-the operations journal. It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps
+Run the constrained fleet qualification when changing workload admission, ownership or
+recovery. It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps
 each fleet running for over six minutes, and verifies durable progress after ownership loss. That
 test reports the provider image digests. A separate case cold-starts an application with 280
 projections, 490 reactors, and 2,197 requests on three such workers.

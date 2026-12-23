@@ -1,4 +1,3 @@
-using System;
 using System.Diagnostics.Metrics;
 using System.IO;
 using System.Reflection;
@@ -13,26 +12,14 @@ namespace Cntryl.Portia;
 
 static partial class Program
 {
-    static void AddCompletionGate(IServiceCollection services, IKvClient kv, bool journaled, string signal)
+    static void AddCompletionGate(IServiceCollection services, IKvClient kv, bool beforeSave, string signal)
     {
         services.RemoveAll<IProjectionCheckpointStore>();
-        services.AddSingleton(provider =>
-        {
-            IProjectionCheckpointStore store = journaled
-                ? provider.GetRequiredService<FitzOperationalStore>()
-                : new FitzKvCheckpointStore(kv, Route, KvDurability.Sync);
-            return new CompletionGate(store, signal);
-        });
-        services.AddSingleton<IProjectionCheckpointStore>(provider => provider.GetRequiredService<CompletionGate>());
-
-        if (journaled)
-        {
-            services.RemoveAll<IOperationalReactionCheckpointStore>();
-            services.AddSingleton<IOperationalReactionCheckpointStore>(provider => provider.GetRequiredService<CompletionGate>());
-        }
+        services.AddSingleton<IProjectionCheckpointStore>(
+            new CompletionGate(new FitzKvCheckpointStore(kv, Route, KvDurability.Sync), beforeSave, signal));
     }
 
-    static async Task RunMixedCompletionAsync(IHost host, FitzEventStore events, string signal, bool waitForRecovery)
+    static async Task RunCompletionAsync(IHost host, FitzEventStore events, string signal, bool waitForRecovery)
     {
         var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         var ready = 0L;
@@ -45,7 +32,7 @@ static partial class Program
         metrics.SetMeasurementEventCallback<long>((_, amount, _, _) => _ = Interlocked.Add(ref ready, amount));
         metrics.Start();
         var tail = new ProjectionCheckpoint(await events.GetTailCursorAsync(Pattern, stopping));
-        var identity = new CheckpointIdentity(Target.Processor, Pattern);
+        var identity = new CheckpointIdentity(Processor, Pattern);
         var checkpoints = host.Services.GetRequiredService<IProjectionCheckpointStore>();
         await host.StartAsync(stopping);
 
@@ -67,8 +54,8 @@ static partial class Program
         File.Move(pending, signal);
     }
 
-    sealed class CompletionGate(IProjectionCheckpointStore store, string signal)
-        : IOperationalReactionCheckpointStore, IConditionalProjectionCheckpointStore
+    sealed class CompletionGate(IProjectionCheckpointStore store, bool beforeSave, string signal)
+        : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
     {
         public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             store.LoadAsync(identity, ct);
@@ -83,32 +70,10 @@ static partial class Program
             CancellationToken ct = default
         )
         {
-            await ((IConditionalProjectionCheckpointStore)store).SaveAsync(identity, expected, checkpoint, ct);
-            await WaitBeforeAcknowledgingAsync(ct);
-        }
+            if (!beforeSave)
+                await ((IConditionalProjectionCheckpointStore)store).SaveAsync(identity, expected, checkpoint, ct);
 
-        public async ValueTask<bool> CommitAsync(
-            OperationalProcessorState replacement,
-            long expectedRevision,
-            Guid ownerSession,
-            Guid attemptId,
-            string? expectedCheckpoint,
-            string? nextCheckpoint,
-            CancellationToken ct = default
-        )
-        {
-            var committed = await ((IOperationalReactionCheckpointStore)store).CommitAsync(replacement, expectedRevision,
-                ownerSession, attemptId, expectedCheckpoint, nextCheckpoint, ct);
-
-            if (committed)
-                await WaitBeforeAcknowledgingAsync(ct);
-
-            return committed;
-        }
-
-        async Task WaitBeforeAcknowledgingAsync(CancellationToken ct)
-        {
-            await WriteCompletionSignalAsync(signal, "completion committed", ct);
+            await WriteCompletionSignalAsync(signal, beforeSave ? "saving" : "committed", ct);
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
         }
     }

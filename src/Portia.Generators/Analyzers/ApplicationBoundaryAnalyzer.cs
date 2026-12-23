@@ -165,7 +165,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                              or "Portia.Secrets.Abstractions");
             var infrastructure = project.Role is "Common" or "Core"
                                  && (frameworkName is "Portia.Fitz" or "Portia.AspNetCore" or "Portia.Mcp.AspNetCore"
-                                     or "Portia.Operations.AspNetCore" or "Portia.Storage.Aws" or "Portia.Storage.Azure"
+                                     or "Portia.Storage.Aws" or "Portia.Storage.Azure"
                                      or "Portia.Storage.Gcp"
                                      or "Portia.Communications.Aws" or "Portia.Communications.Azure"
                                      or "Portia.Communications.Twilio" or "Portia.DataProtection"

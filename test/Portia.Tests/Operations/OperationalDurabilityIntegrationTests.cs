@@ -13,10 +13,8 @@ public sealed partial class OperationalDurabilityIntegrationTests : IAsyncLifeti
         : "ghcr.io/cntryl/fitz:latest";
     const string Route = "kv://qualification/portia/checkpoints";
     const int StorageLeaseSeconds = 30;
-    const string BaselineRevision = "20fdeebe9b9bf840a77e83830ac9c4c8236e650d";
-
-    static readonly OperationalTarget Target = new("durability-reactor", "stream://portia-durability/source/*",
-        OperationalScope.Global);
+    static readonly CheckpointIdentity Identity = new("durability-reactor",
+        EventStreamPattern.ForPattern("portia-durability", "source"));
 
     readonly string _name = "portia-operations-test-" + Guid.NewGuid().ToString("N");
 
@@ -55,152 +53,16 @@ public sealed partial class OperationalDurabilityIntegrationTests : IAsyncLifeti
         Directory.Delete(_directory, recursive: true);
     }
 
-    /// <summary>Failure and interrupted-attempt evidence survive hard termination; replay does not duplicate an earlier effect.</summary>
-    [Fact]
-    public async Task ShouldRecoverWithoutDuplicatingEffectsGivenWorkerKillAndBrokerRecreation()
-    {
-        // Arrange
-        await using (var client = await ConnectAsync())
-            await AppendSourceAsync(Events(client), TestContext.Current.CancellationToken);
-
-        var failed = await StartWorkerAsync("blocked");
-        Guid failedAttempt;
-
-        // Act
-        Guid failedOwner;
-
-        // Assert
-        await using (var client = await ConnectAsync())
-        {
-            var state = (await new FitzOperationalStore(client.Kv, Route).ReadAsync(Target, TestContext.Current.CancellationToken))!;
-            failedAttempt = Assert.Single(state.Attempts).Id;
-            failedOwner = state.OwnerSession;
-            Assert.NotNull(state.Block);
-            Assert.Equal(2, state.Attempts[0].Sources.Count);
-            Assert.Single(await ReadAsync(Events(client), "effects"));
-        }
-
-        await KillAsync(failed);
-        await RecreateBrokerAsync();
-        await using (var client = await ConnectAsync())
-        {
-            var journal = new FitzOperationalStore(client.Kv, Route);
-            var persisted = (await journal.ReadAsync(Target, TestContext.Current.CancellationToken))!;
-            Assert.NotNull(persisted.Block);
-            Assert.Equal(failedOwner, persisted.OwnerSession);
-            Assert.Equal(failedAttempt, Assert.Single(persisted.Attempts).Id);
-            Assert.Equal(ProjectionCheckpoint.Start, await journal.LoadAsync(Target.Identity, TestContext.Current.CancellationToken));
-            Assert.Single(await ReadAsync(Events(client), "effects"));
-        }
-
-        // This process approves and queues the exact persisted plan. It is killed inside the
-        // first replayed handler after the durable start and after observing the earlier effect.
-        var interrupted = await StartWorkerAsync("crash", arguments: [failedOwner.ToString()]);
-        await KillAsync(interrupted);
-        await RecreateBrokerAsync();
-        _ = await StartWorkerAsync("recover");
-        await using (var client = await ConnectAsync())
-        {
-            var journal = new FitzOperationalStore(client.Kv, Route);
-            var state = (await journal.ReadAsync(Target, TestContext.Current.CancellationToken))!;
-            Assert.Null(state.Block);
-            Assert.Equal(3, state.Attempts.Count);
-            Assert.Equal("failed", state.Attempts.Single(a => a.Id == failedAttempt).Outcome);
-            Assert.Single(state.Attempts, a => a.Outcome == "interrupted");
-            var committed = Assert.Single(state.Attempts, a => a.Outcome == "committed");
-            Assert.Equal(3, state.Attempts.Select(a => a.OwnerSession).Distinct().Count());
-            Assert.Equal(state.Attempts[0].Sources, committed.Sources);
-            var source = await ReadAsync(Events(client), "source");
-            var checkpoint = await journal.LoadAsync(Target.Identity, TestContext.Current.CancellationToken);
-            Assert.Equal(source[^1].NextCursor, checkpoint.Cursor);
-            var effects = await ReadAsync(Events(client), "effects");
-            Assert.Equal(2, effects.Count);
-            Assert.Equal(2, effects.Select(e => e.Event.Metadata.EventId).Distinct().Count());
-            Assert.Equal([1, 2], effects.Select(e => ((ValueChanged)e.Event).Value));
-            var repair = Assert.Single(state.Repairs);
-            var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, new OperationalOptions(),
-                new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
-            Assert.Equal("indeterminate",
-                (await api.VerifyRepairAsync(TestOperationalAuthorizer.AdministratorActor(), Target, repair.PlanId, TestContext.Current.CancellationToken))
-                .Status);
-            Assert.Empty(await api.ListIssuesAsync(TestOperationalAuthorizer.AdministratorActor(),
-                OperationalScope.Global, TestContext.Current.CancellationToken));
-        }
-    }
-
-    /// <summary>A new owner replays an interrupted ordinary attempt using its original sources and effect identities.</summary>
-    [Fact]
-    public async Task ShouldReplayWithoutRepairGivenAnUncleanStopDuringAnOrdinaryAttempt()
-    {
-        // Arrange
-        var ct = TestContext.Current.CancellationToken;
-        await using var client = await ConnectAsync();
-        var events = Events(client);
-        var journal = new FitzOperationalStore(client.Kv, Route);
-        await AppendSourceAsync(events, ct);
-        var owner = await StartWorkerAsync("interrupt");
-        var before = await journal.ReadAsync(Target, ct);
-        var checkpointBefore = await journal.LoadAsync(Target.Identity, ct);
-        var effectsBefore = await ReadAsync(events, "effects");
-
-        // Act
-        owner.Kill(entireProcessTree: true);
-        await owner.WaitForExitAsync(ct);
-        _ = await StartWorkerAsync("recover");
-        var after = await journal.ReadAsync(Target, ct);
-        var checkpointAfter = await journal.LoadAsync(Target.Identity, ct);
-        var sources = await ReadAsync(events, "source");
-        var effectsAfter = await ReadAsync(events, "effects");
-
-        // Assert
-        Assert.NotEqual(0, owner.ExitCode);
-        var original = Assert.IsType<OperationalProcessorState>(before);
-        Assert.Null(original.Block);
-        var started = Assert.Single(original.Attempts);
-        Assert.Equal(OperationalAttemptOutcomes.Running, started.Outcome);
-        Assert.Equal(ProjectionCheckpoint.Start, checkpointBefore);
-        var effect = Assert.Single(effectsBefore);
-
-        var recovered = Assert.IsType<OperationalProcessorState>(after);
-        Assert.NotEqual(original.OwnerSession, recovered.OwnerSession);
-        Assert.Null(recovered.Block);
-        Assert.Empty(recovered.Repairs);
-        Assert.Equal(2, recovered.Attempts.Count);
-        Assert.Equal(OperationalAttemptOutcomes.Interrupted, recovered.Attempts.Single(attempt => attempt.Id == started.Id).Outcome);
-        var committed = Assert.Single(recovered.Attempts, attempt => attempt.Outcome == OperationalAttemptOutcomes.Committed);
-        Assert.Equal(started.Sources, committed.Sources);
-        Assert.Equal(recovered.OwnerSession, committed.OwnerSession);
-        Assert.Equal(sources.Select(source => source.Event.Metadata.EventId.ToString()),
-            committed.Trace.Where(entry => entry.Kind == "handler-source").Select(entry => entry.Identity));
-        Assert.Equal(sources[^1].NextCursor, checkpointAfter.Cursor);
-        Assert.Equal([1, 2], effectsAfter.Select(record => ((ValueChanged)record.Event).Value));
-        Assert.Equal(effect.Event.Metadata.EventId, effectsAfter[0].Event.Metadata.EventId);
-    }
-
-    /// <summary>Whether an instrumented v0.24.10 worker is available for the mixed-version test.</summary>
-    public static bool HasBaselineWorker => Environment.GetEnvironmentVariable("PORTIA_MIXED_BASELINE_WORKER") is not null;
-
-    /// <summary>A peer from either version resumes the committed cursor when its predecessor never received the reply.</summary>
-    [Theory(Skip = "Build the v0.24.10 worker fixture and set PORTIA_MIXED_BASELINE_WORKER.", SkipUnless = nameof(HasBaselineWorker))]
-    [InlineData(false, true)]
+    /// <summary>A kill on either side of the synchronous save resumes from exactly the surviving cursor.</summary>
+    [Theory]
     [InlineData(false, false)]
-    [InlineData(true, true)]
     [InlineData(true, false)]
-    public async Task ShouldResumeCommittedProgressGivenLostAcknowledgementAcrossWorkerVersions(
-        bool journaled,
-        bool baselineFirst
-    )
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ShouldResumeAtCommittedProgressGivenProcessLoss(bool saved, bool recreate)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        var baselineWorker = Path.GetFullPath(Environment.GetEnvironmentVariable("PORTIA_MIXED_BASELINE_WORKER")!);
-        var currentWorker = LocalWorkerAssembly();
-        var currentVersion = typeof(PortiaBuilder).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        Assert.True(File.Exists(baselineWorker), $"The baseline worker does not exist: {baselineWorker}");
-        Assert.NotEqual(currentWorker, baselineWorker);
-        var checkpointMode = journaled ? "journal" : "standalone";
-        var originalWorker = baselineFirst ? baselineWorker : currentWorker;
-        var successorWorker = baselineFirst ? currentWorker : baselineWorker;
         await using var client = await ConnectAsync();
         var events = Events(client);
         var aggregate = Uuid.CreateVersion4();
@@ -208,95 +70,45 @@ public sealed partial class OperationalDurabilityIntegrationTests : IAsyncLifeti
         var first = DomainEventSeed.Attach(new ValueChanged(1), aggregate, 1);
         var second = DomainEventSeed.Attach(new ValueChanged(2), aggregate, 2);
         await events.AppendAsync(stream, 0, [first], ct);
-        var initialTail = new ProjectionCheckpoint(await events.GetTailCursorAsync(Target.Identity.Pattern, ct));
-        var journal = new FitzOperationalStore(client.Kv, Route);
-        var standalone = new FitzKvCheckpointStore(client.Kv, Route, KvDurability.Sync);
-        IProjectionCheckpointStore checkpoints = journaled ? journal : standalone;
-        var original = await StartWorkerAsync("hold-completion", originalWorker, checkpointMode);
-        var originalEvidence = await File.ReadAllLinesAsync(Path.Combine(_directory, "hold-completion"), ct);
-        var committedBeforeLoss = await checkpoints.LoadAsync(Target.Identity, ct);
-        var originalJournal = journaled ? await journal.ReadAsync(Target, ct) : null;
+        var initialTail = new ProjectionCheckpoint(await events.GetTailCursorAsync(Identity.Pattern, ct));
+        var mode = saved ? "hold-completion" : "hold-save";
+        var original = await StartWorkerAsync(mode);
         var originalEffects = await ReadAsync(events, "effects");
+        var previous = await new FitzKvCheckpointStore(client.Kv, Route, KvDurability.Sync).LoadAsync(Identity, ct);
 
         // Act
         await KillAsync(original);
-        await events.AppendAsync(stream, 1, [second], ct);
-        _ = await StartWorkerAsync("resume-completion", successorWorker, checkpointMode);
-        var recovery = await File.ReadAllLinesAsync(Path.Combine(_directory, "resume-completion"), ct);
-        var committedAfterLoss = await checkpoints.LoadAsync(Target.Identity, ct);
-        var finalTail = new ProjectionCheckpoint(await events.GetTailCursorAsync(Target.Identity.Pattern, ct));
-        var successorJournal = journaled ? await journal.ReadAsync(Target, ct) : null;
-        var effects = await ReadAsync(events, "effects");
-        bool? staleJournalWrite = null;
-        Exception? staleCheckpointError = null;
 
-        if (originalJournal is { } priorOwner && successorJournal is { } current)
-        {
-            staleJournalWrite = await journal.CompareExchangeAsync(current with { Revision = current.Revision + 1 },
-                current.Revision, priorOwner.OwnerSession, ct);
-        }
-        else if (!journaled)
-        {
-            var conditional = (IConditionalProjectionCheckpointStore)standalone;
-            staleCheckpointError = await Record.ExceptionAsync(() =>
-                conditional.SaveAsync(Target.Identity, initialTail, initialTail, ct).AsTask());
-        }
+        if (recreate)
+            await RecreateBrokerAsync();
 
-        var checkpointAfterFence = await checkpoints.LoadAsync(Target.Identity, ct);
-        var journalAfterFence = journaled ? await journal.ReadAsync(Target, ct) : null;
+        await using var replacement = await ConnectAsync();
+        var source = Events(replacement);
+        var checkpoints = new FitzKvCheckpointStore(replacement.Kv, Route, KvDurability.Sync);
+        var surviving = await checkpoints.LoadAsync(Identity, ct);
+        await source.AppendAsync(stream, 1, [second], ct);
+        var resume = saved ? "resume-completion" : "resume-save";
+        _ = await StartWorkerAsync(resume);
+        var recovery = await File.ReadAllLinesAsync(Path.Combine(_directory, resume), ct);
+        var committed = await checkpoints.LoadAsync(Identity, ct);
+        var tail = new ProjectionCheckpoint(await source.GetTailCursorAsync(Identity.Pattern, ct));
+        var effects = await ReadAsync(source, "effects");
+        var stale = await Record.ExceptionAsync(() => ((IConditionalProjectionCheckpointStore)checkpoints)
+            .SaveAsync(Identity, previous, initialTail, ct).AsTask());
 
         // Assert
-        Assert.Equal("completion committed", originalEvidence[0]);
-        Assert.Equal(initialTail, committedBeforeLoss);
+        Assert.Equal(saved ? initialTail : ProjectionCheckpoint.Start, previous);
+        Assert.Equal(previous, surviving);
         Assert.Equal("ready", recovery[0]);
-        Assert.EndsWith("+" + BaselineRevision, baselineFirst ? originalEvidence[1] : recovery[1], StringComparison.Ordinal);
-        Assert.Equal(currentVersion, baselineFirst ? recovery[1] : originalEvidence[1]);
-        Assert.Equal(finalTail, committedAfterLoss);
-        Assert.Equal(committedAfterLoss, checkpointAfterFence);
-        var identity = new ReactionEffectIdentity(Target.Processor, new WorkloadIdentity(Target.Processor));
-        var expectedFirstEffect = identity.Create(first.Metadata.EventId, "effect");
-        var expectedSecondEffect = identity.Create(second.Metadata.EventId, "effect");
-        Assert.Equal(expectedFirstEffect, Assert.Single(originalEffects).Event.Metadata.EventId);
-        Assert.Equal([expectedFirstEffect, expectedSecondEffect], effects.Select(record => record.Event.Metadata.EventId));
+        Assert.Equal(tail, committed);
+        Assert.IsType<ProjectionConcurrencyException>(stale);
+        Assert.Equal(committed, await checkpoints.LoadAsync(Identity, ct));
+        var identity = new ReactionEffectIdentity(Identity.ComponentName, new WorkloadIdentity(Identity.ComponentName));
+        var firstEffect = identity.Create(first.Metadata.EventId, "effect");
+        var secondEffect = identity.Create(second.Metadata.EventId, "effect");
+        Assert.Equal(firstEffect, Assert.Single(originalEffects).Event.Metadata.EventId);
+        Assert.Equal([firstEffect, secondEffect], effects.Select(record => record.Event.Metadata.EventId));
         Assert.Equal([1, 2], effects.Select(record => ((ValueChanged)record.Event).Value));
-
-        if (journaled)
-        {
-            var prior = Assert.IsType<OperationalProcessorState>(originalJournal);
-            var resumed = Assert.IsType<OperationalProcessorState>(successorJournal);
-            Assert.False(staleJournalWrite);
-            Assert.Equivalent(resumed, journalAfterFence, strict: true);
-            Assert.NotEqual(prior.OwnerSession, resumed.OwnerSession);
-            Assert.Null(resumed.Block);
-            var firstAttempt = Assert.Single(prior.Attempts);
-            Assert.Equal(OperationalAttemptOutcomes.Committed, firstAttempt.Outcome);
-            Assert.Collection(resumed.Attempts,
-                attempt => Assert.Equivalent(firstAttempt, attempt, strict: true),
-                attempt =>
-                {
-                    Assert.Equal(resumed.OwnerSession, attempt.OwnerSession);
-                    Assert.Equal(OperationalAttemptOutcomes.Committed, attempt.Outcome);
-                    Assert.Equal(second.Metadata.EventId.ToString(), Assert.Single(attempt.Sources).EventId);
-                });
-        }
-        else
-        {
-            Assert.IsType<ProjectionConcurrencyException>(staleCheckpointError);
-        }
-    }
-
-    static async Task AppendSourceAsync(FitzEventStore events, CancellationToken ct)
-    {
-        var aggregate = Uuid.CreateVersion4();
-        DomainEvent[] source = [new ValueChanged(1), new ValueChanged(2)];
-
-        for (var i = 0; i < source.Length; i++)
-        {
-            source[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, (ulong)i + 1,
-                DateTimeOffset.UtcNow));
-        }
-
-        await events.AppendAsync(new EventStreamAddress("portia-durability", "source", aggregate.ToString()), 0, source, ct);
     }
 
     static string LocalWorkerAssembly()

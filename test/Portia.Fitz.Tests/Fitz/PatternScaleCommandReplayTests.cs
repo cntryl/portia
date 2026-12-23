@@ -30,7 +30,7 @@ public sealed class PatternScaleCommandReplayTests(FitzBrokerFixture broker)
         var reactor = TestProcessors.Reactor(handler, checkpoints, pattern, identity.ComponentName);
         var runner = new ReactorRunner(events);
         var installation = new ScaleInstallation(shape, 5, 0, CommandReactors: 1);
-        var durability = new PatternScaleDurability(client, shape, false, events);
+        var durability = new PatternScaleDurability(client, shape, events);
         await AppendFactsAsync(0, 2);
         var prior = await runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct);
         await AppendFactsAsync(2, 3);

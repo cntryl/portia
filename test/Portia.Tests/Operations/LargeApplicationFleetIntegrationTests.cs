@@ -7,7 +7,7 @@ using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 
-/// <summary>Cold-starts an application with thousands of registrations on small journaled workers.</summary>
+/// <summary>Cold-starts an application with thousands of registrations on small workers.</summary>
 [Trait("Category", "FleetQualification")]
 public sealed class LargeApplicationFleetIntegrationTests
 {
@@ -17,6 +17,10 @@ public sealed class LargeApplicationFleetIntegrationTests
 
     /// <summary>Workers catch up on existing history and keep advancing without running out of memory.</summary>
     [Theory]
+    [InlineData(70, 130, 1)]
+    [InlineData(70, 130, 3)]
+    [InlineData(290, 510, 1)]
+    [InlineData(290, 510, 3)]
     [InlineData(LargeApplication.ProjectionCount, LargeApplication.ReactorCount, 3)]
     public async Task ShouldCatchUpAndKeepAdvancingGivenLargeApplicationOnConstrainedWorkers(
         int projectionCount,
@@ -55,10 +59,11 @@ public sealed class LargeApplicationFleetIntegrationTests
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
             var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(
                 new DomainEventTypeCatalog().Register<ValueChanged>(1, "portia.durability.changed")));
-            var journal = new FitzOperationalStore(client.Kv, "kv://qualification/portia/checkpoints");
+            var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://qualification/portia/checkpoints", KvDurability.Sync);
             var database = IPEndPoint.Parse((await DockerAsync("port", cassie, "5432/tcp")).Trim());
             await using var models = new CassieDataSource($"Host={database.Address};Port={database.Port};" +
                 "Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable");
+            using var progress = new CassieProjectionDatabase(models, readOnly: true);
             var aggregates = Enumerable.Range(0, LargeApplication.AreaCount).Select(_ => Uuid.CreateVersion4()).ToArray();
             await AppendAsync(0, History);
 
@@ -73,6 +78,7 @@ public sealed class LargeApplicationFleetIntegrationTests
             }
 
             // Act
+            var active = workers;
             var elapsed = Stopwatch.StartNew();
             _ = await Task.WhenAll(workers.Select(worker => DockerAsync("start", worker)));
             await UntilCaughtUpAsync(History);
@@ -80,11 +86,35 @@ public sealed class LargeApplicationFleetIntegrationTests
             await AppendAsync(History, Arrivals);
             await UntilCaughtUpAsync(History + Arrivals);
             var states = await Task.WhenAll(workers.Select(StateAsync));
-            output.WriteLine($"Caught up after {cold}, arrivals after {elapsed.Elapsed - cold}. " +
-                $"Peak MiB {string.Join(", ", await Task.WhenAll(workers.Select(PeakMemoryAsync)))}.");
+            var arrivals = elapsed.Elapsed - cold;
+            var peaks = await Task.WhenAll(workers.Select(PeakMemoryAsync));
+            var takeover = Stopwatch.StartNew();
+            _ = await DockerAsync("stop", workers[0]);
+
+            if (workerCount == 1)
+                _ = await DockerAsync("start", workers[0]);
+            else
+                active = workers[1..];
+
+            await AppendAsync(History + Arrivals, 1);
+            await UntilCaughtUpAsync(History + Arrivals + 1);
+            takeover.Stop();
+            var after = await Task.WhenAll(active.Select(StateAsync));
+            var recoveredPeaks = await Task.WhenAll(active.Select(PeakMemoryAsync));
+            _ = await Task.WhenAll(active.Select(worker => DockerAsync("stop", worker)));
+            output.WriteLine($"Caught up after {cold}, arrivals after {arrivals}, takeover after {takeover.Elapsed}. " +
+                $"Peak MiB {string.Join(", ", peaks)}, survivors {string.Join(", ", recoveredPeaks)}.");
 
             // Assert
-            Assert.All(states, state => Assert.Equal("true false 0", state));
+            Assert.All(states.Concat(after), state => Assert.Equal("true false 0", state));
+
+            foreach (var worker in workers)
+            {
+                var traffic = (await DockerAsync("logs", worker)).Split('\n')
+                    .Where(line => line.StartsWith("Traffic ", StringComparison.Ordinal)).ToArray();
+                Assert.NotEmpty(traffic);
+                output.WriteLine(string.Join(Environment.NewLine, traffic));
+            }
 
             async Task AppendAsync(int offset, int count)
             {
@@ -113,17 +143,24 @@ public sealed class LargeApplicationFleetIntegrationTests
                     {
                         var identity = new CheckpointIdentity(LargeApplication.ReactorName(index), LargeApplication.Area(index));
 
-                        if ((await journal.LoadAsync(identity, ct)).Cursor == tails[index % LargeApplication.AreaCount])
+                        if ((await checkpoints.LoadAsync(identity, ct)).Cursor == tails[index % LargeApplication.AreaCount])
                             _ = reactors.Remove(index);
                     }
 
                     foreach (var index in projections.ToArray())
                     {
-                        if (await ReadModelAsync(connection, LargeApplication.ModelName(index)) == expected)
+                        var model = LargeApplication.ModelName(index);
+                        await using var probe = new ProjectionProbe(progress, model);
+
+                        if (await ReadModelAsync(connection, model) == expected &&
+                            (await probe.LoadCheckpointAsync(LargeApplication.Projection(model), ct)).Cursor ==
+                            tails[index % LargeApplication.AreaCount])
+                        {
                             _ = projections.Remove(index);
+                        }
                     }
 
-                    var running = await Task.WhenAll(workers.Select(StateAsync));
+                    var running = await Task.WhenAll(active.Select(StateAsync));
                     output.WriteLine($"{expected}: {reactors.Count} reactors and {projections.Count} projections behind; " +
                         $"workers {string.Join(" | ", running)}");
                     Assert.All(running, state => Assert.Equal("true false 0", state));
@@ -161,7 +198,7 @@ public sealed class LargeApplicationFleetIntegrationTests
     }
 
     static async Task<string> StateAsync(string worker) => (await DockerAsync("inspect", "--format",
-        "{{.State.Running}} {{.State.OOMKilled}} {{.State.ExitCode}}", worker)).Trim();
+        "{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}", worker)).Trim();
 
     static async Task<long> PeakMemoryAsync(string worker) => long.Parse(
         await DockerAsync("exec", worker, "cat", "/sys/fs/cgroup/memory.peak"), CultureInfo.InvariantCulture) >> 20;
