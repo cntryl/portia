@@ -114,9 +114,6 @@ sealed partial class PortiaWorkloadService(
 
         _passes.Register(_registrations.SelectMany(item => item.Dependencies));
 
-        if (((object?)_partitionCoordinator ?? _coordinator) is IAdmissionCoordinator fleet)
-            fleet.Admission = _passes;
-
         foreach (var registration in _registrations)
         {
             await using var scope = scopes.CreateAsyncScope();

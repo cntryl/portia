@@ -6,17 +6,9 @@ sealed class FitzWorkloadCoordinator(
     ILeaseClient leases,
     FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger,
-    TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator
+    TimeProvider? clock) : IWorkloadPartitionCoordinator
 {
-    public WorkerAdmission? Admission { private get; set; }
-
     public TimeSpan ReconciliationInterval => options.ReconciliationInterval;
-
-    public Task RunAsync(
-        Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-        Func<WorkloadIdentity, CancellationToken, Task> run,
-        CancellationToken ct = default
-    ) => CreateCoordinator().RunAsync(workloads, run, ct);
 
     public Task RunPartitionsAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -46,6 +38,5 @@ sealed class FitzWorkloadCoordinator(
     }
 
     ShardedWorkloadCoordinator CreateCoordinator() =>
-        new(new FitzPartitionLeaseCompetitor(leases), new FitzFleetMembership(leases), options, logger, clock,
-            admission: Admission);
+        new(new FitzPartitionLeaseCompetitor(leases), new FitzFleetMembership(leases), options, logger, clock);
 }
