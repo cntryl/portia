@@ -78,13 +78,13 @@ Run the example from the repository root with the [.NET SDK and package access](
 The tests use in-memory persistence and the registered reactor and request handlers.
 
 ```sh
-dotnet test --project test/Portia.Tests -c Release --filter-class '*OperationalValidationAuthorityTests'
+dotnet test --project test/Portia.Tests -c Release --filter-class '*ValidationAuthorityTests'
 ```
 
 Trace the confirm path, a competing reservation that wins after preflight, a mismatched outcome,
 and recovery when a commit reply is lost. Build a status query by projecting the Order's committed
 facts so the caller can see pending, confirmation, or rejection.
-[Reservation workflow tests](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs) ·
+[Reservation workflow tests](../test/Portia.Tests/Processing/ValidationAuthorityTests.cs) ·
 [Reaction dispatch example](projectors-and-reactors.md#reactions)
 
 ## Explicit resolution

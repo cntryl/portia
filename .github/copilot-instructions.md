@@ -30,7 +30,7 @@ Run one test by fully qualified method name:
 ```sh
 dotnet test --project test/Portia.Tests/Portia.Tests.csproj \
   --configuration Release --no-build \
-  --filter-method "Cntryl.Portia.OperationalValidationAuthorityTests.ShouldRecordAuthoritativeRejectionAsSuccessfulProcessingGivenAdvisoryRace"
+  --filter-method "Cntryl.Portia.ValidationAuthorityTests.ShouldRecordAuthoritativeRejectionAsSuccessfulProcessingGivenAdvisoryRace"
 ```
 
 Use `--filter-class`, `--filter-namespace`, or `--filter-trait` for broader selections. Do not mix

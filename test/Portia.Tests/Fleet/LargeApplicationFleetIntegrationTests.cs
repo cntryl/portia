@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using Cntryl.Cassie.Connection;
-using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
+using static Cntryl.Portia.DurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 
@@ -41,7 +41,7 @@ public sealed class LargeApplicationFleetIntegrationTests
         var name = "portia-large-" + Guid.NewGuid().ToString("N");
         var (fitz, cassie, objects) = (name + "-fitz", name + "-cassie", name + "-objects");
         var workers = Enumerable.Range(1, workerCount).Select(index => $"{name}-worker{index}").ToArray();
-        var binaries = Path.GetFullPath("../../../../../test/Portia.Operations.TestWorker/bin/" +
+        var binaries = Path.GetFullPath("../../../../../test/Portia.TestWorker/bin/" +
             $"{new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name}/net11.0", AppContext.BaseDirectory);
         var containers = new List<string>();
         _ = await DockerAsync("network", "create", name);
@@ -95,7 +95,7 @@ public sealed class LargeApplicationFleetIntegrationTests
                 _ = await DockerAsync("create", "--name", worker, "--network", name, "--cpus", "0.5",
                     "--memory", "512m", "--memory-swap", "512m", "--init",
                     "--mount", $"type=bind,source={binaries},target=/app,readonly", WorkerImage,
-                    "dotnet", "/app/Portia.Operations.TestWorker.dll", "large-fleet", worker,
+                    "dotnet", "/app/Portia.TestWorker.dll", "large-fleet", worker,
                     projectionCount.ToString(CultureInfo.InvariantCulture), reactorCount.ToString(CultureInfo.InvariantCulture));
             }
 

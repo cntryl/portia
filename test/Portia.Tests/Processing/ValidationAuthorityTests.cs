@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Processing success consumes participant authority without turning advisory reads into guarantees.</summary>
-public sealed partial class OperationalValidationAuthorityTests
+public sealed partial class ValidationAuthorityTests
 {
     /// <summary>Asking for a sold unit under new reservation IDs leaves its stream bounded.</summary>
     [Fact]

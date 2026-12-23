@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Cntryl.Cassie.Connection;
-using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
+using static Cntryl.Portia.DurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 
@@ -228,7 +228,7 @@ sealed class ConstrainedFleet : IAsyncDisposable
         var (fitz, cassie) = (_name + "-fitz", _name + "-cassie");
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         var binaries = Path.GetFullPath(
-            $"../../../../../test/Portia.Operations.TestWorker/bin/{configuration}/net11.0", AppContext.BaseDirectory);
+            $"../../../../../test/Portia.TestWorker/bin/{configuration}/net11.0", AppContext.BaseDirectory);
         var workerFiles = Path.Combine(_root, "app");
         // Deliberately track latest: provider regressions must fail this qualification.
         var fitzImage = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest";
@@ -277,7 +277,7 @@ sealed class ConstrainedFleet : IAsyncDisposable
                 "--memory", "512m", "--memory-swap", "512m", "--init",
                 "--mount", $"type=bind,source={workerFiles},target=/app,readonly",
                 "--mount", $"type=bind,source={_signals},target=/signals", WorkerImage,
-                "dotnet", "/app/Portia.Operations.TestWorker.dll", "fleet", id);
+                "dotnet", "/app/Portia.TestWorker.dll", "fleet", id);
             _containers.Add(worker);
         }
     }
