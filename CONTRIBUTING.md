@@ -24,7 +24,7 @@ Run the group affected by your change. The project names and traits match the
 | `CassieIntegration` | `Portia.Cassie.Tests` | Cassie and Fitz |
 | `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
 | `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
-| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers. The cloud case adds Sqrzl. |
+| `FleetQualification` | `Portia.Tests`, `Portia.Fitz.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers. The cloud case adds Sqrzl. |
 
 For example, start Fitz, wait for readiness, and run its tests:
 
@@ -52,11 +52,18 @@ Run the constrained fleet qualification when changing workload admission, owners
 recovery. It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps
 each fleet running for over six minutes, and verifies durable progress after ownership loss. That
 test reports the provider image digests. A separate case cold-starts an application with 280
-projections, 490 reactors, and 2,197 requests on three such workers.
+projections, 490 reactors, and 2,197 requests on three such workers. Another stops a worker with
+`SIGTERM` while one of its handlers is slow to finish.
 
 ```sh
-dotnet test --project test/Portia.Tests -c Release --filter-trait Category=FleetQualification --output Detailed
+for project in Portia.Tests Portia.Fitz.Tests; do
+  dotnet test --project "test/$project" -c Release --filter-trait Category=FleetQualification --output Detailed
+done
 ```
+
+To run them on GitHub instead, start the
+[fleet qualification workflow](.github/workflows/fleet-qualification.yml) on your branch. It runs only
+when someone starts it, and no merge or release waits for it.
 
 The [pattern-scale qualification](docs/performance-and-scaling.md#qualify-worker-memory) runs
 in a manually dispatched GitHub Actions workflow. It requires Docker with
