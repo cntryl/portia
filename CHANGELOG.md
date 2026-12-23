@@ -4,6 +4,30 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.2
+
+- **Change any partition coordinator you wrote yourself.** `IWorkloadPartitionCoordinator.RunPartitionsAsync`
+  passes a `WorkloadOwnership` instead of a cancellation token. Cancel `Stopping` where you cancelled
+  the token, and cancel `Lost` as well when ownership ends without a release.
+  [Workload coordination](docs/application-setup.md#workload-coordination)
+- Fitz registers `IWorkloadPartitionCoordinator` only. Resolving `IWorkloadCoordinator` no longer
+  returns its coordinator.
+- `FleetRunOptions.ShareAdmissionHints` is removed. Each worker adapts its own concurrency, and fleet
+  coordination uses leases only.
+- A reactor that handles one event at a time keeps its progress when a later event in the batch fails
+  or the worker is asked to stop. It continues from that event instead of repeating the batch. A crash
+  or a lost shard lease still repeats it with the same effect IDs. [Recovery](docs/operations.md)
+- **A stop that times out is now an error.** `PortiaWorkerDrain.DrainAsync` could report success while
+  work was still running after `PartitionStopTimeout`. Work that ignores a lost shard lease now has the
+  same limit, and exceeding it stops the worker.
+- A worker that is stopping leaves the fleet first, so its slowest shard no longer keeps other workers
+  from taking the rest. When a worker joins, one slow shard no longer holds up the others either.
+- A worker that keeps restarting no longer blocks takeover for the whole fleet. It waits longer each
+  time before it is given work. While one keeps failing, a worker with a new ID can wait up to four
+  settle periods, about 8 seconds by default. Set a stable `WorkerId` so the wait applies to the worker
+  that is failing.
+- Setting the system clock back no longer stops polling, admission recovery, or notification retries.
+
 ## 0.26.1
 
 - **With operations enabled, stop every 0.26.0 worker before starting this version.** If a 0.26.0
