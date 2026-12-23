@@ -21,7 +21,7 @@ Run the group affected by your change. The project names and traits match the
 | Trait | Test projects under `test/` | Providers |
 | --- | --- | --- |
 | `BrokerIntegration` | `Portia.Fitz.Tests`, `Portia.Consumer.Tests`, `Portia.Tests` | Fitz |
-| `CassieIntegration` | `Portia.Cassie.Tests`, `Portia.Tests` | Cassie and Fitz |
+| `CassieIntegration` | `Portia.Cassie.Tests` | Cassie and Fitz |
 | `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
 | `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
 | `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers |
