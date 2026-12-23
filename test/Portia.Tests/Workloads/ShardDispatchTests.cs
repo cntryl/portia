@@ -373,6 +373,96 @@ public sealed class ShardDispatchTests
             });
     }
 
+    /// <summary>A suspended workload runs again only when its key is assigned again.</summary>
+    [Fact]
+    public async Task ShouldStaySuspendedUntilReassignmentGivenWakeupsAndRescans()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var suspended = new WorkloadIdentity("suspended");
+        var peer = new WorkloadIdentity("peer");
+        var both = Partition(suspended, peer);
+        var membership = both;
+        var wakeups = new Dictionary<WorkloadIdentity, Action>();
+        var assignments = 0;
+        var suspendedRuns = 0;
+        var peerRuns = 0;
+        var ended = 0;
+        var dispatcher = new ShardDispatch(new PassGate(1), TimeProvider.System, TimeSpan.FromMilliseconds(5));
+
+        // Act
+        var run = dispatcher.RunAsync(() => Volatile.Read(ref membership), Create, ct);
+        int whileSuspended;
+
+        try
+        {
+            await WaitUntilAsync(() => Volatile.Read(ref suspendedRuns) == 1 && Volatile.Read(ref peerRuns) >= 1);
+
+            // Each round wakes both keys and publishes a new snapshot, which rescans every key.
+            for (var round = 0; round < 10; round++)
+            {
+                var observed = Volatile.Read(ref peerRuns);
+                wakeups[suspended]();
+                Volatile.Write(ref membership, Partition(suspended, peer));
+                wakeups[peer]();
+                await WaitUntilAsync(() => Volatile.Read(ref peerRuns) > observed);
+            }
+
+            whileSuspended = Volatile.Read(ref suspendedRuns);
+            Volatile.Write(ref membership, Partition(peer));
+            await WaitUntilAsync(() => Volatile.Read(ref ended) == 1);
+            Volatile.Write(ref membership, both);
+            await WaitUntilAsync(() => Volatile.Read(ref suspendedRuns) > whileSuspended);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(1, whileSuspended);
+        Assert.Equal(2, suspendedRuns);
+        Assert.Equal(2, assignments);
+
+        static WorkloadPartition Partition(params WorkloadIdentity[] keys) => new(keys, keys.Contains);
+
+        async Task WaitUntilAsync(Func<bool> condition)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+            while (!condition())
+                await Task.Delay(1, deadline.Token);
+        }
+
+        ShardDispatch.Assignment Create(WorkloadIdentity identity, Action wake, CancellationToken ownership)
+        {
+            wakeups[identity] = wake;
+
+            if (identity == peer)
+            {
+                return new ShardDispatch.Assignment((_, _) =>
+                {
+                    _ = Interlocked.Increment(ref peerRuns);
+                    return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromMinutes(1), WakeOnCommit: true));
+                }, static () => ValueTask.CompletedTask);
+            }
+
+            _ = Interlocked.Increment(ref assignments);
+            return new ShardDispatch.Assignment((_, _) =>
+            {
+                _ = Interlocked.Increment(ref suspendedRuns);
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, () =>
+            {
+                _ = Interlocked.Increment(ref ended);
+                return ValueTask.CompletedTask;
+            });
+        }
+    }
+
     /// <summary>A delayed workload releases the dispatcher and resumes with the same assignment.</summary>
     [Fact]
     public async Task ShouldProgressPeerGivenAWorkloadRetry()

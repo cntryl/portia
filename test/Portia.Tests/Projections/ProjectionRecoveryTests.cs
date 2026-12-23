@@ -65,6 +65,69 @@ public sealed partial class ProjectionRecoveryTests
         Assert.Equal(2, native.Changes);
     }
 
+    /// <summary>A confirmed commit followed by cleanup failure resumes without reapplying any event.</summary>
+    [Fact]
+    public async Task ShouldResumeWithoutReplayGivenConfirmedProjectionAndCleanupFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await EventsAsync();
+        var native = new NativeStore { FailDispose = true };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ProjectorRunner(events)
+            .RunAsync(Probe(native), ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var resumed = await new ProjectorRunner(events).RunAsync(Probe(native), native.Checkpoint, ct: ct);
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Disposing, failure.Stage);
+        Assert.Equal(native.Checkpoint, failure.Checkpoint);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.Equal(await events.GetTailCursorAsync(Source, ct), resumed.Cursor);
+        Assert.Equal(2, native.Changes);
+    }
+
+    /// <summary>A worker that commits after its successor cannot apply rows or move the checkpoint back.</summary>
+    [Fact]
+    public async Task ShouldRejectStaleCommitGivenSuccessorAdvancedDuringHandling()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await EventsAsync();
+        var store = new Cntryl.Portia.Testing.InMemoryProjectionStore();
+        var identity = new CheckpointIdentity("projection", Source);
+        var successor = TestProcessors.Projector(new HandoffProjector(static () => Task.CompletedTask), store, Source,
+            identity.ComponentName);
+        var advanced = ProjectionCheckpoint.Start;
+        var stale = TestProcessors.Projector(new HandoffProjector(async () =>
+        {
+            if (advanced == ProjectionCheckpoint.Start)
+                advanced = await new ProjectorRunner(events).RunAsync(successor, ProjectionCheckpoint.Start, ct: ct);
+        }), store, Source, identity.ComponentName);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ProjectorRunner(events)
+            .RunAsync(stale, ProjectionCheckpoint.Start, new ProjectionRunOptions { MaxBatchSize = 1 }, ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.IsType<ProjectionConcurrencyException>(failure.InnerException);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.Equal(await events.GetTailCursorAsync(Source, ct), advanced.Cursor);
+        Assert.Equal(advanced, await store.LoadCheckpointAsync(identity, ct));
+    }
+
+    internal sealed class HandoffProjector(Func<Task> handOff) : IProjectorHandler<ValueChanged>
+    {
+        public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
+        {
+            await handOff();
+            return Result.Success;
+        }
+    }
+
     internal static async Task<InMemoryEventStore> EventsAsync()
     {
         var events = new InMemoryEventStore();

@@ -109,6 +109,43 @@ public sealed class ReactorRunnerTests
         Assert.Equal(winner, await store.LoadAsync(identity, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>A worker that finishes after its successor cannot move the checkpoint back.</summary>
+    [Fact]
+    public async Task ShouldRejectStaleSaveGivenSuccessorAdvancedDuringHandling()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await StoreValuesAsync(1, 2, 3);
+        var checkpoints = new RecordingCheckpointStore();
+        var successor = TestProcessors.Reactor(new RecordingSingleReactor(), checkpoints, Source, "handoff");
+        var advanced = ProjectionCheckpoint.Start;
+        var stale = TestProcessors.Reactor(new HandoffReactor(async () =>
+            advanced = await new ReactorRunner(events).RunAsync(successor, ProjectionCheckpoint.Start, ct: ct)),
+            checkpoints, Source, "handoff");
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(events)
+            .RunAsync(stale, ProjectionCheckpoint.Start, 1, ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.IsType<ProjectionConcurrencyException>(failure.InnerException);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.Equal(await events.CursorAfterAsync(Source, 3), advanced.Cursor);
+        Assert.Equal(advanced, await checkpoints.LoadAsync(new CheckpointIdentity("handoff", Source), ct));
+        Assert.Single(checkpoints.SavedCursors);
+    }
+
+    internal sealed class HandoffReactor(Func<Task> handOff) : IReactorHandler<ValueChanged>
+    {
+        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        {
+            await handOff();
+            return Result.Success;
+        }
+    }
+
     /// <summary>An unsupported checkpoint store is rejected before reactor effects run.</summary>
     [Fact]
     public async Task ShouldSkipReactorInvocationGivenUnsupportedCheckpointStore()
