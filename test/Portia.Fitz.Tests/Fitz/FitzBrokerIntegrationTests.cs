@@ -1473,15 +1473,33 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
     sealed class FitzWorkloadCoordinatorWorker(
         FitzClient client,
         FitzApplicationConnection connection,
-        IWorkloadCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
+        FitzWorkloadCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
     {
-        public IWorkloadCoordinator Coordinator { get; } = coordinator;
+        public IWorkloadCoordinator Coordinator { get; } = new Shards(coordinator);
 
         public async ValueTask DisposeAsync()
         {
             await connection.DisposeAsync();
             await client.DisposeAsync();
         }
+    }
+
+    // The suite drives a partition coordinator through its partitions, never through one callback per workload.
+    sealed class Shards(FitzWorkloadCoordinator coordinator) : IWorkloadCoordinator, IWorkloadPartitionCoordinator
+    {
+        public TimeSpan ReconciliationInterval => coordinator.ReconciliationInterval;
+
+        public Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        ) => throw new NotSupportedException("Fitz coordinates partitions.");
+
+        public Task RunPartitionsAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            CancellationToken ct = default
+        ) => coordinator.RunPartitionsAsync(workloads, run, ct);
     }
 
     sealed class FitzKvProjectionProbe(FitzBrokerFixture broker) : IProjectionStoreConformanceProbe

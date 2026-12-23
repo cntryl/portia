@@ -2,11 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
-interface IAdmissionCoordinator
-{
-    WorkerAdmission Admission { set; }
-}
-
 sealed record CapacityClassifier(
     Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false,
     string? Dependency = null);

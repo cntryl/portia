@@ -15,17 +15,22 @@ public sealed class LargeApplicationFleetIntegrationTests
     const int History = 80;
     const int Arrivals = 5;
 
-    /// <summary>Workers catch up on existing history and keep advancing without running out of memory.</summary>
+    /// <summary>
+    ///     Workers catch up on existing history and keep advancing without running out of memory. In cloud mode
+    ///     each sync commit waits for object storage, as it does in production.
+    /// </summary>
     [Theory]
-    [InlineData(70, 130, 1)]
-    [InlineData(70, 130, 3)]
-    [InlineData(290, 510, 1)]
-    [InlineData(290, 510, 3)]
-    [InlineData(LargeApplication.ProjectionCount, LargeApplication.ReactorCount, 3)]
+    [InlineData(70, 130, 1, "local")]
+    [InlineData(70, 130, 3, "local")]
+    [InlineData(290, 510, 1, "local")]
+    [InlineData(290, 510, 3, "local")]
+    [InlineData(LargeApplication.ProjectionCount, LargeApplication.ReactorCount, 3, "local")]
+    [InlineData(LargeApplication.ProjectionCount, LargeApplication.ReactorCount, 3, "cloud")]
     public async Task ShouldCatchUpAndKeepAdvancingGivenLargeApplicationOnConstrainedWorkers(
         int projectionCount,
         int reactorCount,
-        int workerCount
+        int workerCount,
+        string storage
     )
     {
         // Arrange
@@ -34,7 +39,7 @@ public sealed class LargeApplicationFleetIntegrationTests
         var ct = deadline.Token;
         var output = TestContext.Current.TestOutputHelper!;
         var name = "portia-large-" + Guid.NewGuid().ToString("N");
-        var (fitz, cassie) = (name + "-fitz", name + "-cassie");
+        var (fitz, cassie, objects) = (name + "-fitz", name + "-cassie", name + "-objects");
         var workers = Enumerable.Range(1, workerCount).Select(index => $"{name}-worker{index}").ToArray();
         var binaries = Path.GetFullPath("../../../../../test/Portia.Operations.TestWorker/bin/" +
             $"{new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name}/net11.0", AppContext.BaseDirectory);
@@ -43,12 +48,29 @@ public sealed class LargeApplicationFleetIntegrationTests
 
         try
         {
+            string[] store = ["-e", "FITZ_STORAGE_MODE=local", "-e", "FITZ_STORAGE_PATH=/tmp/fitz"];
+
+            if (storage == "cloud")
+            {
+                containers.Add(objects);
+                _ = await DockerAsync("run", "-d", "--name", objects, "--network", name, "--network-alias", "objects",
+                    "--memory", "1g", "-e", "SQRZL_BLOBS_PATH=/app/blobs", "-e", "SQRZL_BUCKET_LIST=fitz",
+                    "-e", "SQRZL_ACCESS_KEY_ID=portia-test", "-e", "SQRZL_SECRET_ACCESS_KEY=portia-local-secret",
+                    Environment.GetEnvironmentVariable("SQRZL_TEST_IMAGE") ?? "ghcr.io/sqrzl/sqrzl:latest");
+                store =
+                [
+                    "-e", "FITZ_STORAGE_MODE=cloud", "-e", "FITZ_STORAGE_PROVIDER=s3-compatible",
+                    "-e", "FITZ_STORAGE_ENDPOINT=http://objects:9000", "-e", "FITZ_STORAGE_BUCKET=fitz",
+                    "-e", "FITZ_STORAGE_CACHE_PATH=/tmp/fitz", "-e", "AWS_ACCESS_KEY_ID=portia-test",
+                    "-e", "AWS_SECRET_ACCESS_KEY=portia-local-secret"
+                ];
+            }
+
             containers.Add(fitz);
-            _ = await DockerAsync("run", "-d", "--name", fitz, "--network", name, "--network-alias", "fitz",
-                "--memory", "1g", "-p", "127.0.0.1::4090", "-e", "OTEL_ENABLED=false", "-e", "FITZ_ADMIN_AUTH_MODE=open",
-                "-e", "FITZ_AUTH_REQUIRED=false", "-e", "FITZ_STORAGE_MODE=local", "-e", "FITZ_STORAGE_PATH=/tmp/fitz",
-                "-e", "FITZ_TCP_ENABLED=false",
-                Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest");
+            _ = await DockerAsync(["run", "-d", "--name", fitz, "--network", name, "--network-alias", "fitz",
+                "--restart", "on-failure", "--memory", "1g", "-p", "127.0.0.1::4090", "-e", "OTEL_ENABLED=false",
+                "-e", "FITZ_ADMIN_AUTH_MODE=open", "-e", "FITZ_AUTH_REQUIRED=false", "-e", "FITZ_TCP_ENABLED=false",
+                .. store, Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest"]);
             containers.Add(cassie);
             _ = await DockerAsync("run", "-d", "--name", cassie, "--network", name, "--network-alias", "cassie",
                 "--memory", "1g", "-p", "127.0.0.1::5432", "-e", "CASSIE_STORAGE_MODE=memory",
@@ -59,7 +81,7 @@ public sealed class LargeApplicationFleetIntegrationTests
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
             var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(
                 new DomainEventTypeCatalog().Register<ValueChanged>(1, "portia.durability.changed")));
-            var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://qualification/portia/checkpoints", KvDurability.Sync);
+            var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://qualification/portia/checkpoints");
             var database = IPEndPoint.Parse((await DockerAsync("port", cassie, "5432/tcp")).Trim());
             await using var models = new CassieDataSource($"Host={database.Address};Port={database.Port};" +
                 "Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable");

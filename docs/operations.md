@@ -12,13 +12,15 @@ succeeded. Applications own participant outcomes, compensation, and reconciliati
 | Processor | One successful batch commits | If the batch fails or the worker stops |
 | --- | --- | --- |
 | Projector | Its rows and checkpoint, in one transaction | Nothing from the batch is kept. It runs again from the previous checkpoint. |
-| Reactor | Its checkpoint, after every effect in the batch succeeds | The checkpoint does not move. Effects that already ran can run again with the same effect IDs. |
+| Reactor | Its checkpoint, after every effect in the batch succeeds | If a handler fails, the checkpoint moves up to the failed event, which runs again. If the worker stops first, the checkpoint does not move and the whole batch can run again with the same effect IDs. |
+
+A batch handler is one unit: if it fails, its whole batch runs again.
 
 An idle processor reads its checkpoint and commits nothing.
 
 A reactor's effects happen outside the checkpoint commit, so make each effect safe to repeat. Pass
 `context.CreateEffectId(...)` to the receiver and let the receiver recognize a duplicate. If a
-receiver cannot do that, set `MaxBatchSize = 1` so that a failure repeats at most one event's effects.
+receiver cannot do that, set `MaxBatchSize = 1` so that a worker stop repeats at most one event's effects.
 [Reactions](projectors-and-reactors.md#reactions)
 
 Every write compares the stored checkpoint with the one the pass started from. A worker that
@@ -27,12 +29,14 @@ finishes after its replacement has moved on is rejected, and its projector rows 
 ### Choose reactor checkpoint durability
 
 ```csharp
-fitz.UseKvCheckpoints("kv://application/portia/checkpoints", KvDurability.Sync)
+fitz.UseKvCheckpoints("kv://application/portia/checkpoints")
 ```
 
-`UseKvCheckpoints(route)` without a durability uses `KvDurability.Buffered`. It costs less, but a
-broker crash can lose recent checkpoints and repeat the effects behind them. `KvDurability.Sync`
-waits for storage before the batch counts as done. Projectors use their repository's own setting.
+Checkpoints are buffered by default. A broker crash can lose the most recent ones, and a lost
+checkpoint is only a replay: the batches behind it run again with the same effect IDs, as they do when a
+worker stops. Pass `KvDurability.Sync` to make each batch wait for storage first. That narrows the
+replay after a broker crash and does not remove it, and with cloud storage every batch then waits for
+object storage. Projectors use their repository's own setting.
 
 ## When a processor fails
 

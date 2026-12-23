@@ -70,7 +70,6 @@ public sealed class PortiaFitzBuilder
         _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadPartitionCoordinator>(
             provider => provider.GetRequiredService<FitzWorkloadCoordinator>());
         services.TryAdd(_coordinatorRegistration);
-        services.TryAddSingleton<IWorkloadCoordinator>(provider => provider.GetRequiredService<FitzWorkloadCoordinator>());
     }
 
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector

@@ -219,6 +219,31 @@ public sealed class ProcessorBatchTelemetryTests
         Assert.Equal(ProjectionRunOptions.Default.MaxBatchSize, batch.GetTagItem("portia.processor.batch.configured_limit"));
     }
 
+    /// <summary>A batch that fails part way ends in error, and the retry's batch starts at the failed event.</summary>
+    [Fact]
+    public async Task ShouldTraceRetryFromFailedEventGivenFailureInsideBatch()
+    {
+        // Arrange
+        using var listener = Listen(out var activities);
+        await AppendAsync(3);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var handled = 0;
+        var reactor = Reactor(() => ValueTask.FromResult(++handled == 2
+            ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success), checkpoints);
+        var runner = new ReactorRunner(_events);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var saved = await checkpoints.LoadAsync(new CheckpointIdentity("described-reactor", Source), ct);
+        _ = await runner.RunAsync(reactor, saved, ct: ct);
+
+        // Assert
+        Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal([(3, "fault"), (2, "success")], Batches(activities).Select(batch =>
+            ((int)batch.GetTagItem("portia.processor.event.count")!, (string)batch.GetTagItem("portia.outcome")!)));
+    }
+
     static ActivityListener Listen(out ConcurrentQueue<Activity> activities)
     {
         var captured = new ConcurrentQueue<Activity>();

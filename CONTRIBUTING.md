@@ -24,7 +24,7 @@ Run the group affected by your change. The project names and traits match the
 | `CassieIntegration` | `Portia.Cassie.Tests` | Cassie and Fitz |
 | `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
 | `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
-| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers |
+| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers. The cloud case adds Sqrzl. |
 
 For example, start Fitz, wait for readiness, and run its tests:
 

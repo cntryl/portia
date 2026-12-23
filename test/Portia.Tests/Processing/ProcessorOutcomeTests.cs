@@ -29,6 +29,9 @@ public sealed partial class ProcessorOutcomeTests
         var source = await SeedAsync();
         var conflict = RequestError.Conflict("private failure", transient);
         var state = new State { Error = conflict };
+        // A single-event reactor keeps the events it handled before the failure. The others replay the batch.
+        var single = !projection && mode == 0;
+        var committed = single ? new ProjectionCheckpoint(await source.CursorAfterAsync(Source, 1)) : ProjectionCheckpoint.Start;
 
         // Act
         var error = await Record.ExceptionAsync(() => RunAsync(source, state, projection, mode));
@@ -46,9 +49,9 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal("outcomes", failure.Identity.ComponentName);
         Assert.Equal(failedCheckpoint, failure.Checkpoint);
-        Assert.Equal(ProjectionCheckpoint.Start, failure.Checkpoint);
-        Assert.Equal(0UL, failure.FirstSource?.ResourceOffset);
-        Assert.Equal(2UL, failure.LastSource?.ResourceOffset);
+        Assert.Equal(committed, failure.Checkpoint);
+        Assert.Equal(single ? 1UL : 0UL, failure.FirstSource?.ResourceOffset);
+        Assert.Equal(single ? 1UL : 2UL, failure.LastSource?.ResourceOffset);
         Assert.Equal([1, 2], failedSeen);
         Assert.Equal(projection ? 0 : 3, failedValue);
         Assert.DoesNotContain("private failure", failure.Message, StringComparison.Ordinal);
@@ -64,8 +67,8 @@ public sealed partial class ProcessorOutcomeTests
         }
 
         Assert.Equal(await source.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
-        Assert.Equal(projection ? 6 : 9, state.Value);
-        Assert.Equal([1, 2, 1, 2, 3], state.Seen);
+        Assert.Equal(projection ? 6 : single ? 8 : 9, state.Value);
+        Assert.Equal(single ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
     }
 
     /// <summary>Keeps the original exception and its source when a handler throws.</summary>

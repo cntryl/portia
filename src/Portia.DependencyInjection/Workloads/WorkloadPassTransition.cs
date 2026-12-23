@@ -22,6 +22,7 @@ sealed partial class WorkloadPassTransition(
     static partial void LogNewerSchemaWait(ILogger logger, string component, string eventName, int version);
 
     int _consecutiveFailures;
+    ProjectionCheckpoint? _failedAt;
 
     internal async ValueTask<Decision> StepAsync(bool woken, CancellationToken ct)
     {
@@ -75,6 +76,7 @@ sealed partial class WorkloadPassTransition(
             return RecordFailure(failure);
 
         _consecutiveFailures = 0;
+        _failedAt = null;
 
         return result.Next == WorkloadPass.Disposition.Continue
             ? new Decision(Action.Continue, Woken: !result.Yielded, Yield: completedInline)
@@ -83,6 +85,15 @@ sealed partial class WorkloadPassTransition(
 
     Decision RecordFailure(Exception failure)
     {
+        // Attempts count against one position. A handler that failed further along has made progress.
+        if (failure is ProcessorFailureException { Stage: ProcessorFailureStage.Handling, Checkpoint: { } reached })
+        {
+            if (_failedAt is { } previous && previous != reached)
+                _consecutiveFailures = 0;
+
+            _failedAt = reached;
+        }
+
         _consecutiveFailures++;
         PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload);
         // A permanent failure or a spent attempt budget suspends the workload until it is assigned again.

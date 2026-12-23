@@ -85,8 +85,7 @@ public sealed class LeaseOnlyFleetTests
 
             await using var provider = services.BuildServiceProvider();
             var connection = provider.GetRequiredService<FitzApplicationConnection>();
-            var coordinator = provider.GetRequiredService<IWorkloadCoordinator>();
-            ((IAdmissionCoordinator)coordinator).Admission = new WorkerAdmission(2, TimeProvider.System);
+            var coordinator = provider.GetRequiredService<IWorkloadPartitionCoordinator>();
             var owner = provider.GetRequiredService<IProcessorOwnerProbe>();
             var clients = new[] { connection.Client, connection.Coordination }.Distinct().ToArray();
             var workloads = Enumerable.Range(0, 64).Select(index => new WorkloadIdentity($"work{index}")).ToArray();
@@ -99,8 +98,7 @@ public sealed class LeaseOnlyFleetTests
             _ = peerServices.AddPortia().AddFitz(peer, fitz =>
                 fitz.DisableRequestWorkers().UseFleet(options with { WorkerId = "second" }));
             await using var second = peerServices.BuildServiceProvider();
-            var joining = second.GetRequiredService<IWorkloadCoordinator>();
-            ((IAdmissionCoordinator)joining).Admission = new WorkerAdmission(2, TimeProvider.System);
+            var joining = second.GetRequiredService<IWorkloadPartitionCoordinator>();
 
             foreach (var current in clients)
                 await current.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(10)), ct);
@@ -120,7 +118,7 @@ public sealed class LeaseOnlyFleetTests
             foreach (var queue in connections)
                 queue.Clear();
 
-            var run = coordinator.RunAsync(() => workloads, async (identity, cancel) =>
+            var run = RunShardsAsync(coordinator, workloads, async (identity, cancel) =>
             {
                 _ = Interlocked.Increment(ref starts);
                 active[identity] = 0;
@@ -139,7 +137,7 @@ public sealed class LeaseOnlyFleetTests
             var observed = await owner.ObserveAsync(workloads[0], ct);
             var leases = await connection.Coordination.Lease.ListAsync("lease://fleet/members-shards/*", ct: ct);
             using var leave = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var other = joining.RunAsync(() => workloads, async (identity, cancel) =>
+            var other = RunShardsAsync(joining, workloads, async (identity, cancel) =>
             {
                 _ = joined.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancel);
@@ -190,6 +188,15 @@ public sealed class LeaseOnlyFleetTests
         {
             _ = await DockerAsync("rm", "-f", "--volumes", name);
         }
+
+        // Each shard callback holds its lease until the shard is lost, as the hosted worker's does.
+        static Task RunShardsAsync(
+            IWorkloadPartitionCoordinator fleet,
+            WorkloadIdentity[] declared,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken token
+        ) => fleet.RunPartitionsAsync(() => declared, (shard, cancel) => Task.WhenAll(
+            [Task.Delay(Timeout.InfiniteTimeSpan, cancel), .. shard().Keys.Select(identity => run(identity, cancel))]), token);
 
         async Task StartAsync(string bind) =>
             _ = await DockerAsync("run", "-d", "--name", name, "-p", bind, "-e", "OTEL_ENABLED=false",
