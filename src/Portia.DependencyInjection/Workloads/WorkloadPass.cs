@@ -12,7 +12,8 @@ sealed class WorkloadPass(
     WorkloadIdentity identity,
     WorkloadNotifications? notifications,
     ProcessorRuntimeStatus? observation,
-    ILogger? logger)
+    ILogger? logger,
+    CancellationToken ownershipLost = default)
 {
     readonly string[] _dependencies = registration.Dependencies;
     bool _initial = true;
@@ -186,6 +187,7 @@ sealed class WorkloadPass(
         {
             ConfiguredBatchSize = registration.Processing.MaxBatchSize,
             AdmissionWait = admissionWait,
+            OwnershipLost = ownershipLost,
             ShouldYield = () => yielded = gate.ShouldYield(started),
             ObserveStage = observation is null ? null : observation.ObserveProcessing,
             RecordProgress = observation is null ? null : observation.RecordProgress

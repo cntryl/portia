@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
@@ -157,6 +158,169 @@ public sealed class FleetChangeTests
             .Order(StringComparer.Ordinal));
     }
 
+    /// <summary>
+    ///     A worker that is asked to stop leaves the fleet at once. Peers then take the partitions it has
+    ///     released, without waiting for its slowest one.
+    /// </summary>
+    [Fact]
+    public async Task ShouldLeaveFleetBeforeWorkStopsGivenWorkerStopsWithSlowPartition()
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"]);
+        await fleet.TickAsync(2);
+        await fleet.WaitForAsync(Assigned(["worker-a"]));
+        fleet.Block(Partitions[0]);
+
+        // Act
+        var stop = fleet.StopAsync();
+        var stayed = await Record.ExceptionAsync(() =>
+            fleet.Membership.Left.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+        var held = await fleet.WaitForAsync([Partitions[0]]);
+        var stoppedEarly = stop.IsCompleted;
+        fleet.Unblock(Partitions[0]);
+        await stop;
+
+        // Assert
+        Assert.Null(stayed);
+        Assert.Equal([Partitions[0]], held);
+        Assert.False(stoppedEarly);
+    }
+
+    /// <summary>A worker that lost its membership rejoins while its slowest partition is still stopping.</summary>
+    [Fact]
+    public async Task ShouldRejoinBeforeWorkStopsGivenMembershipLostWithSlowPartition()
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"]);
+        await fleet.TickAsync(2);
+        await fleet.WaitForAsync(Assigned(["worker-a"]));
+        var slow = Partitions[0];
+        fleet.Block(slow);
+        var others = Partitions.Where(partition => partition != slow).ToArray();
+
+        // Act
+        fleet.Membership.SetWorkers("worker-b");
+        await fleet.TickAsync();
+        await fleet.Stopping(slow);
+        fleet.Membership.SetWorkers("worker-a");
+        var restarted = await fleet.AdvanceUntilAsync(() => others.All(partition => fleet.Starts[partition] == 2));
+        var slowStarts = fleet.Starts[slow];
+
+        // Assert
+        Assert.True(restarted);
+        Assert.Equal(1, slowStarts);
+        Assert.False(fleet.Overlapped);
+    }
+
+    /// <summary>
+    ///     A worker that runs for a while between crashes must stay up longer each time before it is given
+    ///     work, so its partitions stay where they run. A supervisor can restart it under a new ID.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldKeepWorkRunningGivenWorkerCrashesAfterSettling(bool newIdentity)
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"]);
+        await fleet.TickAsync(2);
+        await fleet.WaitForAsync(Assigned(["worker-a"]));
+        var settledRuns = 0;
+
+        // Act
+        for (var run = 0; run < 6; run++)
+        {
+            var crashing = newIdentity ? $"worker-{run}" : "worker-b";
+            await fleet.TickAsync(change: () => fleet.Membership.SetWorkers("worker-a", crashing));
+            await fleet.TickAsync(3);
+            var expected = run == 0 ? Assigned(["worker-a", newIdentity ? "worker-0" : "worker-b"]) : Assigned(["worker-a"]);
+            settledRuns += (await fleet.WaitForAsync(expected)).SequenceEqual(expected, StringComparer.Ordinal) ? 1 : 0;
+            await fleet.TickAsync(change: () => fleet.Membership.SetWorkers("worker-a"));
+
+            if (run == 0)
+                await fleet.TickAsync(3);
+        }
+
+        // Assert
+        Assert.Equal(6, settledRuns);
+        Assert.All(fleet.Starts.Values, count => Assert.InRange(count, 1, 2));
+    }
+
+    /// <summary>A worker that crashed repeatedly gets its share once it stays up.</summary>
+    [Fact]
+    public async Task ShouldGiveWorkBackGivenCrashingWorkerRecovers()
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"]);
+        await fleet.TickAsync(2);
+
+        for (var run = 0; run < 8; run++)
+        {
+            await fleet.TickAsync(change: () => fleet.Membership.SetWorkers("worker-a", "worker-b"));
+            await fleet.TickAsync(2);
+            await fleet.TickAsync(change: () => fleet.Membership.SetWorkers("worker-a"));
+        }
+
+        var expected = Assigned(["worker-a", "worker-b"]);
+
+        // Act
+        fleet.Membership.SetWorkers("worker-a", "worker-b");
+        await fleet.TickAsync(72);
+        var held = await fleet.WaitForAsync(expected);
+
+        // Assert
+        Assert.Equal(expected, held);
+    }
+
+    /// <summary>Rereading an inventory that was never refreshed does not show that a worker is alone.</summary>
+    [Fact]
+    public async Task ShouldWaitForPeersGivenInventoryStopsRefreshing()
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"], stale: true);
+        var expected = Assigned(["worker-a", "worker-b"]);
+
+        // Act
+        await fleet.TickAsync(6);
+        fleet.Membership.SetWorkers("worker-a", "worker-b");
+        fleet.Membership.SetStale(false);
+        await fleet.TickAsync(6);
+        var held = await fleet.WaitForAsync(expected);
+
+        // Assert
+        Assert.Equal(expected, held);
+        Assert.Equal(expected, fleet.Starts.Keys.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>A replacement for a lost worker joins as soon as the old membership expires.</summary>
+    [Fact]
+    public async Task ShouldRejoinPromptlyGivenPreviousMembershipStaysHeld()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var log = new CapturingLogger<FleetPartitionRunner>();
+        var runner = new FleetPartitionRunner(new InMemoryLeaseClient(), new HeldMembership(), log, clock);
+        using var lifetime = new CancellationTokenSource();
+        var delays = new List<TimeSpan>();
+
+        // Act
+        var run = runner.RunAsync([Partitions[0]], (_, _) => Task.CompletedTask,
+            SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)), lifetime.Token);
+
+        while (delays.Count < 6)
+        {
+            delays.Add(await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
+            clock.Advance(delays[^1]);
+        }
+
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.All(delays, delay => Assert.InRange(delay, TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)));
+        _ = Assert.Single(log.Entries, entry => entry.Level == LogLevel.Error);
+    }
+
     /// <summary>A partition assigned back while it is still stopping starts again only after it has stopped.</summary>
     [Fact]
     public async Task ShouldRestartAfterStoppingGivenPartitionAssignedBack()
@@ -242,6 +406,15 @@ public sealed class FleetChangeTests
         ) => throw new LeaseException("Held", "HeldByOther", null, FitzErrorCodes.LeaseHeld);
     }
 
+    sealed class HeldMembership : IFleetMembership
+    {
+        public Task RunAsync(
+            FleetRunOptions options,
+            Func<ILeaseInventoryObserver, CancellationToken, Task> callback,
+            CancellationToken ct = default
+        ) => throw new LeaseException("Held", "HeldByOther", null, FitzErrorCodes.LeaseHeld);
+    }
+
     /// <summary>Runs worker-a on a manual clock against an inventory the test controls.</summary>
     sealed class Fleet : IAsyncDisposable
     {
@@ -252,9 +425,10 @@ public sealed class FleetChangeTests
         readonly CancellationTokenSource _lifetime = new();
         readonly Task _run;
 
-        internal Fleet(string[] workers, int releases = 16)
+        internal Fleet(string[] workers, int releases = 16, bool stale = false)
         {
             Membership = new MutableMembership(Selector, workers);
+            Membership.SetStale(stale);
             _run = new FleetPartitionRunner(new InMemoryLeaseClient(), Membership, timeProvider: _clock)
                 .RunAsync(Partitions, HoldAsync, new FleetRunOptions
                 {
@@ -295,6 +469,31 @@ public sealed class FleetChangeTests
                 change?.Invoke();
                 _clock.Advance(Interval * late);
             }
+        }
+
+        /// <summary>Lets every wait of up to a second pass until the condition holds, including retry delays.</summary>
+        internal async Task<bool> AdvanceUntilAsync(Func<bool> condition)
+        {
+            for (var attempt = 0; attempt < 40; attempt++)
+            {
+                var delay = await _clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+
+                if (delay <= TimeSpan.FromSeconds(1))
+                    _clock.Advance(delay);
+
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+
+                if (condition())
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal async Task StopAsync()
+        {
+            await _lifetime.CancelAsync();
+            await _run.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         }
 
         /// <summary>Returns the partitions held once they match, or whatever is held when time runs out.</summary>

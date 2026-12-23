@@ -22,10 +22,10 @@ public sealed class ShardedWorkloadCoordinatorTests
         var ready = new TaskCompletionSource<Func<ShardedWorkloadCoordinator.ShardWorkloads>>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Act
-        var run = coordinator.RunShardsAsync(() => Volatile.Read(ref membership), async (snapshot, token) =>
+        var run = coordinator.RunShardsAsync(() => Volatile.Read(ref membership), async (snapshot, ownership) =>
         {
             ready.SetResult(snapshot);
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ownership.Stopping);
         }, ct);
         ShardedWorkloadCoordinator.ShardWorkloads before;
         ShardedWorkloadCoordinator.ShardWorkloads after;
@@ -258,12 +258,12 @@ public sealed class ShardedWorkloadCoordinatorTests
         var workloads = Identities(tenants: 20, processors: 10);
         var started = new ConcurrentDictionary<WorkloadIdentity, byte>();
         using var lifetime = new CancellationTokenSource();
-        var run = coordinator.RunShardsAsync(() => workloads, async (snapshot, token) =>
+        var run = coordinator.RunShardsAsync(() => workloads, async (snapshot, ownership) =>
         {
             foreach (var identity in snapshot())
                 started[identity] = 0;
 
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ownership.Stopping);
         }, lifetime.Token);
 
         // Act

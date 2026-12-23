@@ -300,9 +300,15 @@ sealed class ReactorRunner(
             // failure or stop stays the one reported.
             async ValueTask<Exception?> SaveHandledAsync(bool stopping)
             {
-                // The stop has already cancelled the pass, so this save gets its own short limit. It is still
-                // conditional: a worker that has been replaced cannot change its successor's progress.
-                using var limit = stopping ? new CancellationTokenSource(StopSaveTimeout, _clock) : null;
+                // A worker that lost its ownership can already have a successor, which would have to repeat its
+                // batch if the progress it started from changed.
+                if (stopping && options.OwnershipLost.IsCancellationRequested)
+                    return null;
+
+                // The stop has already cancelled the pass, so this save gets its own short limit.
+                using var timeout = stopping ? new CancellationTokenSource(StopSaveTimeout, _clock) : null;
+                using var limit = timeout is null ? null
+                    : CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, options.OwnershipLost);
                 var completed = contexts[handled - 1].Source;
                 var saved = new ProjectionCheckpoint(completed.NextCursor);
 

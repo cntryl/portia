@@ -21,7 +21,7 @@ sealed class ShardedWorkloadCoordinator(
 {
     internal Task RunShardsAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-        Func<Func<ShardWorkloads>, CancellationToken, Task> run,
+        Func<Func<ShardWorkloads>, WorkloadOwnership, Task> run,
         CancellationToken ct
     )
     {
@@ -33,15 +33,15 @@ sealed class ShardedWorkloadCoordinator(
             .ToDictionary(item => item.route, item => item.shard, StringComparer.Ordinal);
         var buckets = new ShardBuckets(workloads, options.ShardCount);
         var fleet = new FleetPartitionRunner(leases, membership, logger, clock);
-        return fleet.RunAsync(routes, RunOwnedShardAsync, options, ct);
+        return fleet.RunOwnedAsync(() => routes, RunOwnedShardAsync, options, ct);
 
-        async Task RunOwnedShardAsync(string route, CancellationToken token)
+        async Task RunOwnedShardAsync(string route, WorkloadOwnership ownership)
         {
             var shard = shards[route];
 
             try
             {
-                await run(() => buckets.Get(shard), token).ConfigureAwait(false);
+                await run(() => buckets.Get(shard), ownership).ConfigureAwait(false);
             }
             finally
             {

@@ -44,13 +44,13 @@ public sealed class ExplicitWorkloadTests
 
         public async Task RunPartitionsAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
             CancellationToken ct = default
         )
         {
             var keys = workloads().ToHashSet();
             var owned = new WorkloadPartition(keys, keys.Contains);
-            var execution = run(() => owned, ct);
+            var execution = run(() => owned, new WorkloadOwnership(ct));
             _ = Started.TrySetResult(owned);
             await execution;
             Drained = true;

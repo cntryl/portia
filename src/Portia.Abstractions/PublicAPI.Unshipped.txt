@@ -100,7 +100,7 @@ Cntryl.Portia.WorkloadPartition.Keys.get -> System.Collections.Generic.IEnumerab
 Cntryl.Portia.WorkloadPartition.WorkloadPartition(System.Collections.Generic.IEnumerable<Cntryl.Portia.WorkloadIdentity!>! keys, System.Func<Cntryl.Portia.WorkloadIdentity!, bool>! contains) -> void
 Cntryl.Portia.IWorkloadPartitionCoordinator
 Cntryl.Portia.IWorkloadPartitionCoordinator.ReconciliationInterval.get -> System.TimeSpan
-Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<System.Func<Cntryl.Portia.WorkloadPartition!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<System.Func<Cntryl.Portia.WorkloadPartition!>!, Cntryl.Portia.WorkloadOwnership!, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 *REMOVED*Cntryl.Portia.DeserializedRequest.ToDelivery(Cntryl.Portia.RequestInvocation! invocation, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.RequestDelivery!
 *REMOVED*Cntryl.Portia.RequestDelivery
 *REMOVED*Cntryl.Portia.RequestDelivery.<Clone>$() -> Cntryl.Portia.RequestDelivery!
@@ -161,3 +161,7 @@ static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collec
 static Cntryl.Portia.ProjectorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params System.Type![]! eventTypes) -> void
 static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch) -> void
 static Cntryl.Portia.ReactorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params System.Type![]! eventTypes) -> void
+Cntryl.Portia.WorkloadOwnership
+Cntryl.Portia.WorkloadOwnership.Lost.get -> System.Threading.CancellationToken
+Cntryl.Portia.WorkloadOwnership.Stopping.get -> System.Threading.CancellationToken
+Cntryl.Portia.WorkloadOwnership.WorkloadOwnership(System.Threading.CancellationToken stopping, System.Threading.CancellationToken lost = default(System.Threading.CancellationToken)) -> void

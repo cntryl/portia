@@ -430,7 +430,7 @@ public sealed class FleetRedistributionTests
         }
 
         public IReadOnlyDictionary<string, LeaseListItem> View =>
-            FailView ? throw new IOException("Inventory failed") : _view;
+            FailView ? throw new IOException("Inventory failed") : new Dictionary<string, LeaseListItem>(_view);
 
         public IAsyncEnumerable<LeaseInventoryUpdate> Updates => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

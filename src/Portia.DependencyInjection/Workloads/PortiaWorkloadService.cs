@@ -220,7 +220,7 @@ sealed partial class PortiaWorkloadService(
                 (identity, wake, ct) => AssignWorkload(item, identity, wake, ct)))
             .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
                 (identity, ct) => RunBootstrapAsync(item, identity, ct),
-                (identity, _, ct) => AssignBootstrap(item, identity, ct)))).ToArray();
+                (identity, _, ownership) => AssignBootstrap(item, identity, ownership.Stopping)))).ToArray();
         var workloads = new ActiveWorkloadRegistry(declared);
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -244,11 +244,11 @@ sealed partial class PortiaWorkloadService(
             if (_partitionCoordinator is { } shards)
             {
                 var dispatcher = new ShardDispatch(new PassGate(_passes.Maximum), _clock, shards.ReconciliationInterval);
-                await shards.RunPartitionsAsync(workloads.Snapshot, (snapshot, ct) => dispatcher.RunAsync(snapshot,
-                    (identity, wake, token) => workloads.TryResolve(identity, out var registration)
-                        ? registration.Assign!(identity, wake, token)
+                await shards.RunPartitionsAsync(workloads.Snapshot, (snapshot, ownership) => dispatcher.RunAsync(snapshot,
+                    (identity, wake, _) => workloads.TryResolve(identity, out var registration)
+                        ? registration.Assign!(identity, wake, ownership)
                         : null,
-                    ct), lifetime.Token).ConfigureAwait(false);
+                    ownership.Stopping), lifetime.Token).ConfigureAwait(false);
                 return;
             }
 
@@ -502,7 +502,7 @@ sealed partial class PortiaWorkloadService(
 
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
-        var execution = CreateWorkload(registration, identity, ct);
+        var execution = CreateWorkload(registration, identity, new WorkloadOwnership(ct));
         Exception? failure = null;
         var woken = false;
 
@@ -613,7 +613,7 @@ sealed partial class PortiaWorkloadService(
         WorkloadRegistration registration,
         WorkloadIdentity identity,
         Action wake,
-        CancellationToken ownership
+        WorkloadOwnership ownership
     )
     {
         var execution = CreateWorkload(registration, identity, ownership);
@@ -668,8 +668,9 @@ sealed partial class PortiaWorkloadService(
         WorkloadNotifications? Notifications,
         Func<Exception?, ValueTask> End);
 
-    OwnedWorkload CreateWorkload(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
+    OwnedWorkload CreateWorkload(WorkloadRegistration registration, WorkloadIdentity identity, WorkloadOwnership ownership)
     {
+        var ct = ownership.Stopping;
         var telemetryScope = identity.Tenant is null ? "global" : "tenant";
         var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
             stallThreshold: workerOptions?.StallThreshold, ownership: ct);
@@ -677,7 +678,7 @@ sealed partial class PortiaWorkloadService(
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         ValueTask<IAsyncDisposable> statusTask = default;
-        var pass = new WorkloadPass(scopes, _passes, registration, identity, notifications, observation, _logger);
+        var pass = new WorkloadPass(scopes, _passes, registration, identity, notifications, observation, _logger, ownership.Lost);
         var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger);
 
         pass.ConfigureObservation();

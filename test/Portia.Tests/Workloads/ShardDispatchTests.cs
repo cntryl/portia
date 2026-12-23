@@ -306,6 +306,49 @@ public sealed class ShardDispatchTests
         }
     }
 
+    /// <summary>Setting the wall clock back must not stop a shard from polling or from following its membership.</summary>
+    [Fact]
+    public async Task ShouldKeepPollingAndReconcilingGivenClockSetBack()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var clock = new ManualTestClock();
+        var retained = new WorkloadIdentity("work", new TenantId("retained"));
+        var added = new WorkloadIdentity("work", new TenantId("added"));
+        WorkloadPartition membership = new([retained], key => key == retained);
+        var passes = new SemaphoreSlim(0);
+        var addedRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new ShardDispatch(new PassGate(2), clock, TimeSpan.FromSeconds(1));
+        var run = dispatcher.RunAsync(() => Volatile.Read(ref membership), (identity, _, _) => new((_, _) =>
+        {
+            _ = identity == added ? addedRan.TrySetResult() : passes.Release() >= 0;
+            return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromSeconds(1)));
+        }, static () => ValueTask.CompletedTask), ct);
+        await passes.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        clock.SetBack(TimeSpan.FromMinutes(1));
+        Volatile.Write(ref membership, new WorkloadPartition([retained, added], key => key == retained || key == added));
+        var polled = false;
+        var began = TimeProvider.System.GetTimestamp();
+
+        // Simulated seconds pass much faster than a busy thread pool can start a pass, so give up on real time.
+        while (!(polled && addedRan.Task.IsCompleted) && TimeProvider.System.GetElapsedTime(began) < TimeSpan.FromSeconds(3))
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            polled |= await passes.WaitAsync(TimeSpan.FromMilliseconds(20), ct);
+        }
+
+        var followed = addedRan.Task.IsCompleted;
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(polled);
+        Assert.True(followed);
+    }
+
     /// <summary>Reconciliation cancels active work and waits for cleanup before reassigning its key.</summary>
     [Fact]
     public async Task ShouldCancelAnActivePassGivenTenantRemoval()

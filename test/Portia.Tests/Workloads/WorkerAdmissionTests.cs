@@ -75,6 +75,30 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(0, flapped.Target);
     }
 
+    /// <summary>Setting the wall clock back must not hold a recovered worker at reduced concurrency.</summary>
+    [Fact]
+    public void ShouldRecoverGivenClockSetBackAfterHostPressure()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock);
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16L * 1024 * 1024, 512L * 1024 * 1024, true, false));
+        var healthy = new WorkerHostPressureSample(1, 256L * 1024 * 1024, 512L * 1024 * 1024, false, false);
+        gate.ObserveHostPressure(healthy);
+
+        // Act
+        clock.SetBack(TimeSpan.FromMinutes(1));
+
+        for (var sample = 0; sample < 4; sample++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            gate.ObserveHostPressure(healthy);
+        }
+
+        // Assert
+        Assert.Equal(4, gate.ObserveWorker().Target);
+    }
+
     /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
     [Fact]
     public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()

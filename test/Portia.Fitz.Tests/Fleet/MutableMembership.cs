@@ -1,15 +1,34 @@
 namespace Cntryl.Portia;
 
-/// <summary>A fleet inventory that a test changes directly.</summary>
+/// <summary>A fleet inventory that a test changes directly. Like the client's, each refresh replaces the view.</summary>
 sealed class MutableMembership(string selector, params string[] initialWorkers) : IFleetMembership, IAsyncDisposable
 {
+    readonly TaskCompletionSource _left = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Observer _observer = new(selector, initialWorkers);
 
-    public Task RunAsync(
+    /// <summary>Completes when the worker first gives up its membership.</summary>
+    internal Task Left => _left.Task;
+
+    public async Task RunAsync(
         FleetRunOptions options,
         Func<ILeaseInventoryObserver, CancellationToken, Task> callback,
         CancellationToken ct = default
-    ) => callback(_observer, ct);
+    )
+    {
+        try
+        {
+            await callback(_observer, ct);
+        }
+        catch when (ct.IsCancellationRequested)
+        {
+            // The client reports the cancellation, whatever the callback threw.
+            throw new OperationCanceledException(ct);
+        }
+        finally
+        {
+            _ = _left.TrySetResult();
+        }
+    }
 
     internal void SetWorkers(params string[] workers) => _observer.SetWorkers(workers);
 
@@ -17,6 +36,9 @@ sealed class MutableMembership(string selector, params string[] initialWorkers) 
     internal void Restart(string worker) => _observer.Restart(selector[..^1] + worker);
 
     internal void SetReady(bool ready) => _observer.SetReady(ready);
+
+    /// <summary>Stops or resumes refreshing the inventory while it still reports ready.</summary>
+    internal void SetStale(bool stale) => _observer.SetStale(stale);
 
     public ValueTask DisposeAsync() => _observer.DisposeAsync();
 
@@ -26,6 +48,7 @@ sealed class MutableMembership(string selector, params string[] initialWorkers) 
         IReadOnlyDictionary<string, LeaseListItem> _view = BuildView(selector, workers);
         ulong _restarts = 1;
         int _ready = 1;
+        bool _stale;
 
         public bool IsReady => Volatile.Read(ref _ready) != 0;
 
@@ -34,7 +57,7 @@ sealed class MutableMembership(string selector, params string[] initialWorkers) 
             get
             {
                 lock (_gate)
-                    return _view;
+                    return _stale ? _view : _view = new Dictionary<string, LeaseListItem>(_view, StringComparer.Ordinal);
             }
         }
 
@@ -55,6 +78,12 @@ sealed class MutableMembership(string selector, params string[] initialWorkers) 
                     [route] = new(route, "owner", ++_restarts, DateTimeOffset.UnixEpoch, TimeSpan.FromSeconds(30), 0)
                 };
             }
+        }
+
+        internal void SetStale(bool stale)
+        {
+            lock (_gate)
+                _stale = stale;
         }
 
         internal void SetReady(bool ready) => Volatile.Write(ref _ready, ready ? 1 : 0);

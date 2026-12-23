@@ -32,7 +32,9 @@ sealed class WorkerAdmission(
     int _hostPressureStreak;
     bool _hostPressureActive;
     bool _memoryPaused;
-    DateTimeOffset _hostRecoveryAt;
+    // Waits use elapsed time. The wall clock is only for reporting, because it can be set back.
+    readonly long _started = clock.GetTimestamp();
+    TimeSpan _hostRecoveryAt;
     DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
     string _hostReason = hostSized ? "host_capacity" : "configured";
     WorkerHostPressureSample? _lastHostSample;
@@ -132,7 +134,7 @@ sealed class WorkerAdmission(
                 _target = 1;
                 _hostReason = "host_memory_recovery";
                 _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
                 Dispatch();
                 return;
             }
@@ -155,16 +157,15 @@ sealed class WorkerAdmission(
                 _target = next;
                 _hostReason = hostReason;
                 _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
                 Dispatch();
                 AdmissionMetrics.Record("host_reduction");
                 return;
             }
 
             _hostPressureStreak = 0;
-            var now = clock.GetUtcNow();
 
-            if ((!_hostPressureActive && _target >= Maximum) || now < _hostRecoveryAt)
+            if ((!_hostPressureActive && _target >= Maximum) || Elapsed < _hostRecoveryAt)
                 return;
 
             _hostPressureActive = false;
@@ -173,12 +174,14 @@ sealed class WorkerAdmission(
                 _target++;
 
             _hostReason = "host_recovery";
-            _hostAdjustedAt = now;
-            _hostRecoveryAt = now.AddSeconds(1);
+            _hostAdjustedAt = clock.GetUtcNow();
+            _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
             Dispatch();
             AdmissionMetrics.Record("host_recovery");
         }
     }
+
+    TimeSpan Elapsed => clock.GetElapsedTime(_started);
 
     internal long PassStarted() => clock.GetTimestamp();
 
@@ -278,7 +281,7 @@ sealed class WorkerAdmission(
                 budget.Waiting++;
 
                 if (budget.Active >= budget.Target)
-                    budget.Saturated ??= clock.GetUtcNow();
+                    budget.Saturated ??= Elapsed;
             }
 
             Dispatch();
@@ -437,28 +440,28 @@ sealed class WorkerAdmission(
             if (budget.Generation != generation)
                 return;
 
-            var now = clock.GetUtcNow();
+            var now = Elapsed;
 
             if (pressure)
             {
                 budget.Generation++;
                 budget.Target = Math.Max(1, budget.Target / 2);
                 budget.Reason = "capacity";
-                budget.Resume = now.AddSeconds(2);
+                budget.Resume = now + TimeSpan.FromSeconds(2);
             }
             else if (budget.Target < budget.MaximumTarget && budget.Active >= budget.Target && budget.Waiting > 0 &&
                      budget.Saturated is { } since && now - since >= TimeSpan.FromSeconds(1) && now >= budget.Resume)
             {
                 budget.Target++;
                 budget.Reason = "recovery";
-                budget.Resume = now.AddSeconds(1);
+                budget.Resume = now + TimeSpan.FromSeconds(1);
             }
             else
             {
                 return;
             }
 
-            budget.Adjusted = now;
+            budget.Adjusted = clock.GetUtcNow();
             budget.Saturated = now;
         }
 
@@ -481,8 +484,8 @@ sealed class WorkerAdmission(
         internal int Waiting;
         internal long Generation;
         internal string Reason = reason;
-        internal DateTimeOffset? Saturated;
-        internal DateTimeOffset Resume;
+        internal TimeSpan? Saturated;
+        internal TimeSpan Resume;
         internal DateTimeOffset Adjusted = now;
     }
 

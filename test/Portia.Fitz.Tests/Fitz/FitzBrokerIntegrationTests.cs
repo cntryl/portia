@@ -1497,7 +1497,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
         public Task RunPartitionsAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
             CancellationToken ct = default
         ) => coordinator.RunPartitionsAsync(workloads, run, ct);
     }

@@ -210,6 +210,43 @@ public sealed class ReactorPartialProgressTests
         Assert.Equal(replacement, await _checkpoints.LoadAsync(Identity, ct));
     }
 
+    /// <summary>
+    ///     A worker that lost its ownership saves nothing. Its successor may have read the checkpoint already,
+    ///     and would have to repeat its batch if that changed.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldLeaveProgressToSuccessorGivenOwnershipLost(bool whileSaving)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(5);
+        using var lost = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
+        _outcome = value =>
+        {
+            if (value == 2)
+                (whileSaving ? stop : lost).Cancel();
+
+            return Result.Success;
+        };
+
+        if (whileSaving)
+            _checkpoints.Saving = _ => lost.CancelAsync();
+
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), _checkpoints, Source, Identity.ComponentName);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(_events).RunPassAsync(reactor,
+            ProjectionCheckpoint.Start, ProjectionRunOptions.Default with { OwnershipLost = lost.Token }, stop.Token).AsTask());
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal([1, 2], _handled);
+        Assert.Equal(ProjectionCheckpoint.Start, await _checkpoints.LoadAsync(Identity, ct));
+    }
+
     /// <summary>A checkpoint store that does not answer cannot hold up a stop.</summary>
     [Fact]
     public async Task ShouldBoundSaveGivenStopAndUnresponsiveStore()

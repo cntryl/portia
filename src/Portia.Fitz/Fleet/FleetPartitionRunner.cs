@@ -48,9 +48,8 @@ public sealed partial class FleetPartitionRunner(
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(onPartitionAcquired);
-        options.Validate(partitions);
-        var runOptions = options with { WorkerId = options.WorkerId ?? Guid.NewGuid().ToString("D") };
-        return RunMembershipAsync(() => partitions, onPartitionAcquired, runOptions, ct);
+        return RunOwnedAsync(() => partitions, (partition, ownership) => onPartitionAcquired(partition, ownership.Stopping),
+            options, ct);
     }
 
     /// <summary>Reconciles a changing partition snapshot without restarting retained assignments.</summary>
@@ -69,6 +68,18 @@ public sealed partial class FleetPartitionRunner(
         ArgumentNullException.ThrowIfNull(partitions);
         ArgumentNullException.ThrowIfNull(onPartitionAcquired);
         ArgumentNullException.ThrowIfNull(options);
+        return RunOwnedAsync(partitions, (partition, ownership) => onPartitionAcquired(partition, ownership.Stopping),
+            options, ct);
+    }
+
+    /// <summary>Runs partitions whose work also needs to know when its lease was lost instead of released.</summary>
+    internal Task RunOwnedAsync(
+        Func<IReadOnlyCollection<string>> partitions,
+        Func<string, WorkloadOwnership, Task> onPartitionAcquired,
+        FleetRunOptions options,
+        CancellationToken ct
+    )
+    {
         options.Validate(partitions());
         return RunMembershipAsync(partitions, onPartitionAcquired,
             options with { WorkerId = options.WorkerId ?? Guid.NewGuid().ToString("D") }, ct);
@@ -76,65 +87,91 @@ public sealed partial class FleetPartitionRunner(
 
     async Task RunMembershipAsync(
         Func<IReadOnlyCollection<string>> partitions,
-        Func<string, CancellationToken, Task> callback,
+        Func<string, WorkloadOwnership, Task> callback,
         FleetRunOptions options,
         CancellationToken ct
     )
     {
+        using var fleet = new FleetRun(options, ct);
         var attempt = 0;
-        var acquisitions = new PassGate(options.MaxConcurrentAcquisitions);
+        var held = false;
+        Exception? terminal = null;
 
-        while (!ct.IsCancellationRequested)
+        while (!fleet.Ending.IsCancellationRequested)
         {
             var session = new MembershipSession();
 
             try
             {
                 await _membership.RunAsync(options, (observer, membershipCt) =>
-                        ReconcileAsync(partitions, callback, options, observer, session, acquisitions, membershipCt), ct)
+                        ReconcileAsync(partitions, callback, options, observer, session, fleet, membershipCt), fleet.Ending)
                     .ConfigureAwait(false);
+                held = false;
 
-                if (!ct.IsCancellationRequested)
-                {
+                if (!fleet.Ending.IsCancellationRequested)
                     Fault(RunnerFaultStage.Acquisition);
-                }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (fleet.Ending.IsCancellationRequested)
             {
                 break;
             }
-            catch (WorkloadFailureException)
+            catch (WorkloadFailureException failure)
             {
-                throw;
+                terminal = failure;
+                break;
             }
-            catch (FleetPartitionTerminationTimeoutException)
+            catch (LeaseException ex) when (ex.DomainCode == FitzErrorCodes.LeaseHeld)
             {
-                throw;
+                // An earlier run under this worker ID holds the membership until its lease expires. Report
+                // it once: it is normal after a crash, and lasts only when two workers share an ID.
+                if (!held)
+                    Fault(RunnerFaultStage.Acquisition, ex);
+                else if (_logger is not null)
+                    LogContention(_logger);
+
+                held = true;
             }
             catch (Exception ex)
             {
+                held = false;
                 Fault(RunnerFaultStage.Acquisition, ex);
             }
 
             // A session that saw this worker in a ready inventory made progress, so the next retry
             // starts short again rather than inheriting the backoff an earlier outage had grown.
+            attempt = session.WasReady || held ? 1 : NextAttempt(attempt);
 
-            attempt = session.WasReady ? 1 : NextAttempt(attempt);
-
-            if (!await BackoffAsync(attempt, ct).ConfigureAwait(false))
-            {
+            if (!await BackoffAsync(attempt, fleet.Ending).ConfigureAwait(false))
                 break;
+        }
+
+        // Membership has ended, so peers can already take what has stopped. Each partition that is still
+        // stopping keeps its own lease.
+        foreach (var stop in fleet.Stops)
+        {
+            try
+            {
+                await stop.ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                terminal = Combine(terminal, failure);
             }
         }
+
+        ReportReconciliation(options.WorkerId!, fleet);
+
+        if (terminal is not null)
+            ExceptionDispatchInfo.Capture(terminal).Throw();
     }
 
     async Task ReconcileAsync(
         Func<IReadOnlyCollection<string>> partitions,
-        Func<string, CancellationToken, Task> callback,
+        Func<string, WorkloadOwnership, Task> callback,
         FleetRunOptions options,
         ILeaseInventoryObserver observer,
         MembershipSession session,
-        PassGate acquisitions,
+        FleetRun fleet,
         CancellationToken ct
     )
     {
@@ -144,10 +181,7 @@ public sealed partial class FleetPartitionRunner(
         var memberRoute = prefix + options.WorkerId;
         var unavailable = false;
         var settled = new SettledMembership(options.MembershipSettleIntervals, options.TakeoverGraceIntervals);
-        // Revoked partitions finish stopping here while reconciliation continues.
-        var stopping = new Dictionary<string, PartitionRun>(StringComparer.Ordinal);
-        var stops = new List<Task>();
-        Exception? terminal = null;
+        IReadOnlyDictionary<string, LeaseListItem>? observed = null;
 
         try
         {
@@ -166,10 +200,17 @@ public sealed partial class FleetPartitionRunner(
                     break;
                 }
 
-                if (available)
-                    settled.Observe(workers);
-                else
+                if (!available)
+                {
                     settled.Interrupt();
+                    observed = null;
+                }
+                else if (!ReferenceEquals(snapshot, observed))
+                {
+                    // Every refresh replaces the view. Reading the same one again shows nothing new.
+                    settled.Observe(workers);
+                    observed = snapshot;
+                }
 
                 var ready = available && settled.Workers?.Contains(options.WorkerId!) == true;
 
@@ -177,7 +218,6 @@ public sealed partial class FleetPartitionRunner(
                 {
                     Fault(RunnerFaultStage.Acquisition);
                 }
-
 
                 unavailable = !ready;
                 session.WasReady |= ready;
@@ -189,7 +229,9 @@ public sealed partial class FleetPartitionRunner(
                 var assigned = ready
                     ? assignments.GetAssignments(current, settled.Workers!, options.WorkerId!)
                     : active.Keys.Where(desired.Contains).ToHashSet(StringComparer.Ordinal);
-                var revoked = active.Keys.Where(partition => !desired.Contains(partition)).ToList();
+                // Work that is still running after its lease was lost has to stop within the same limit.
+                var revoked = active.Where(item => !desired.Contains(item.Key) || item.Value.HasLostLease)
+                    .Select(static item => item.Key).ToList();
 
                 if (ready)
                 {
@@ -200,27 +242,15 @@ public sealed partial class FleetPartitionRunner(
                     if (observer.IsReady)
                     {
                         revoked.AddRange(active.Keys.Where(partition => desired.Contains(partition)
-                                && !assigned.Contains(partition)
+                                && !assigned.Contains(partition) && !active[partition].HasLostLease
                                 && assignments.OwnerOf(partition) is { } owner
                                 && recipients.ContainsKey(owner) && !settled.HasLeft(owner))
                             .Order(StringComparer.Ordinal).Take(options.MaxVoluntaryReleasesPerReconciliation));
                     }
                 }
 
-                if (revoked.Count != 0)
-                {
-                    var released = revoked.Select(partition => (partition, active[partition])).ToArray();
-
-                    foreach (var (partition, run) in released)
-                    {
-                        _ = active.Remove(partition);
-                        stopping.Add(partition, run);
-                    }
-
-                    stops.Add(ObserveAsync(released, options.PartitionStopTimeout));
-                }
-
-                await ObserveStoppedAsync().ConfigureAwait(false);
+                Stop(revoked);
+                ObserveStopped();
 
                 ct.ThrowIfCancellationRequested();
 
@@ -229,7 +259,7 @@ public sealed partial class FleetPartitionRunner(
                 foreach (var partition in assigned)
                 {
                     // A partition assigned back while it is still stopping starts again once it has stopped.
-                    if (active.ContainsKey(partition) || stopping.ContainsKey(partition))
+                    if (active.ContainsKey(partition) || fleet.Stopping.ContainsKey(partition))
                         continue;
 
                     // The rest start on later reconciliations; they stay assigned and unstarted.
@@ -238,68 +268,59 @@ public sealed partial class FleetPartitionRunner(
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(
-                        (work, lease) => CompeteAsync(partition, StartGrantedAsync, options.TtlSeconds, acquisitions, session,
-                            work, lease),
-                        CancelAsync, ct));
+                        run => CompeteAsync(partition, StartGrantedAsync, options.TtlSeconds, fleet, run), CancelAsync, ct));
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
                 }
 
                 foreach (var run in active.Values.Where(run => run.Execution.IsCompleted))
                     await run.Execution.ConfigureAwait(false);
 
-                ReportReconciliation(options.WorkerId!, session);
-                await PauseAsync().ConfigureAwait(false);
+                ReportReconciliation(options.WorkerId!, fleet);
+                await Task.Delay(options.ReconciliationInterval, _clock, ct).ConfigureAwait(false);
             }
         }
-        catch (Exception ex)
+        finally
         {
-            terminal = ex;
+            // Signal every partition now, but do not wait here. The worker leaves the fleet first, so its
+            // slowest partition does not keep peers from taking the others.
+            Stop([.. active.Keys]);
         }
 
-        async Task ObserveStoppedAsync()
+        void Stop(List<string> revoked)
         {
-            foreach (var (partition, run) in stopping)
+            if (revoked.Count == 0)
+                return;
+
+            var released = revoked.Select(partition => (partition, active[partition])).ToArray();
+
+            foreach (var (partition, run) in released)
+            {
+                _ = active.Remove(partition);
+                fleet.Stopping.Add(partition, run);
+            }
+
+            fleet.Stops.Add(StopAsync(released, options.PartitionStopTimeout, fleet));
+        }
+
+        void ObserveStopped()
+        {
+            foreach (var (partition, run) in fleet.Stopping)
             {
                 // Work that failed permanently must not start again before its failure ends the runner.
-                if (!run.StopAsync().IsCompleted || run.Execution.IsFaulted)
+                if (!run.StopAsync().IsCompleted || run.Failure is not null)
                     continue;
 
-                _ = stopping.Remove(partition);
+                _ = fleet.Stopping.Remove(partition);
                 PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, false, _logger);
             }
 
-            foreach (var stop in stops.Where(static stop => stop.IsCompleted).ToArray())
-            {
-                _ = stops.Remove(stop);
-                await stop.ConfigureAwait(false);
-            }
+            _ = fleet.Stops.RemoveAll(static stop => stop.IsCompletedSuccessfully);
         }
 
-        // A partition that fails or overruns its stop deadline ends the runner without waiting for the interval.
-        async Task PauseAsync()
+        async Task StartGrantedAsync(string partition, WorkloadOwnership ownership)
         {
-            using var pause = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var interval = Task.Delay(options.ReconciliationInterval, _clock, pause.Token);
-            var pending = stops.ToList();
+            var token = ownership.Stopping;
 
-            while (pending.Count != 0 && !interval.IsCompleted)
-            {
-                var completed = await Task.WhenAny([interval, .. pending]).ConfigureAwait(false);
-
-                if (completed.IsFaulted)
-                {
-                    await pause.CancelAsync().ConfigureAwait(false);
-                    await completed.ConfigureAwait(false);
-                }
-
-                _ = pending.Remove(completed);
-            }
-
-            await interval.ConfigureAwait(false);
-        }
-
-        async Task StartGrantedAsync(string partition, CancellationToken token)
-        {
             // The inventory can become unavailable between competition and grant. Keep renewing the
             // shard but admit no new work until membership is visible again. Either loss cancels the wait.
             while (!token.IsCancellationRequested)
@@ -311,7 +332,7 @@ public sealed partial class FleetPartitionRunner(
                     if (observer.IsReady)
                     {
                         if (included && !token.IsCancellationRequested)
-                            await callback(partition, token).ConfigureAwait(false);
+                            await callback(partition, ownership).ConfigureAwait(false);
 
                         return;
                     }
@@ -327,35 +348,27 @@ public sealed partial class FleetPartitionRunner(
         ) => view.Where(item => item.Key.StartsWith(membershipPrefix, StringComparison.Ordinal)
                 && FleetRunOptions.IsSegment(item.Key[membershipPrefix.Length..]))
             .ToDictionary(item => item.Key[membershipPrefix.Length..], item => item.Value, StringComparer.Ordinal);
-
-        stops.Add(ObserveAsync([.. active.Select(pair => (pair.Key, pair.Value))], options.PartitionStopTimeout));
-
-        foreach (var stop in stops)
-        {
-            try
-            {
-                await stop.ConfigureAwait(false);
-            }
-            catch (Exception failure)
-            {
-                terminal = Combine(terminal, failure);
-            }
-        }
-
-        ReportReconciliation(options.WorkerId!, session);
-
-        if (terminal is not null)
-            ExceptionDispatchInfo.Capture(terminal).Throw();
     }
 
-    // A workload failure outranks a stop timeout, and both outrank whatever else ended reconciliation.
+    // A partition that fails or overruns its limit ends the runner, whatever its membership is doing then.
+    async Task StopAsync((string Partition, PartitionRun Run)[] runs, TimeSpan timeout, FleetRun fleet)
+    {
+        try
+        {
+            await ObserveAsync(runs, timeout).ConfigureAwait(false);
+        }
+        catch
+        {
+            await fleet.EndAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // The first failure stays the one reported, except that a workload failure outranks a stop timeout.
     static Exception Combine(Exception? terminal, Exception failure)
     {
-        if (terminal is not (WorkloadFailureException or FleetPartitionTerminationTimeoutException)
-            || ReferenceEquals(terminal, failure))
-        {
+        if (terminal is null || ReferenceEquals(terminal, failure))
             return failure;
-        }
 
         if (failure is WorkloadFailureException && terminal is not WorkloadFailureException)
             (terminal, failure) = (failure, terminal);
@@ -366,14 +379,14 @@ public sealed partial class FleetPartitionRunner(
 
     async Task CompeteAsync(
         string partition,
-        Func<string, CancellationToken, Task> callback,
+        Func<string, WorkloadOwnership, Task> callback,
         ulong ttl,
-        PassGate acquisitions,
-        MembershipSession session,
-        CancellationToken ct,
-        CancellationToken leaseDeadline
+        FleetRun fleet,
+        PartitionRun run
     )
     {
+        var ct = run.Cancellation.Token;
+        var acquisitions = fleet.Acquisitions;
         var attempt = 0;
         // Portia owns the retry loop. A server-side queued acquisition can monopolize Fitz's
         // single acquisition lane and prevent the other assigned partitions from competing.
@@ -393,7 +406,7 @@ public sealed partial class FleetPartitionRunner(
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    _ = Interlocked.Increment(ref session.Competitions);
+                    _ = Interlocked.Increment(ref fleet.Competitions);
                     // Keep the lease scope alive through revocation so it can release
                     // a late grant or keep renewing while admitted work cleans up.
                     await _leases.WithLeaseAsync(partition, ttl, async leaseCt =>
@@ -402,14 +415,28 @@ public sealed partial class FleetPartitionRunner(
                         // through grant or failure occupies a slot, independent of the lease lifetime.
                         acquired = true;
                         leaseCancellation = leaseCt;
-                        _ = Interlocked.Increment(ref session.Grants);
+                        _ = Interlocked.Increment(ref fleet.Grants);
                         PortiaTelemetry.RecordFleetLeaseGranted(_logger);
                         acquisitions.Exit();
                         using var work = CancellationTokenSource.CreateLinkedTokenSource(leaseCt, ct);
+                        run.Start(leaseCt);
 
-                        if (!work.IsCancellationRequested)
-                            await callback(partition, work.Token).ConfigureAwait(false);
-                    }, execution, leaseDeadline).ConfigureAwait(false);
+                        try
+                        {
+                            if (!work.IsCancellationRequested)
+                                await callback(partition, new WorkloadOwnership(work.Token, leaseCt)).ConfigureAwait(false);
+                        }
+                        catch (WorkloadFailureException failure)
+                        {
+                            // Keep it here: the lease scope can end late, or with its own error instead.
+                            run.Failure = failure;
+                            throw;
+                        }
+                        finally
+                        {
+                            run.Finish();
+                        }
+                    }, execution, run.LeaseDeadline.Token).ConfigureAwait(false);
                     leaseCallbackCompleted = true;
                 }
                 finally
@@ -421,20 +448,20 @@ public sealed partial class FleetPartitionRunner(
                     else
                     {
                         var lost = leaseCancellation.IsCancellationRequested && !ct.IsCancellationRequested;
-                        ref var outcome = ref (lost ? ref session.Losses : ref (leaseCallbackCompleted
-                            ? ref session.Releases : ref session.Unconfirmed));
+                        ref var outcome = ref (lost ? ref fleet.Losses : ref (leaseCallbackCompleted
+                            ? ref fleet.Releases : ref fleet.Unconfirmed));
                         _ = Interlocked.Increment(ref outcome);
                         PortiaTelemetry.RecordFleetLeaseEnded(lost, leaseCallbackCompleted, _logger);
                     }
                 }
             }
+            catch (Exception) when (run.Failure is not null)
+            {
+                ExceptionDispatchInfo.Capture(run.Failure).Throw();
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
-            }
-            catch (WorkloadFailureException)
-            {
-                throw;
             }
             catch (LeaseException ex) when (!acquired && ex.DomainCode == FitzErrorCodes.LeaseHeld)
             {
@@ -507,7 +534,6 @@ public sealed partial class FleetPartitionRunner(
             return;
         }
 
-
         (string Partition, PartitionRun Run)[] timedOut = [];
 
         try
@@ -516,9 +542,13 @@ public sealed partial class FleetPartitionRunner(
         }
         catch (TimeoutException)
         {
-            timedOut = [.. runs.Where(item => !item.Run.StopAsync().IsCompleted)];
+            var pending = runs.Where(item => !item.Run.StopAsync().IsCompleted).ToArray();
 
-            foreach (var (_, run) in timedOut)
+            // Only work that is still running is a failure. When the broker has not confirmed a release,
+            // the lease expires by itself and nothing runs under it.
+            timedOut = [.. pending.Where(item => item.Run.IsWorking)];
+
+            foreach (var (_, run) in pending)
                 run.AbortLease(CancelAsync);
         }
         catch (Exception)
@@ -527,26 +557,19 @@ public sealed partial class FleetPartitionRunner(
             // cleanup remain isolated and reported through the existing runner-fault contract.
         }
 
-
         WorkloadFailureException? terminal = null;
 
         foreach (var (_, run) in runs)
         {
             if (run.TryClaimObservation())
             {
-                WorkloadFailureException? failure;
+                // The work can already have failed for good while its release or a cancellation callback is stuck.
+                var observed = ObserveCompletedAsync(run);
 
                 if (run.StopAsync().IsCompleted)
-                {
-                    failure = await ObserveCompletedAsync(run).ConfigureAwait(false);
-                }
-                else
-                {
-                    // The workload can already be terminal while one of its cancellation callbacks is stuck.
-                    failure = run.Execution.Exception?.InnerException as WorkloadFailureException;
-                    _ = ObserveLateAsync(run);
-                }
+                    await observed.ConfigureAwait(false);
 
+                var failure = run.Failure;
 
                 if (terminal is null)
                     terminal = failure;
@@ -554,7 +577,6 @@ public sealed partial class FleetPartitionRunner(
                     ProcessorFailureException.RecordCleanup(terminal, failure);
             }
         }
-
 
         FleetPartitionTerminationTimeoutException? timeoutFailure = null;
 
@@ -568,7 +590,6 @@ public sealed partial class FleetPartitionRunner(
                 LogPartitionTerminationTimeout(_logger, timeoutFailure);
         }
 
-
         if (terminal is not null)
         {
             if (timeoutFailure is not null)
@@ -581,10 +602,7 @@ public sealed partial class FleetPartitionRunner(
             throw timeoutFailure;
     }
 
-    async Task ObserveLateAsync(PartitionRun run) =>
-        _ = await ObserveCompletedAsync(run).ConfigureAwait(false);
-
-    async Task<WorkloadFailureException?> ObserveCompletedAsync(PartitionRun run)
+    async Task ObserveCompletedAsync(PartitionRun run)
     {
         try
         {
@@ -592,11 +610,6 @@ public sealed partial class FleetPartitionRunner(
         }
         catch (OperationCanceledException) when (run.Cancellation.IsCancellationRequested)
         {
-        }
-        catch (WorkloadFailureException failure)
-        {
-            Fault(RunnerFaultStage.Cleanup, failure);
-            return failure;
         }
         catch (Exception ex)
         {
@@ -609,20 +622,18 @@ public sealed partial class FleetPartitionRunner(
             run.Cancellation.Dispose();
             run.LeaseDeadline.Dispose();
         }
-
-        return null;
     }
 
     void Fault(RunnerFaultStage stage, Exception? exception = null) =>
         PortiaTelemetry.RecordRunnerFault(nameof(FleetPartitionRunner), stage, exception, _logger);
 
-    void ReportReconciliation(string workerId, MembershipSession session)
+    void ReportReconciliation(string workerId, FleetRun fleet)
     {
-        var competitions = Interlocked.Exchange(ref session.Competitions, 0);
-        var grants = Interlocked.Exchange(ref session.Grants, 0);
-        var releases = Interlocked.Exchange(ref session.Releases, 0);
-        var losses = Interlocked.Exchange(ref session.Losses, 0);
-        var unconfirmed = Interlocked.Exchange(ref session.Unconfirmed, 0);
+        var competitions = Interlocked.Exchange(ref fleet.Competitions, 0);
+        var grants = Interlocked.Exchange(ref fleet.Grants, 0);
+        var releases = Interlocked.Exchange(ref fleet.Releases, 0);
+        var losses = Interlocked.Exchange(ref fleet.Losses, 0);
+        var unconfirmed = Interlocked.Exchange(ref fleet.Unconfirmed, 0);
 
         if (_logger is not null && (competitions != 0 || grants != 0 || releases != 0 || losses != 0 || unconfirmed != 0))
             LogReconciliation(_logger, workerId, competitions, grants, releases, losses, unconfirmed);
@@ -640,7 +651,7 @@ public sealed partial class FleetPartitionRunner(
         long unconfirmed
     );
 
-    [LoggerMessage(EventId = 1102, Level = LogLevel.Debug, Message = "Another worker holds the partition lease")]
+    [LoggerMessage(EventId = 1102, Level = LogLevel.Debug, Message = "Another worker holds the lease")]
     static partial void LogContention(ILogger logger);
 
     [LoggerMessage(EventId = 1101, Level = LogLevel.Error,
@@ -651,21 +662,37 @@ public sealed partial class FleetPartitionRunner(
     sealed class MembershipSession
     {
         public bool WasReady { get; set; }
+    }
+
+    // What outlives a membership session: partitions that are still stopping, and the runner's own end.
+    sealed class FleetRun(FleetRunOptions options, CancellationToken ct) : IDisposable
+    {
+        readonly CancellationTokenSource _ending = CancellationTokenSource.CreateLinkedTokenSource(ct);
         internal long Competitions;
         internal long Grants;
         internal long Releases;
         internal long Losses;
         internal long Unconfirmed;
+
+        /// <summary>Cancelled when the caller stops the runner or a partition fails for good.</summary>
+        internal CancellationToken Ending => _ending.Token;
+        internal PassGate Acquisitions { get; } = new(options.MaxConcurrentAcquisitions);
+        internal Dictionary<string, PartitionRun> Stopping { get; } = [with(StringComparer.Ordinal)];
+        internal List<Task> Stops { get; } = [];
+        internal Task EndAsync() => _ending.CancelAsync();
+        public void Dispose() => _ending.Dispose();
     }
 
     sealed class PartitionRun
     {
         readonly Lazy<Task> _signal;
         Task? _stopping;
+        CancellationToken _lease;
+        volatile bool _running;
         int _observationClaimed;
 
         public PartitionRun(
-            Func<CancellationToken, CancellationToken, Task> execute,
+            Func<PartitionRun, Task> execute,
             Func<CancellationTokenSource, Task> cancel,
             CancellationToken membership
         )
@@ -674,7 +701,7 @@ public sealed partial class FleetPartitionRunner(
             // same cancellation, including callbacks that outlive the workload.
             _signal = new(() => cancel(Cancellation));
             Registration = membership.Register(() => _ = _signal.Value);
-            Execution = Task.Run(() => execute(Cancellation.Token, LeaseDeadline.Token), CancellationToken.None);
+            Execution = Task.Run(() => execute(this), CancellationToken.None);
         }
 
         public CancellationTokenSource Cancellation { get; } = new();
@@ -682,6 +709,19 @@ public sealed partial class FleetPartitionRunner(
         public Task LeaseAbort { get; private set; } = Task.CompletedTask;
         public Task Execution { get; }
         public CancellationTokenRegistration Registration { get; }
+        /// <summary>Gets whether work, or a callback that observes its cancellation, is still running.</summary>
+        public bool IsWorking => _running || !_signal.Value.IsCompleted;
+        public bool HasLostLease => _running && _lease.IsCancellationRequested;
+        /// <summary>Gets the failure that ended this partition's work for good, set before it stops working.</summary>
+        public WorkloadFailureException? Failure { get; set; }
+
+        public void Start(CancellationToken lease)
+        {
+            _lease = lease;
+            _running = true;
+        }
+
+        public void Finish() => _running = false;
         public Task StopAsync() => _stopping ??= Task.WhenAll(Execution, _signal.Value);
         public void AbortLease(Func<CancellationTokenSource, Task> cancel) => LeaseAbort = cancel(LeaseDeadline);
         public bool ObservationClaimed => Volatile.Read(ref _observationClaimed) != 0;

@@ -12,18 +12,19 @@ succeeded. Applications own participant outcomes, compensation, and reconciliati
 | Processor | One successful batch commits | If the batch fails or the worker stops |
 | --- | --- | --- |
 | Projector | Its rows and checkpoint, in one transaction | Nothing from the batch is kept. It runs again from the previous checkpoint. |
-| Reactor | Its checkpoint, after every effect in the batch succeeds | The checkpoint moves up to the event that failed or was interrupted, and that event runs again. If the worker crashes, the checkpoint does not move and the whole batch can run again with the same effect IDs. |
+| Reactor | Its checkpoint, after every effect in the batch succeeds | The checkpoint moves up to the event that failed or was interrupted, and that event runs again. If the worker crashes or loses its shard lease, the checkpoint does not move and the whole batch can run again with the same effect IDs. |
 
 A batch handler is one unit: if it fails or is interrupted, its whole batch runs again.
 
 A reactor asked to stop has two seconds to save the events it handled. If the save fails or takes
-longer, the batch runs again as it does after a crash.
+longer, the batch runs again as it does after a crash. A reactor that lost its shard lease saves
+nothing, because another worker may already have started from the stored checkpoint.
 
 An idle processor reads its checkpoint and commits nothing.
 
 A reactor's effects happen outside the checkpoint commit, so make each effect safe to repeat. Pass
 `context.CreateEffectId(...)` to the receiver and let the receiver recognize a duplicate. If a
-receiver cannot do that, set `MaxBatchSize = 1` so that a crash repeats at most one event's effects.
+receiver cannot do that, set `MaxBatchSize = 1` so that a crash or a lost lease repeats at most one event's effects.
 [Reactions](projectors-and-reactors.md#reactions)
 
 Every write compares the stored checkpoint with the one the pass started from. A worker that
@@ -98,7 +99,7 @@ transaction limit below `PartitionStopTimeout`. [Fitz setup](fitz.md)
 | When the worker stopped | What the replacement does |
 | --- | --- |
 | Asked to stop during a reactor's batch | Continues with the first event the old worker did not finish. A batch handler's batch runs again. |
-| Crashed before the batch committed, or stopped during a projector's batch | Runs the whole batch again. A reactor's completed effects repeat with the same effect IDs. |
+| Crashed or lost its shard lease before the batch committed, or stopped during a projector's batch | Runs the whole batch again. A reactor's completed effects repeat with the same effect IDs. |
 | After the commit, before the reply | Continues after the batch. |
 | During a retry delay, or while suspended | Starts at the committed checkpoint with a new failure count. |
 

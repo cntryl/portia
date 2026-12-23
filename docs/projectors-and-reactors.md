@@ -474,8 +474,8 @@ Use the same single-event handler shape for a direct integration call. Generated
 invokes those handlers in source order. Portia saves progress once for a batch of up to
 `MaxBatchSize` events. If a handler fails or the worker is asked to stop, Portia saves progress up to
 the event that did not finish and continues from there, so events that already succeeded are not
-handled again. A crash, or a stop that cannot save in time, still replays the batch with the same
-effect IDs.
+handled again. A crash, a lost shard lease, or a stop that cannot save in time still replays the batch
+with the same effect IDs.
 
 Implement a batch handler when you need a bounded group of events for bulk I/O. Portia
 dispatches contiguous handler groups in source order. A batch handler succeeds or fails as a whole, so

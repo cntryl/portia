@@ -165,6 +165,39 @@ public sealed class WorkloadRecoveryTests
         }
     }
 
+    /// <summary>A hosted reactor saves the events it handled when its partition is released, and nothing once it is lost.</summary>
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task ShouldSaveHandledEventsOnlyWhileOwnedGivenPartitionEndsInsideBatch(bool lost, int saves)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var events = new InMemoryEventStore();
+        await AppendAsync(events, 1, 2, 3);
+        using var owner = new EndingOwner(lost);
+        var log = new ReactionLog { Handling = value => value == 2 ? owner.EndAsync() : Task.CompletedTask };
+        await using var provider = Host(client, events, log, batchSize: 512, owner);
+        var worker = Worker(provider);
+
+        // Act
+        await worker.StartAsync(ct);
+
+        try
+        {
+            await owner.Ended.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Equal([1, 2], log.Attempts.Select(attempt => attempt.Value));
+        Assert.Equal(saves, client.Transactions.Count(transaction => transaction.Mode == KvMode.ReadWrite));
+    }
+
     /// <summary>A retry uses a new scope and the progress stored when it runs, not what the failed pass loaded.</summary>
     [Fact]
     public async Task ShouldUseFreshScopeAndStoredProgressGivenRetry()
@@ -317,13 +350,19 @@ public sealed class WorkloadRecoveryTests
         Assert.Same(cleanup, processing.Data["Portia.CleanupException"]);
     }
 
-    static ServiceProvider Host(FakeKvClient client, InMemoryEventStore events, ReactionLog log, int batchSize)
+    static ServiceProvider Host(
+        FakeKvClient client,
+        InMemoryEventStore events,
+        ReactionLog log,
+        int batchSize,
+        IWorkloadPartitionCoordinator? coordinator = null
+    )
     {
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(events);
         _ = services.AddSingleton<IProjectionCheckpointStore>(
             new FitzKvCheckpointStore(client, "kv://test/recovery/checkpoints", KvDurability.Sync));
-        _ = services.AddSingleton<IWorkloadPartitionCoordinator, OwnEverything>();
+        _ = services.AddSingleton(coordinator ?? new OwnEverything());
         _ = services.AddSingleton(log);
         _ = services.AddPortia().AddReactor<RecoveringReactor>("recovery", Source, options =>
         {
@@ -384,17 +423,19 @@ public sealed class WorkloadRecoveryTests
     internal sealed class ReactionLog
     {
         internal int? Refuse { get; set; }
+        internal Func<int, Task> Handling { get; init; } = static _ => Task.CompletedTask;
         internal ConcurrentQueue<(int Value, Uuid EffectId)> Attempts { get; } = new();
     }
 
     internal sealed class RecoveringReactor(ReactionLog log) : IReactorHandler<ValueChanged>
     {
-        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             log.Attempts.Enqueue((context.Trigger.Value, context.CreateEffectId("effect")));
-            return ValueTask.FromResult(context.Trigger.Value == log.Refuse
+            await log.Handling(context.Trigger.Value);
+            return context.Trigger.Value == log.Refuse
                 ? Result.Failure(RequestError.Validation("refused"))
-                : Result.Success);
+                : Result.Success;
         }
     }
 
@@ -405,13 +446,45 @@ public sealed class WorkloadRecoveryTests
 
         public Task RunPartitionsAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
             CancellationToken ct = default
         )
         {
             var keys = workloads().ToHashSet();
             var owned = new WorkloadPartition(keys, keys.Contains);
-            return run(() => owned, ct);
+            return run(() => owned, new WorkloadOwnership(ct));
+        }
+    }
+
+    // Owns every workload until the test ends that ownership, then runs nothing.
+    sealed class EndingOwner(bool lost) : IWorkloadPartitionCoordinator, IDisposable
+    {
+        readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        readonly CancellationTokenSource _lost = new();
+        readonly CancellationTokenSource _released = new();
+
+        public TimeSpan ReconciliationInterval => TimeSpan.FromMilliseconds(5);
+        internal Task Ended => _ended.Task;
+        internal Task EndAsync() => (lost ? _lost : _released).CancelAsync();
+
+        public async Task RunPartitionsAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            var keys = workloads().ToHashSet();
+            var owned = new WorkloadPartition(keys, keys.Contains);
+            using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct, _lost.Token, _released.Token);
+            await run(() => owned, new WorkloadOwnership(stopping.Token, _lost.Token));
+            _ = _ended.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        public void Dispose()
+        {
+            _lost.Dispose();
+            _released.Dispose();
         }
     }
 

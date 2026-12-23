@@ -18,7 +18,10 @@ public sealed record FleetRunOptions
     /// <summary>Gets the authoritative snapshot reconciliation interval; defaults to one second.</summary>
     public TimeSpan ReconciliationInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Gets the intervals each worker must stay visible before placement counts it; defaults to two. Zero disables settling.</summary>
+    /// <summary>
+    ///     Gets the intervals each worker must stay visible before placement counts it; defaults to two. The
+    ///     wait doubles, up to 32 times, for a worker that keeps leaving soon after it arrives. Zero disables settling.
+    /// </summary>
     public int MembershipSettleIntervals { get; init; } = 2;
 
     /// <summary>Gets the intervals peers wait before taking over after a worker disappears; defaults to two. A replacement that arrives in that time settles first. Zero disables the grace period.</summary>
@@ -28,8 +31,9 @@ public sealed record FleetRunOptions
     public int MaxVoluntaryReleasesPerReconciliation { get; init; } = 16;
 
     /// <summary>
-    ///     Gets the maximum time revoked partition callbacks have to stop after cancellation;
-    ///     defaults to 30 seconds. Exceeding the bound is a terminal runner failure.
+    ///     Gets the maximum time partition callbacks have to stop after cancellation, whether the partition was
+    ///     released, the worker is stopping, or the lease was lost; defaults to 30 seconds. Exceeding the bound is
+    ///     a terminal runner failure.
     /// </summary>
     public TimeSpan PartitionStopTimeout { get; init; } = TimeSpan.FromSeconds(30);
 

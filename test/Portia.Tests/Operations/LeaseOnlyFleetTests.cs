@@ -195,8 +195,8 @@ public sealed class LeaseOnlyFleetTests
             WorkloadIdentity[] declared,
             Func<WorkloadIdentity, CancellationToken, Task> run,
             CancellationToken token
-        ) => fleet.RunPartitionsAsync(() => declared, (shard, cancel) => Task.WhenAll(
-            [Task.Delay(Timeout.InfiniteTimeSpan, cancel), .. shard().Keys.Select(identity => run(identity, cancel))]), token);
+        ) => fleet.RunPartitionsAsync(() => declared, (shard, ownership) => Task.WhenAll(
+            [Task.Delay(Timeout.InfiniteTimeSpan, ownership.Stopping), .. shard().Keys.Select(identity => run(identity, ownership.Stopping))]), token);
 
         async Task StartAsync(string bind) =>
             _ = await DockerAsync("run", "-d", "--name", name, "-p", bind, "-e", "OTEL_ENABLED=false",

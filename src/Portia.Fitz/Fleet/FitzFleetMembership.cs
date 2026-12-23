@@ -5,6 +5,7 @@ namespace Cntryl.Portia;
 public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
 {
     readonly ILeaseClient _client = client ?? throw new ArgumentNullException(nameof(client));
+    readonly FullTermLeases _leases = new(client);
 
     /// <inheritdoc />
     public Task RunAsync(
@@ -34,11 +35,11 @@ public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
         using var leaseDeadline = new CancellationTokenSource();
         using var worker = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Start the bound before signaling work cancellation. The lease can renew while
-        // the worker drains its partitions and closes the observer.
+        // the callback ends and closes the observer.
         await using var stop = ct.Register(() => leaseDeadline.CancelAfter(options.PartitionStopTimeout));
-        await _client.WithLeaseAsync(options.MembershipSelector[..^1] + workerId,
+        await _leases.WithLeaseAsync(options.MembershipSelector[..^1] + workerId,
             TimeSpan.FromSeconds(options.TtlSeconds),
-            async (_, leaseCt) =>
+            async leaseCt =>
             {
                 using var work = CancellationTokenSource.CreateLinkedTokenSource(leaseCt, worker.Token);
                 work.Token.ThrowIfCancellationRequested();

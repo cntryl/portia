@@ -12,15 +12,15 @@ sealed class FitzWorkloadCoordinator(
 
     public Task RunPartitionsAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-        Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+        Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
         CancellationToken ct = default
     )
     {
-        return CreateCoordinator().RunShardsAsync(workloads, (snapshot, token) =>
+        return CreateCoordinator().RunShardsAsync(workloads, (snapshot, ownership) =>
         {
             ShardedWorkloadCoordinator.ShardWorkloads? previous = null;
             WorkloadPartition? membership = null;
-            return run(ReadMembership, token);
+            return run(ReadMembership, ownership);
 
             WorkloadPartition ReadMembership()
             {

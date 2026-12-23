@@ -151,6 +151,67 @@ public sealed class FleetBrokerTests
     }
 
     [Fact]
+    public async Task ShouldTakeOverReleasedPartitionsGivenWorkerStopsWithSlowPartition()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = await ConsumerBroker.ConnectAsync();
+        await using var second = await ConsumerBroker.ConnectAsync();
+        var realm = "slow-stop-" + Guid.NewGuid().ToString("N");
+        var partitions = Enumerable.Range(0, 16).Select(i => $"lease://{realm}/parts/{i}").ToArray();
+        var expectedB = partitions.Where(route => Owner(route, "a", "b") == "b").ToArray();
+        var slow = expectedB[0];
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = $"lease://{realm}/members/*",
+            WorkerId = "a",
+            ReconciliationInterval = TimeSpan.FromMilliseconds(100)
+        };
+        var activeA = new ConcurrentDictionary<string, bool>();
+        var activeB = new ConcurrentDictionary<string, bool>();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancelA = new CancellationTokenSource();
+        using var cancelB = new CancellationTokenSource();
+        var runA = new FleetPartitionRunner(new FitzPartitionLeaseCompetitor(first.Lease), new FitzFleetMembership(first.Lease))
+            .RunAsync(partitions, (route, token) => Hold(route, activeA, null, token), options, cancelA.Token);
+        var runB = new FleetPartitionRunner(new FitzPartitionLeaseCompetitor(second.Lease), new FitzFleetMembership(second.Lease))
+            .RunAsync(partitions, async (route, token) =>
+            {
+                _ = await Record.ExceptionAsync(() => Hold(route, activeB, null, token));
+
+                if (route == slow)
+                    await finish.Task;
+            }, options with { WorkerId = "b" }, cancelB.Token);
+        Exception? takeover;
+        bool stillStopping, overlapped;
+
+        // Act
+        try
+        {
+            await Until(() => expectedB.ToHashSet().SetEquals(activeB.Keys) && activeA.Count + activeB.Count == partitions.Length);
+            await cancelB.CancelAsync();
+            takeover = await Record.ExceptionAsync(() => Until(() => activeA.Count == partitions.Length - 1));
+            stillStopping = !runB.IsCompleted;
+            overlapped = activeA.ContainsKey(slow);
+            finish.SetResult();
+            await runB.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await Until(() => activeA.Count == partitions.Length);
+        }
+        finally
+        {
+            _ = finish.TrySetResult();
+            await cancelB.CancelAsync();
+            await cancelA.CancelAsync();
+            await Task.WhenAll(runA, runB).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+
+        // Assert
+        Assert.Null(takeover);
+        Assert.True(stillStopping);
+        Assert.False(overlapped);
+    }
+
+    [Fact]
     public async Task ShouldExpireMembershipAndPartitionBeforeTakeoverGivenUnrenewedLeases()
     {
         // Arrange
