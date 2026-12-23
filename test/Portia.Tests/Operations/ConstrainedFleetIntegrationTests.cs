@@ -96,7 +96,7 @@ public sealed class ConstrainedFleetIntegrationTests
             var endpoint = new Uri($"ws://{IPEndPoint.Parse((await DockerAsync("port", fitz, "4090/tcp")).Trim())}/ws");
             await using var client = new FitzClient(new ClientConfig(endpoint));
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
-            var checkpoints = new FitzKvCheckpointStore(client.Kv, Checkpoints, KvDurability.Sync);
+            var checkpoints = new FitzKvCheckpointStore(client.Kv, Checkpoints);
             var endpointPort = IPEndPoint.Parse((await DockerAsync("port", cassie, "5432/tcp")).Trim());
             await using var database = new CassieDataSource($"Host={endpointPort.Address};Port={endpointPort.Port};" +
                 "Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable");

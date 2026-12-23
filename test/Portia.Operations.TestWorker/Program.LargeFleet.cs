@@ -23,7 +23,7 @@ static partial class Program
                 {
                     _ = Interlocked.Increment(ref domains[Math.Min(operation / 100, domains.Length - 1)]);
 
-                    // The only KV writer in this fixture is the synchronous reactor store.
+                    // The only KV writer in this fixture is the reactor checkpoint store.
                     if (operation == 101)
                         _ = Interlocked.Increment(ref saves);
                 })
@@ -42,14 +42,14 @@ static partial class Program
             {
                 MembershipSelector = "lease://qualification/members/*",
                 WorkerId = worker
-            }).UseKvCheckpoints(Route, KvDurability.Sync))
+            }).UseKvCheckpoints(Route))
             .AddLargeRequestCatalog()
             .AddLargeProcessors(typeof(Changed), projections, reactors)
             .AddWorkers();
         using var host = builder.Build();
         await host.RunAsync();
         Console.WriteLine($"Traffic worker={worker} kv={domains[1]} queue={domains[2]} rpc={domains[3]} " +
-            $"lease={domains[4]} notice={domains[5]} stream={domains[6]} syncCheckpointRequests={saves}");
+            $"lease={domains[4]} notice={domains[5]} stream={domains[6]} checkpointRequests={saves}");
     }
 
     internal sealed class LargeProjectionStore(CassieProjectionDatabase database, string model)

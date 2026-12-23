@@ -29,12 +29,14 @@ finishes after its replacement has moved on is rejected, and its projector rows 
 ### Choose reactor checkpoint durability
 
 ```csharp
-fitz.UseKvCheckpoints("kv://application/portia/checkpoints", KvDurability.Sync)
+fitz.UseKvCheckpoints("kv://application/portia/checkpoints")
 ```
 
-`UseKvCheckpoints(route)` without a durability uses `KvDurability.Buffered`. It costs less, but a
-broker crash can lose recent checkpoints and repeat the effects behind them. `KvDurability.Sync`
-waits for storage before the batch counts as done. Projectors use their repository's own setting.
+Checkpoints are buffered by default. A broker crash can lose the most recent ones, and a lost
+checkpoint is only a replay: the batches behind it run again with the same effect IDs, as they do when a
+worker stops. Pass `KvDurability.Sync` to make each batch wait for storage first. That narrows the
+replay after a broker crash and does not remove it, and with cloud storage every batch then waits for
+object storage. Projectors use their repository's own setting.
 
 ## When a processor fails
 

@@ -94,7 +94,7 @@ static partial class Program
             {
                 MembershipSelector = "lease://qualification/members/*",
                 WorkerId = worker
-            }).UseKvCheckpoints(Route, KvDurability.Sync))
+            }).UseKvCheckpoints(Route))
             .AddRequestHandler<FleetTickHandler>()
             .AddRequestSchedule(new FleetTick(), new RequestScheduleSpec("* * * * *"),
                 RequestRouteValues.None, RequestActor.CreateSystem("qualification-scheduler"))
