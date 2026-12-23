@@ -2,6 +2,9 @@ name: Fleet qualification
 
 on:
   workflow_dispatch:
+  # Temporary: proves the workflow before it reaches the default branch.
+  push:
+    branches: [test/constrained-fleet-workflow]
 
 permissions:
   contents: read
