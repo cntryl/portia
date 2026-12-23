@@ -129,55 +129,6 @@ public sealed class ProcessorStatusTests
         Assert.Equal(completedAt, result.Value.Schedule?.LastSuccessAt);
     }
 
-    /// <summary>Surfaces ownership waits that exceed the configured stop timeout as overdue handoffs.</summary>
-    [Fact]
-    public void ShouldReportOverdueHandoffGivenOwnershipAcquisitionContention()
-    {
-        // Arrange
-        var clock = new ManualTestClock();
-        var registry = new ProcessorRuntimeStatusRegistry();
-        using var ownership = new CancellationTokenSource();
-        var identity = new WorkloadIdentity("processor");
-        var since = clock.GetUtcNow();
-        var timeout = TimeSpan.FromSeconds(30);
-        var live = registry.Start(identity, 3, clock, ownership.Token);
-        live.SetJournalWait(new OperationalJournalWait("ownership-acquisition", "stale-revision", since,
-            since.AddSeconds(31), 8), timeout, since.AddSeconds(31));
-
-        // Act
-        var status = registry.Observe(identity);
-
-        // Assert
-        Assert.Equal("waiting_for_handoff", status?.Phase);
-        Assert.Equal("wait_for_previous_owner", status?.NextAction);
-        Assert.Equal(since, status?.Handoff?.Since);
-        Assert.Equal(8, status?.Handoff?.Attempts);
-        Assert.Equal(timeout, status?.Handoff?.Timeout);
-        Assert.True(status?.Handoff?.IsOverdue);
-    }
-
-    /// <summary>Shared index contention provides no evidence of a previous owner holding a workload.</summary>
-    [Fact]
-    public void ShouldKeepIndexWaitDistinctGivenAnExceededStopTimeout()
-    {
-        // Arrange
-        var clock = new ManualTestClock();
-        using var ownership = new CancellationTokenSource();
-        var live = new ProcessorRuntimeStatus(3, clock, false, TimeSpan.FromSeconds(30), ownership.Token);
-        var since = clock.GetUtcNow();
-        var now = since.AddSeconds(45);
-        var wait = new OperationalJournalWait("ownership-acquisition", "index-conflict", since, now.AddSeconds(1), 20);
-
-        // Act
-        live.SetJournalWait(wait, TimeSpan.FromSeconds(30), now);
-        var status = live.Observe();
-
-        // Assert
-        Assert.Equal("waiting_for_journal", status?.Phase);
-        Assert.Equal("index-conflict", status?.Reason);
-        Assert.Null(status?.Handoff);
-    }
-
     /// <summary>Reads committed progress without beginning a projection or executing a reaction.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
     [Theory]
@@ -252,12 +203,12 @@ public sealed class ProcessorStatusTests
         Assert.Equal(0, store.Writes);
     }
 
-    /// <summary>Allows configured administrators without requiring an application-owned operational policy.</summary>
+    /// <summary>Allows configured administrators without requiring an application-owned application policy.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldAllowAdministratorGivenConfiguredRoleAndNoOperationalPolicy(bool reactor)
+    public async Task ShouldAllowAdministratorGivenConfiguredRoleWithoutAdditionalPolicy(bool reactor)
     {
         // Arrange
         var store = new StatusCheckpointStore();
@@ -276,11 +227,9 @@ public sealed class ProcessorStatusTests
             _ = builder.AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity(identity.ComponentName, GlobalStatusProjector.Source));
 
         // Act
-
         await using var provider = services.BuildServiceProvider();
 
         // Assert
-        Assert.Null(provider.GetService<IOperationalAuthorizer>());
 
         var result = await SendAsync(provider, new GetProcessorStatus(identity.ComponentName));
 
@@ -344,21 +293,17 @@ public sealed class ProcessorStatusTests
         // Act
         var actor = new ClaimsPrincipal([ordinary, unauthenticatedAdministrator]);
 
-        // Assert
-        Assert.True(actor.IsInRole(AdministratorRole));
-        Assert.True(await provider.GetRequiredService<IOperationalAuthorizer>()
-            .AuthorizeAsync(actor, OperationalScope.Global, OperationalAccess.Read, TestContext.Current.CancellationToken));
-
         var result = await scope.ServiceProvider.GetRequiredService<IRequestBus>()
             .SendAsync(new GetProcessorStatus("projection"), actor, ct: TestContext.Current.CancellationToken);
 
+        // Assert
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestErrorKind.Forbidden, result.Error.Kind);
         Assert.Empty(store.Reads);
         Assert.Null(progress.Pattern);
     }
 
-    /// <summary>Refuses unauthenticated actors and honors an optional operational policy's scope restriction.</summary>
+    /// <summary>Refuses unauthenticated actors and honors an optional application policy's scope restriction.</summary>
     /// <param name="actorScope">The actor's scope, or null for an unauthenticated actor.</param>
     /// <param name="error">The expected refusal classification.</param>
     [Theory]
@@ -374,7 +319,7 @@ public sealed class ProcessorStatusTests
         var services = new ServiceCollection();
         _ = services.AddSingleton(store);
         _ = services.AddSingleton<IConfiguration>(Configuration());
-        _ = services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
+        _ = services.AddPortia().AddRequestAuthorizer<ProcessorScopeAuthorizer>(AuthorizationStage.ResourceAccess);
         _ = services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity("projection", GlobalStatusProjector.Source));
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -390,7 +335,7 @@ public sealed class ProcessorStatusTests
         Assert.Empty(store.Reads);
     }
 
-    /// <summary>Requires the configured administrator role even when operational read policy permits the actor's exact scope.</summary>
+    /// <summary>Requires the configured administrator role even when application policy permits the actor's exact scope.</summary>
     /// <param name="reactor">Whether the requested component is a reactor instead of a projector.</param>
     [Theory]
     [InlineData(false)]
@@ -413,15 +358,12 @@ public sealed class ProcessorStatusTests
         await using var scope = provider.CreateAsyncScope();
 
         // Act
-        var actor = TestOperationalAuthorizer.Actor();
-
-        // Assert
-        Assert.True(await provider.GetRequiredService<IOperationalAuthorizer>()
-            .AuthorizeAsync(actor, OperationalScope.Global, OperationalAccess.Read, TestContext.Current.CancellationToken));
+        var actor = ProcessorScopeAuthorizer.Actor();
 
         var result = await scope.ServiceProvider.GetRequiredService<IRequestBus>()
             .SendAsync(new GetProcessorStatus("component"), actor, ct: TestContext.Current.CancellationToken);
 
+        // Assert
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestErrorKind.Forbidden, result.Error.Kind);
         Assert.Empty(store.Reads);
@@ -455,13 +397,10 @@ public sealed class ProcessorStatusTests
         // Act
         var actor = SystemAdminActor(role: actorRole);
 
-        // Assert
-        Assert.True(await provider.GetRequiredService<IOperationalAuthorizer>()
-            .AuthorizeAsync(actor, OperationalScope.Global, OperationalAccess.Read, TestContext.Current.CancellationToken));
-
         var result = await scope.ServiceProvider.GetRequiredService<IRequestBus>()
             .SendAsync(new GetProcessorStatus("projection"), actor, ct: TestContext.Current.CancellationToken);
 
+        // Assert
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestErrorKind.Forbidden, result.Error.Kind);
         Assert.Empty(store.Reads);
@@ -555,133 +494,12 @@ public sealed class ProcessorStatusTests
         Assert.Equal(0, store.Writes);
     }
 
-    /// <summary>Preserves native progress and includes only matching failure evidence, even when the source is unavailable.</summary>
-    /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    /// <param name="staleJournal">Whether journal progress differs from the native checkpoint.</param>
-    /// <param name="sourceUnavailable">Whether the source observation fails.</param>
-    [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, true)]
-    public async Task ShouldUseJournalOnlyForFailureEvidenceGivenAuthoritativeCheckpoint(
-        bool reactor,
-        bool staleJournal,
-        bool sourceUnavailable
-    )
-    {
-        // Arrange
-        var store = new StatusCheckpointStore();
-        var pattern = EventStreamPattern.ForPattern("global", "events");
-        var identity = new CheckpointIdentity("projection", pattern);
-        store.Set(identity, "native-progress");
-        var attemptId = Guid.NewGuid();
-        var checkpoint = staleJournal ? "old-journal-progress" : "native-progress";
-        var completed = DateTimeOffset.UtcNow;
-        var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
-        var attempt = new OperationalAttempt(attemptId, Guid.NewGuid(), completed.AddSeconds(-1), completed,
-            "failed", checkpoint, "uncommitted-next", [], [], "test",
-            "Handling", "Validation", false);
-        var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
-            attempt.OwnerSession, 1, checkpoint,
-            new OperationalProcessingSettings(1, 1, 10, 1, 1), [attempt], new OperationalBlock(attemptId, 1),
-            [], [], [], 2, completed);
-        var services = Services(store);
-        _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
-
-        if (sourceUnavailable)
-            _ = services.AddSingleton<IDomainEventProgressReader>(new FailingStatusProgressReader());
-
-        _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
-            : services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity(identity.ComponentName, GlobalStatusProjector.Source));
-        await using var provider = services.BuildServiceProvider();
-
-        // Act
-        var result = await SendAsync(provider, new GetProcessorStatus(identity.ComponentName));
-
-        // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal("native-progress", result.Value.Progress!.Position.Value);
-        Assert.Equal(sourceUnavailable ? nameof(IOException) : null, result.Value.SourceError);
-        Assert.Null(result.Value.Progress!.SourcePosition);
-        Assert.Null(result.Value.Progress!.PendingEvents);
-        Assert.Null(result.Value.Progress!.IsCaughtUp);
-        var failure = Assert.IsType<ProcessorStatusFailure>(result.Value.Failure);
-        Assert.Equal("Handling", failure.Stage);
-        Assert.Equal("Validation", failure.Kind);
-        Assert.True(failure.IsBlocked);
-        Assert.Equal(2, failure.ConsecutiveFailures);
-        Assert.Equal(completed, failure.FailedAt);
-        Assert.Equal("resume", result.Value.Repair?.Action);
-        Assert.Equal("blocked", result.Value.Execution?.Phase);
-
-        Assert.Equal(0, store.Writes);
-        var options = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
-        Assert.DoesNotContain("private source detail", JsonSerializer.Serialize(result.Value, options),
-            StringComparison.Ordinal);
-    }
-
-    /// <summary>Independent readers retain durable transient retry timing without a live owner callback.</summary>
+    /// <summary>An unavailable provider lease is explicit.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldReportDurableRetryGivenIndependentProcessorObservation(bool reactor)
-    {
-        // Arrange
-        var store = new StatusCheckpointStore();
-        var pattern = EventStreamPattern.ForPattern("global", "events");
-        var identity = new CheckpointIdentity("processor", pattern);
-        store.Set(identity, "native-progress");
-        var completed = DateTimeOffset.UtcNow;
-        var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
-        var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), completed.AddSeconds(-1), completed,
-            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test", "Handling", nameof(IOException), true);
-        var delay = TimeSpan.FromSeconds(5);
-        var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
-            attempt.OwnerSession, 2, "native-progress", new OperationalProcessingSettings(
-                1, 1, 3, delay.Ticks, delay.Ticks), [attempt], null, [], [], [], 1, completed);
-        var services = Services(store);
-        _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
-        _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
-            : services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity(identity.ComponentName, GlobalStatusProjector.Source));
-        await using var provider = services.BuildServiceProvider();
-
-        // Act
-        var result = await SendAsync(provider, new GetProcessorStatus(identity.ComponentName));
-
-        // Assert
-        Assert.True(result.IsSuccess);
-        var failure = Assert.IsType<ProcessorStatusFailure>(result.Value.Failure);
-        Assert.True(failure.IsTransient);
-        Assert.False(failure.IsBlocked);
-        var execution = Assert.IsType<ProcessorExecutionStatus>(result.Value.Execution);
-        Assert.Equal("retry_wait", execution.Phase);
-        Assert.Equal("Handling", execution.Stage);
-        Assert.Equal(nameof(IOException), execution.Reason);
-        Assert.Equal("retry_processing", execution.NextAction);
-        Assert.Equal(completed.Add(delay), execution.RetryAt);
-        Assert.Equal(1, execution.Failures);
-    }
-
-    /// <summary>An unavailable provider lease is explicit even when durable operations are disabled.</summary>
-    /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    /// <param name="operations">Whether an operations journal is configured.</param>
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldReportOwnerUnavailableGivenConfirmedProviderObservation(
-        bool reactor,
-        bool operations
-    )
+    public async Task ShouldReportOwnerUnavailableGivenConfirmedProviderObservation(bool reactor)
     {
         // Arrange
         var store = new StatusCheckpointStore();
@@ -690,12 +508,6 @@ public sealed class ProcessorStatusTests
         store.Set(identity, "native-progress");
         var services = Services(store);
         _ = services.AddSingleton<IProcessorOwnerProbe>(new StatusOwnerProbe(available: false));
-
-        if (operations)
-        {
-            _ = services.AddSingleton<IOperationalStore>(new StatusJournal(EmptyState(identity,
-                reactor ? "reactor" : "projector")));
-        }
 
         _ = reactor
             ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
@@ -717,16 +529,10 @@ public sealed class ProcessorStatusTests
 
     /// <summary>An unknown owner probe remains explicit and actionable rather than appearing absent.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    /// <param name="operations">Whether an operations journal is configured.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldReportOwnerUnknownGivenUnavailableProviderObservation(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportOwnerUnknownGivenUnavailableProviderObservation(bool reactor)
     {
         // Arrange
         var store = new StatusCheckpointStore();
@@ -735,12 +541,6 @@ public sealed class ProcessorStatusTests
         store.Set(identity, "native-progress");
         var services = Services(store);
         _ = services.AddSingleton<IProcessorOwnerProbe>(new StatusOwnerProbe(available: null));
-
-        if (operations)
-        {
-            _ = services.AddSingleton<IOperationalStore>(new StatusJournal(EmptyState(identity,
-                reactor ? "reactor" : "projector")));
-        }
 
         _ = reactor
             ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
@@ -759,53 +559,6 @@ public sealed class ProcessorStatusTests
         Assert.Equal("owner", result.Value.Execution?.Stage);
         Assert.Equal(nameof(IOException), result.Value.Execution?.Reason);
         Assert.Equal("restore_dependency", result.Value.Execution?.NextAction);
-    }
-
-    /// <summary>Queued repair remains exact after an operator-approved failure reaches an independent reader.</summary>
-    /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldReportQueuedRepairGivenDurableBlockedProcessor(bool reactor)
-    {
-        // Arrange
-        var store = new StatusCheckpointStore();
-        var pattern = EventStreamPattern.ForPattern("global", "events");
-        var identity = new CheckpointIdentity("processor", pattern);
-        store.Set(identity, "native-progress");
-        var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
-        var observed = DateTimeOffset.UtcNow;
-        var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), observed.AddSeconds(-1), observed,
-            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test", "Handling", "Validation", false);
-        var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
-        var plan = new RepairPlan(Guid.NewGuid(), target, attempt.OwnerSession, attempt.Id, 2,
-            RepairActions.Retry, "native-progress", [], settings, observed.AddMinutes(5));
-        var approval = new RepairApproval(plan.Id, ActorAttribution.FromPrincipal(SystemAdminActor()),
-            observed, plan.ExpiresAt);
-        var repair = new OperationalRepair(Guid.NewGuid(), plan.Id, approval.Actor, OperationalRepairStatuses.Queued,
-            observed);
-        var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
-            attempt.OwnerSession, 3, "native-progress", settings, [attempt],
-            new OperationalBlock(attempt.Id, 2), [plan], [approval], [repair], 1, observed);
-        var services = Services(store);
-        _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
-        _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
-            : services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity(identity.ComponentName, GlobalStatusProjector.Source));
-        await using var provider = services.BuildServiceProvider();
-
-        // Act
-        var result = await SendAsync(provider, new GetProcessorStatus(identity.ComponentName));
-
-        // Assert
-        Assert.True(result.IsSuccess);
-        var reported = Assert.IsType<ProcessorRepairStatus>(result.Value.Repair);
-        Assert.Equal(repair.Id, reported.Id);
-        Assert.Equal(RepairActions.Retry, reported.Action);
-        Assert.Equal(OperationalRepairStatuses.Queued, reported.Status);
-        Assert.Equal("blocked", result.Value.Execution?.Phase);
-        Assert.Equal("wait_for_repair", result.Value.Execution?.NextAction);
-        Assert.True(result.Value.Failure?.IsBlocked);
     }
 
     /// <summary>Preserves caller cancellation instead of converting it to an unknown source observation.</summary>
@@ -829,21 +582,21 @@ public sealed class ProcessorStatusTests
         // Act
         var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
 
-        // Assert
-        var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        var exception = await Record.ExceptionAsync(async () =>
             await bus.SendAsync(new GetProcessorStatus("projection"), SystemAdminActor(), cancellation.Token));
 
-        Assert.Equal(cancellation.Token, exception.CancellationToken);
+        // Assert
+        Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(exception).CancellationToken);
         Assert.Single(store.Reads);
         Assert.Equal(0, store.Writes);
     }
 
-    /// <summary>Preserves progress when failure evidence cannot be read, including a combined source outage.</summary>
+    /// <summary>Preserves progress if source lag cannot be read.</summary>
     /// <param name="sourceUnavailable">Whether the source probe also fails.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldPreserveCheckpointAndSourceObservationGivenUnavailableJournal(bool sourceUnavailable)
+    public async Task ShouldPreserveCheckpointAndSourceObservationGivenSourceAvailability(bool sourceUnavailable)
     {
         // Arrange
         var store = new StatusCheckpointStore();
@@ -853,7 +606,6 @@ public sealed class ProcessorStatusTests
         _ = services.AddSingleton<IDomainEventProgressReader>(sourceUnavailable
             ? new FailingStatusProgressReader()
             : new StatusProgressReader());
-        _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal());
         _ = services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity("projection", GlobalStatusProjector.Source));
         await using var provider = services.BuildServiceProvider();
 
@@ -865,70 +617,20 @@ public sealed class ProcessorStatusTests
         Assert.Equal("native-progress", result.Value.Progress!.Position.Value);
         Assert.Equal(sourceUnavailable ? nameof(IOException) : null, result.Value.SourceError);
         Assert.Equal(sourceUnavailable ? null : 3UL, result.Value.Progress!.PendingEvents);
-        Assert.Null(result.Value.Failure);
-        Assert.Equal(nameof(IOException), result.Value.FailureError);
         Assert.Single(store.Reads);
         Assert.Equal(0, store.Writes);
-        var options = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
-        Assert.DoesNotContain("private journal detail", JsonSerializer.Serialize(result.Value, options),
-            StringComparison.Ordinal);
-    }
-
-    /// <summary>An older attempt must not report a stall after independently confirmed progress.</summary>
-    /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldIgnoreHistoricalUncertainAttemptGivenNativeProgressAdvanced(bool reactor)
-    {
-        // Arrange
-        var store = new StatusCheckpointStore();
-        var pattern = EventStreamPattern.ForPattern("global", "events");
-        var target = new OperationalTarget("projection", pattern.ToString(), OperationalScope.Global);
-        store.Set(target.Identity, "now");
-        var observed = DateTimeOffset.UtcNow;
-        var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), observed, observed,
-            OperationalAttemptOutcomes.Indeterminate, "before", "candidate", [], [], "test", "Committing", "commit_outcome_unknown", true);
-        var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
-            attempt.OwnerSession, 2, "before",
-            new OperationalProcessingSettings(1, 1, 10, 1, 1), [attempt], null, [], [], [], 1, observed);
-        var services = Services(store);
-        _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
-        _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(target.Processor, GlobalStatusReactor.Source)
-            : services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity(target.Processor, GlobalStatusProjector.Source));
-        await using var provider = services.BuildServiceProvider();
-
-        // Act
-        var result = await SendAsync(provider, new GetProcessorStatus(target.Processor));
-
-        // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal("now", result.Value.Progress?.Position.Value);
-        Assert.Null(result.Value.Attempt);
-        Assert.Null(result.Value.Failure);
-        Assert.NotEqual("recovery_unconfirmed", result.Value.Execution?.Phase);
     }
 
     /// <summary>An authorized query identifies authoritative progress as unknown without failing.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    /// <param name="operations">Whether an operations journal is configured.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldReturnAuthoritativeUnknownStatusGivenUnavailableCheckpoint(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReturnAuthoritativeUnknownStatusGivenUnavailableCheckpoint(bool reactor)
     {
         // Arrange
         var store = new StatusCheckpointStore { CheckpointError = new IOException("private checkpoint detail") };
         var services = Services(store);
-
-        if (operations)
-            _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal());
 
         _ = reactor
             ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
@@ -946,7 +648,6 @@ public sealed class ProcessorStatusTests
         Assert.Null(status.Value.Progress);
         Assert.Equal(nameof(IOException), status.Value.CheckpointError);
         Assert.NotNull(status.Value.CheckpointObservedAt);
-        Assert.Equal(operations ? nameof(IOException) : null, status.Value.FailureError);
         Assert.Equal("observation_unavailable", status.Value.Execution?.Phase);
         Assert.Equal("checkpoint", status.Value.Execution?.Stage);
         Assert.Equal(nameof(IOException), status.Value.Execution?.Reason);
@@ -955,15 +656,12 @@ public sealed class ProcessorStatusTests
         Assert.Equal(0, store.Writes);
     }
 
-    /// <summary>Reports live retry timing and the reason for a required journal wait.</summary>
+    /// <summary>Reports live retry timing and the failure reason.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    /// <param name="journal">Whether the worker is waiting on the operational journal.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldReportLiveRetryEvidenceGivenWorkerWaiting(bool reactor, bool journal)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportLiveRetryEvidenceGivenWorkerWaiting(bool reactor)
     {
         // Arrange
         var store = new StatusCheckpointStore();
@@ -980,57 +678,20 @@ public sealed class ProcessorStatusTests
         var next = now.AddSeconds(5);
         worker.Set("retry_wait", "Handling", "Timeout", "retry_processing", next, 2);
 
-        if (journal)
-            worker.SetJournalWait(new OperationalJournalWait("attempt-start", nameof(IOException), now, next, 2));
-
         // Act
-
         var result = await SendAsync(provider, new GetProcessorStatus("projection"));
 
         // Assert
         Assert.True(result.IsSuccess);
         Assert.True(result.Value.Owner?.HasOwner);
         var execution = Assert.IsType<ProcessorExecutionStatus>(result.Value.Execution);
-        Assert.Equal(journal ? "waiting_for_journal" : "retry_wait", execution.Phase);
-        Assert.Equal(journal ? nameof(IOException) : "Timeout", execution.Reason);
-        Assert.Equal(journal ? "retry_journal" : "retry_processing", execution.NextAction);
+        Assert.Equal("retry_wait", execution.Phase);
+        Assert.Equal("Timeout", execution.Reason);
+        Assert.Equal("retry_processing", execution.NextAction);
         Assert.Equal(next, execution.RetryAt);
         Assert.Equal(now, execution.Since);
         Assert.Equal(2, execution.Failures);
         Assert.Equal(6, execution.AttemptLimit);
-        Assert.Equal(0, store.Writes);
-    }
-
-    /// <summary>Preserves caller cancellation while reading operational failure evidence.</summary>
-    /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldPropagateCancellationGivenCallerCancelledDuringJournalObservation(bool reactor)
-    {
-        // Arrange
-        var store = new StatusCheckpointStore();
-        var services = Services(store);
-        var progress = new StatusProgressReader();
-        using var cancellation = new CancellationTokenSource();
-        _ = services.AddSingleton<IDomainEventProgressReader>(progress);
-        _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal(cancellation));
-        _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
-            : services.AddPortia().AddProjector<GlobalStatusProjector, IProjectionStore>(new CheckpointIdentity("projection", GlobalStatusProjector.Source));
-        await using var provider = services.BuildServiceProvider();
-        await using var scope = provider.CreateAsyncScope();
-
-        // Act
-        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
-
-        // Assert
-        var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await bus.SendAsync(new GetProcessorStatus("projection"), SystemAdminActor(), cancellation.Token));
-
-        Assert.Equal(cancellation.Token, exception.CancellationToken);
-        Assert.NotNull(progress.Pattern);
-        Assert.Single(store.Reads);
         Assert.Equal(0, store.Writes);
     }
 
@@ -1051,7 +712,7 @@ public sealed class ProcessorStatusTests
         Assert.Single(provider.GetServices<RequestHandlerRegistration>(),
             item => item.RequestType == typeof(GetProcessorStatus));
         Assert.Single(provider.GetServices<RequestAuthorizerRegistration>(),
-            item => item.ScopeType.IsAssignableFrom(typeof(GetProcessorStatus)));
+            item => item.ScopeType == typeof(IProcessorStatusRequest));
         Assert.Single(provider.GetServices<RequestTransportRegistration>(),
             item => item.RequestType == typeof(GetProcessorStatus));
         var options = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
@@ -1060,7 +721,7 @@ public sealed class ProcessorStatusTests
         Assert.Equal(request, JsonSerializer.Deserialize<GetProcessorStatus>(json, options));
         var status = new ProcessorStatus("projection", "projector", "tenant-a", "stream://tenant-a/events/*", null,
             new EventStreamProgress(new EventCursor("checkpoint"), new EventCursor("head"), 3, false,
-                DateTimeOffset.UtcNow), null);
+                DateTimeOffset.UtcNow));
         Assert.Equal(status,
             JsonSerializer.Deserialize<ProcessorStatus>(JsonSerializer.Serialize(status, options), options));
     }
@@ -1070,7 +731,7 @@ public sealed class ProcessorStatusTests
         var services = new ServiceCollection();
         _ = services.AddScoped<IProjectionStore>(_ => store);
         _ = services.AddSingleton<IProjectionCheckpointStore>(store);
-        _ = services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
+        _ = services.AddPortia().AddRequestAuthorizer<ProcessorScopeAuthorizer>(AuthorizationStage.ResourceAccess);
         _ = services.AddSingleton<IConfiguration>(Configuration());
         return services;
     }
@@ -1094,16 +755,9 @@ public sealed class ProcessorStatusTests
 
     static ClaimsPrincipal SystemAdminActor(string scope = "global", string role = AdministratorRole)
     {
-        var actor = TestOperationalAuthorizer.Actor(scope: scope);
+        var actor = ProcessorScopeAuthorizer.Actor(scope: scope);
         ((ClaimsIdentity)actor.Identity!).AddClaim(new Claim(ClaimTypes.Role, role));
         return actor;
-    }
-
-    static OperationalProcessorState EmptyState(CheckpointIdentity identity, string kind)
-    {
-        var target = new OperationalTarget(identity.ComponentName, identity.Pattern.ToString(), OperationalScope.Global);
-        return new OperationalProcessorState(target, kind, Guid.NewGuid(), 1, "native-progress",
-            new OperationalProcessingSettings(1, 1, 3, 1, 1), [], null, [], [], [], 0, DateTimeOffset.UtcNow);
     }
 
     sealed class StatusCheckpointStore : IProjectionStore, IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
@@ -1266,52 +920,88 @@ public sealed class ProcessorStatusTests
             throw new InvalidOperationException("A status query must not subscribe to tenant lifecycle changes.");
     }
 
-    sealed class StatusJournal(OperationalProcessorState state) : IOperationalStore
+
+    /// <summary>Only a live owner can supply retry and failure evidence.</summary>
+    [Fact]
+    public async Task ShouldOmitHistoricalEvidenceGivenStoppedOwner()
     {
-        public ValueTask<OperationalProcessorState?>
-            ReadAsync(OperationalTarget target, CancellationToken ct = default) =>
-            ValueTask.FromResult<OperationalProcessorState?>(target == state.Target ? state : null);
+        // Arrange
+        var services = Services(new StatusCheckpointStore());
+        _ = services.AddPortia().AddReactor<GlobalStatusReactor>("stopped", GlobalStatusReactor.Source);
+        await using var provider = services.BuildServiceProvider();
+        var runtime = provider.GetRequiredService<ProcessorRuntimeStatusRegistry>();
+        var identity = new WorkloadIdentity("stopped");
+        var worker = runtime.Start(identity, 3, TimeProvider.System, TestContext.Current.CancellationToken);
+        worker.Set("blocked", "Handling", "Timeout", "inspect_and_restart_worker", failures: 3);
+        runtime.End(identity, worker);
 
-        public ValueTask<IReadOnlyList<OperationalProcessorState>> ListAsync(
-            OperationalScope scope,
-            CancellationToken ct = default
-        ) =>
-            ValueTask.FromResult<IReadOnlyList<OperationalProcessorState>>([state]);
+        // Act
+        var result = await SendAsync(provider, new GetProcessorStatus("stopped"));
 
-        public ValueTask<bool> CompareExchangeAsync(
-            OperationalProcessorState replacement,
-            long expectedRevision,
-            Guid expectedOwner,
-            CancellationToken ct = default
-        ) =>
-            throw new InvalidOperationException("Status inspection must not change the journal.");
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Value.Progress);
+        Assert.Null(result.Value.Execution?.Failures);
+        Assert.Null(result.Value.Execution?.Reason);
+        var options = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        var json = JsonSerializer.SerializeToElement(result.Value, options);
+        Assert.False(json.TryGetProperty("failure", out _));
+        Assert.False(json.TryGetProperty("attempt", out _));
+        Assert.False(json.TryGetProperty("repair", out _));
+        Assert.False(json.TryGetProperty("journal_observed_at", out _));
+        Assert.Equal(TimeSpan.FromSeconds(7), ProcessorStatusTimeouts.OwnerResponse);
     }
 
-    sealed class UnavailableStatusJournal(CancellationTokenSource? cancellation = null) : IOperationalStore
+    /// <summary>The built-in principal check always precedes the application scope policy.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldCheckRoleBeforeApplicationPolicyGivenEitherRegistrationOrder(bool policyFirst)
     {
-        public ValueTask<OperationalProcessorState?> ReadAsync(OperationalTarget target, CancellationToken ct = default)
+        // Arrange
+        var store = new StatusCheckpointStore();
+        var services = new ServiceCollection();
+        var calls = new PolicyCalls();
+        _ = services.AddSingleton(calls);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(store);
+        _ = services.AddSingleton(Configuration());
+        var builder = services.AddPortia();
+
+        if (policyFirst)
+            _ = builder.AddRequestAuthorizer<RecordingPolicy>(AuthorizationStage.ResourceAccess);
+
+        _ = builder.AddReactor<GlobalStatusReactor>("restricted", GlobalStatusReactor.Source);
+
+        if (!policyFirst)
+            _ = builder.AddRequestAuthorizer<RecordingPolicy>(AuthorizationStage.ResourceAccess);
+
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
+        var request = new GetProcessorStatus("restricted");
+
+        // Act
+        var ordinary = await bus.SendAsync(request, ProcessorScopeAuthorizer.Actor(), TestContext.Current.CancellationToken);
+        var operatorResult = await bus.SendAsync(request, SystemAdminActor(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Forbidden, ordinary.Error!.Kind);
+        Assert.Equal(RequestErrorKind.Forbidden, operatorResult.Error!.Kind);
+        Assert.Equal(1, calls.Count);
+        Assert.Empty(store.Reads);
+    }
+
+    internal sealed class PolicyCalls
+    {
+        internal int Count { get; set; }
+    }
+
+    internal sealed class RecordingPolicy(PolicyCalls calls) : IRequestAuthorizer<GetProcessorStatus>
+    {
+        public ValueTask<Result> AuthorizeAsync(IRequestContext<GetProcessorStatus> context, CancellationToken ct)
         {
-            if (cancellation is not null)
-            {
-                cancellation.Cancel();
-                ct.ThrowIfCancellationRequested();
-            }
-
-            throw new IOException("private journal detail");
+            calls.Count++;
+            return ValueTask.FromResult(Result.Failure(RequestError.Forbidden("Status access denied.")));
         }
-
-        public ValueTask<IReadOnlyList<OperationalProcessorState>> ListAsync(
-            OperationalScope scope,
-            CancellationToken ct = default
-        ) =>
-            throw new InvalidOperationException("Status inspection must read one exact target.");
-
-        public ValueTask<bool> CompareExchangeAsync(
-            OperationalProcessorState replacement,
-            long expectedRevision,
-            Guid expectedOwner,
-            CancellationToken ct = default
-        ) =>
-            throw new InvalidOperationException("Status inspection must not change the journal.");
     }
 }

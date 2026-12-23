@@ -30,7 +30,7 @@ sealed class ProcessorStatusHandler(
                 return RequestError.Validation("Schedule status requires its exact route without a separate tenant identity.");
 
             return new ProcessorStatus(request.Processor, "schedule", null, request.Processor, null,
-                null, null)
+                null)
             {
                 Execution = new ProcessorExecutionStatus(schedule.ObservedAt is null
                         ? "awaiting_observation" : "observed", schedule.ObservedAt, "schedule", null,
@@ -68,7 +68,7 @@ sealed class ProcessorStatusHandler(
             var bootstrapLive = runtime.Observe(bootstrapIdentity);
             var bootstrapNow = _clock.GetUtcNow();
             return new ProcessorStatus(bootstrap.Name, "bootstrap", tenant?.Value, "bootstrap", null,
-                null, null)
+                null)
             {
                 Owner = new ProcessorOwnerStatus(bootstrapLive is null ? null : true, bootstrapNow,
                     bootstrapLive is null ? "unavailable" : "local_worker"),
@@ -115,17 +115,6 @@ sealed class ProcessorStatusHandler(
         }
 
 
-        Observation<OperationalProcessorState?>? journalObservation = null;
-
-        if (provider.GetService<IOperationalStore>() is { } journal)
-        {
-            var target = new OperationalTarget(workload.Name, pattern.ToString(),
-                new OperationalScope(tenant?.Value), workload.ProjectionIdentity?.RebuildId);
-            journalObservation = await ObserveAsync(token => journal.ReadAsync(target, token), ct)
-                .ConfigureAwait(false);
-        }
-
-
         var live = runtime.Observe(identity);
         var now = _clock.GetUtcNow();
         var owner = new ProcessorOwnerStatus(live is null ? null : true, now,
@@ -141,36 +130,12 @@ sealed class ProcessorStatusHandler(
         }
 
 
-        var state = journalObservation?.Value;
-        var blockedAttempt = state?.Block is { } block
-            ? state.Attempts.LastOrDefault(item => item.Id == block.AttemptId)
-            : null;
-        var latest = state is { Attempts.Count: > 0 } ? state.Attempts[^1] : null;
-        var attempt = latest is not null && (progress is null ||
-            latest.ExpectedCheckpoint == progress.Position.Value ||
-            latest.NextCheckpoint == progress.Position.Value && latest.Outcome is
-                OperationalAttemptOutcomes.Committed or OperationalAttemptOutcomes.CommittedCleanupFailed)
-            ? latest : blockedAttempt;
-        var failureAttempt = blockedAttempt ?? (state?.ConsecutiveFailures > 0 &&
-            (progress is null || state.Checkpoint == progress.Position.Value)
-                ? state.Attempts.LastOrDefault(item => item.Outcome is
-                    OperationalAttemptOutcomes.Failed or OperationalAttemptOutcomes.Indeterminate)
-                : null);
-        var failure = failureAttempt is null ? null : new ProcessorStatusFailure(failureAttempt.FailureStage,
-            failureAttempt.FailureKind, failureAttempt.IsTransient, state!.ConsecutiveFailures,
-            blockedAttempt is not null, failureAttempt.CompletedAt);
-        var repair = Repair(state, blockedAttempt, progress);
-        var retryAt = RetryAt(state, failure);
-        var execution = Execution(workload.FailureAttemptLimit, live, owner, progress, attempt, failure, retryAt,
-            repair, checkpoint.Error, sourceError, journalObservation?.Error);
+        var execution = Execution(workload.FailureAttemptLimit, live, owner, progress, checkpoint.Error, sourceError);
         return new ProcessorStatus(workload.Name, workload.Descriptor.Kind, tenant?.Value,
-            pattern.ToString(), workload.ProjectionIdentity?.RebuildId, progress, failure, sourceError, journalObservation?.Error)
+            pattern.ToString(), workload.ProjectionIdentity?.RebuildId, progress, sourceError)
         {
             CheckpointError = checkpoint.Error,
             CheckpointObservedAt = checkpoint.ObservedAt,
-            JournalObservedAt = journalObservation?.ObservedAt,
-            Attempt = attempt is null ? null : new ProcessorAttemptStatus(attempt.Id, attempt.OwnerSession,
-                attempt.Outcome, attempt.StartedAt, attempt.CompletedAt, attempt.ExpectedCheckpoint, attempt.NextCheckpoint),
             Owner = owner,
             Execution = live is null ? execution : execution with
             {
@@ -178,53 +143,8 @@ sealed class ProcessorStatusHandler(
                 WorkerAdmission = live.WorkerAdmission,
                 LastProgressAt = live.LastProgressAt,
                 HoldsPermit = live.HoldsPermit
-            },
-            Repair = repair
+            }
         };
-    }
-
-    static ProcessorRepairStatus? Repair(
-        OperationalProcessorState? state,
-        OperationalAttempt? block,
-        EventStreamProgress? progress
-    )
-    {
-        if (state is null)
-            return null;
-
-        var latest = state.Repairs.Count > 0 ? state.Repairs[^1] : null;
-        var plan = state.Plans.LastOrDefault(item => item.Id == latest?.PlanId);
-
-        if (block is null || plan?.FailedAttemptId == block.Id &&
-            latest?.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
-        {
-            return latest is null ? null : new ProcessorRepairStatus(latest.Id, plan?.Action, latest.Status);
-        }
-
-        var checkpoint = progress?.Position.Value ?? state.Checkpoint;
-        var action = block.Sources.Count == 0 || block.ExpectedCheckpoint != checkpoint ||
-                     block.Outcome == OperationalAttemptOutcomes.CommittedCleanupFailed
-            ? RepairActions.Resume : RepairActions.Retry;
-        return new ProcessorRepairStatus(null, action, "approval_required");
-    }
-
-    static DateTimeOffset? RetryAt(OperationalProcessorState? state, ProcessorStatusFailure? failure)
-    {
-        if (state is null || failure is not { IsBlocked: false, IsTransient: true, FailedAt: { } completed }
-            || state.Block is not null || state.ConsecutiveFailures <= 0 || state.Attempts.Count == 0
-            || state.Attempts[^1] is not
-            {
-                Outcome: OperationalAttemptOutcomes.Failed or OperationalAttemptOutcomes.Indeterminate
-            } latest
-            || latest.ExpectedCheckpoint != state.Checkpoint)
-        {
-            return null;
-        }
-
-        return completed + WorkloadFailureBackoff.Delay(
-            TimeSpan.FromTicks(state.Settings.PollIntervalTicks),
-            TimeSpan.FromTicks(state.Settings.MaximumFailureDelayTicks),
-            state.ConsecutiveFailures);
     }
 
     static ProcessorExecutionStatus Execution(
@@ -232,25 +152,10 @@ sealed class ProcessorStatusHandler(
         ProcessorExecutionStatus? live,
         ProcessorOwnerStatus owner,
         EventStreamProgress? progress,
-        OperationalAttempt? attempt,
-        ProcessorStatusFailure? failure,
-        DateTimeOffset? retryAt,
-        ProcessorRepairStatus? repair,
         string? checkpointError,
-        string? sourceError,
-        string? journalError
+        string? sourceError
     )
     {
-        if (live?.Phase is "waiting_for_journal" or "waiting_for_handoff")
-            return live;
-
-        if (failure?.IsBlocked == true && repair?.Status != OperationalRepairStatuses.Running)
-        {
-            return new ProcessorExecutionStatus("blocked", failure.FailedAt, failure.Stage, failure.Kind,
-                repair?.Status == OperationalRepairStatuses.Queued ? "wait_for_repair" : "preview_and_approve_repair",
-                null, failure.ConsecutiveFailures, attemptLimit);
-        }
-
         if (owner.Error is { } ownerError)
         {
             return new ProcessorExecutionStatus("observation_unavailable", null, "owner", ownerError,
@@ -268,24 +173,10 @@ sealed class ProcessorStatusHandler(
                 null, null, attemptLimit);
         }
 
-        if (retryAt is not null)
-        {
-            return new ProcessorExecutionStatus("retry_wait", failure!.FailedAt, failure.Stage, failure.Kind,
-                "retry_processing", retryAt, failure.ConsecutiveFailures, attemptLimit);
-        }
-
-        if (attempt?.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted
-            or OperationalAttemptOutcomes.Indeterminate)
-        {
-            return new ProcessorExecutionStatus("recovery_unconfirmed", attempt.StartedAt, attempt.FailureStage,
-                attempt.Outcome, "observe_owner_and_reconcile", null, failure?.ConsecutiveFailures, attemptLimit);
-        }
-
-        if ((checkpointError ?? sourceError ?? journalError) is { } error)
+        if ((checkpointError ?? sourceError) is { } error)
         {
             return new ProcessorExecutionStatus("observation_unavailable", null,
-                checkpointError is not null ? "checkpoint" :
-                sourceError is not null ? "source" : "journal",
+                checkpointError is not null ? "checkpoint" : "source",
                 error, "restore_dependency", null, null, attemptLimit);
         }
 

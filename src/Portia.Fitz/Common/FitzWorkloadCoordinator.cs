@@ -6,11 +6,9 @@ sealed class FitzWorkloadCoordinator(
     ILeaseClient leases,
     FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger,
-    TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
+    TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator
 {
     public WorkerAdmission? Admission { private get; set; }
-
-    public TimeSpan PartitionStopTimeout => options.PartitionStopTimeout;
 
     public TimeSpan ReconciliationInterval => options.ReconciliationInterval;
 

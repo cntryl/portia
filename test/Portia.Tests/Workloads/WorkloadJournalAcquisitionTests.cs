@@ -82,67 +82,6 @@ public sealed class WorkloadJournalAcquisitionTests
         Assert.InRange(delay, TimeSpan.FromSeconds(2.5), TimeSpan.FromSeconds(5));
     }
 
-    /// <summary>A live workload lock reports overdue at the stop deadline and logs one escalation.</summary>
-    [Fact]
-    public async Task ShouldReportAnOverdueHandoffOnceGivenRepeatedWorkloadLocks()
-    {
-        // Arrange
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        var ct = deadline.Token;
-        var clock = new ManualTestClock();
-        var identity = new WorkloadIdentity("first");
-        var first = new ScopedDescriptor();
-        var registry = new ProcessorRuntimeStatusRegistry();
-        var logger = new CapturingLogger<PortiaWorkloadService>();
-        var journal = new CountingJournal
-        {
-            BeforeExchange = static (_, _) => ValueTask.FromException(
-                new OperationalJournalWorkloadLockException("previous session still has a lock",
-                    new IOException("synthetic workload lock")))
-        };
-        await using var provider = await ScopedHostAsync(journal, ct);
-        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(),
-            first, status: registry, logger: logger);
-        await worker.StartAsync(ct);
-        await WaitForJournalDelayAsync();
-
-        // Act
-        ProcessorExecutionStatus? before;
-        ProcessorExecutionStatus? overdue;
-
-        try
-        {
-            before = registry.Observe(identity);
-            clock.Advance(TimeSpan.FromSeconds(31));
-            overdue = registry.Observe(identity);
-            await WaitForJournalDelayAsync();
-            clock.Advance(TimeSpan.FromSeconds(31));
-            await WaitForJournalDelayAsync();
-        }
-        finally
-        {
-            await worker.StopAsync(ct);
-        }
-
-        // Assert
-        Assert.Equal("waiting_for_journal", before?.Phase);
-        Assert.Equal("waiting_for_handoff", overdue?.Phase);
-        Assert.True(overdue?.Handoff?.IsOverdue);
-        Assert.Equal("workload-lock-conflict", overdue?.Reason);
-        Assert.Single(logger.Events, item => item.EventId == 2007);
-        Assert.Equal(3, journal.Exchanges);
-        Assert.Null(registry.Observe(identity));
-
-        async Task WaitForJournalDelayAsync()
-        {
-            while (await clock.WaitForDelayAsync(ct) < TimeSpan.FromSeconds(2))
-            {
-                // The workstation pressure sampler can also register a timer with this clock.
-            }
-        }
-    }
-
     /// <summary>An acquisition attempt uses the only permit during I/O and yields it while retrying.</summary>
     [Fact]
     public async Task ShouldReleaseScopeAndPermitGivenAcquisitionBackoff()

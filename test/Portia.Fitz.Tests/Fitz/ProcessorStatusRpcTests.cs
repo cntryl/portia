@@ -212,8 +212,8 @@ public sealed class ProcessorStatusRpcTests
         var (readerServices, readerHandler) = CountingStatusServices();
         var readerValidator = new ScopedStatusActorValidator();
         _ = readerServices.AddSingleton<IRequestActorValidator>(readerValidator);
-        _ = readerServices.AddSingleton(TestOperationalAuthorizer.Configuration());
-        _ = readerServices.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
+        _ = readerServices.AddSingleton(ProcessorScopeAuthorizer.Configuration());
+        _ = readerServices.AddPortia().AddRequestAuthorizer<ProcessorScopeAuthorizer>(AuthorizationStage.ResourceAccess);
         _ = readerServices.AddPortia().AddGeneratedAuthorizer(
             new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>(AuthorizationStage.Principal));
         await using var ownerProvider = ownerServices.BuildServiceProvider();
@@ -515,7 +515,7 @@ public sealed class ProcessorStatusRpcTests
 
             return ValueTask.FromResult(Result<ProcessorStatus>.Success(new ProcessorStatus(context.Request.Processor,
                 "projector", context.Request.Tenant, "stream://global/events/*", null,
-                new EventStreamProgress(EventCursor.Start, EventCursor.Start, 0, true, DateTimeOffset.UtcNow), null)));
+                new EventStreamProgress(EventCursor.Start, EventCursor.Start, 0, true, DateTimeOffset.UtcNow))));
         }
     }
 
@@ -528,7 +528,7 @@ public sealed class ProcessorStatusRpcTests
             Token = token;
             return ValueTask.FromResult(token is null
                 ? Result<ClaimsPrincipal>.Failure(RequestError.Unauthorized("Missing credential."))
-                : Result<ClaimsPrincipal>.Success(TestOperationalAuthorizer.AdministratorActor(scope: token)));
+                : Result<ClaimsPrincipal>.Success(ProcessorScopeAuthorizer.AdministratorActor(scope: token)));
         }
     }
 

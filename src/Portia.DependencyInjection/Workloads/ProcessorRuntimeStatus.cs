@@ -42,24 +42,7 @@ sealed class ProcessorRuntimeStatusRegistry
         return [.. observed];
     }
 
-    internal (int Waiting, int Overdue) ObserveHandoffs()
-    {
-        var waiting = 0;
-        var overdue = 0;
 
-        foreach (var item in _owners)
-        {
-            if (item.Value.ObserveHandoff() is not { } handoff)
-                continue;
-
-            waiting++;
-
-            if (handoff.IsOverdue)
-                overdue++;
-        }
-
-        return (waiting, overdue);
-    }
 }
 
 sealed class ProcessorRuntimeStatus(
@@ -70,7 +53,6 @@ sealed class ProcessorRuntimeStatus(
     string[] _dependencies = [];
 
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
-    ProcessorExecutionStatus? _journal;
     int _permitHeld;
 
     internal void SetAdmission(WorkerAdmission admission, string[] dependencies)
@@ -109,45 +91,6 @@ sealed class ProcessorRuntimeStatus(
     internal void RecordProgress() => Volatile.Write(ref _status,
         Volatile.Read(ref _status) with { LastProgressAt = clock.GetUtcNow() });
 
-    internal void SetJournalWait(
-        OperationalJournalWait? wait,
-        TimeSpan? handoffTimeout = null,
-        DateTimeOffset? observedAt = null
-    )
-    {
-        if (wait is null)
-        {
-            Volatile.Write(ref _journal, null);
-            return;
-        }
-
-        ProcessorHandoffStatus? handoff = null;
-        var overdue = false;
-
-        if (wait.IsHandoff && handoffTimeout is { } timeout)
-        {
-            overdue = (observedAt ?? DateTimeOffset.UtcNow) - wait.Since >= timeout;
-            handoff = new ProcessorHandoffStatus(wait.Since, wait.Failures, wait.NextRetryAt, timeout, overdue);
-        }
-
-        var status = new ProcessorExecutionStatus(overdue ? "waiting_for_handoff" : "waiting_for_journal",
-            wait.Since, wait.Transition, wait.Reason, overdue ? "wait_for_previous_owner" : "retry_journal",
-            wait.NextRetryAt, wait.Failures, attemptLimit)
-        {
-            Handoff = handoff
-        };
-        Volatile.Write(ref _journal, status);
-    }
-
-    internal ProcessorHandoffStatus? ObserveHandoff() => ownership.IsCancellationRequested
-        ? null
-        : CurrentHandoff(Volatile.Read(ref _journal)?.Handoff);
-
-    ProcessorHandoffStatus? CurrentHandoff(ProcessorHandoffStatus? handoff) =>
-        handoff is { IsOverdue: false } && clock.GetUtcNow() - handoff.Since >= handoff.Timeout
-            ? handoff with { IsOverdue = true }
-            : handoff;
-
     internal ProcessorExecutionStatus? Observe()
     {
         if (ownership.IsCancellationRequested)
@@ -155,35 +98,13 @@ sealed class ProcessorRuntimeStatus(
             return null;
         }
 
-        var live = Volatile.Read(ref _status);
-        var status = Volatile.Read(ref _journal);
+        var status = Volatile.Read(ref _status);
+        var lastActivity = status.LastProgressAt > status.Since ? status.LastProgressAt : status.Since;
 
-        if (status is null)
+        if (status.Phase is "processing" or "loading" or "disposing" &&
+            clock.GetUtcNow() - lastActivity >= stallThreshold)
         {
-            status = live;
-            var lastActivity = live.LastProgressAt > live.Since ? live.LastProgressAt : live.Since;
-
-            if (live.Phase is "processing" or "loading" or "disposing" or "finalizing" &&
-                clock.GetUtcNow() - lastActivity >= stallThreshold)
-            {
-                status = live with { Phase = "long_running", Reason = "no_recent_progress" };
-            }
-        }
-        else
-        {
-            status = status with { LastProgressAt = live.LastProgressAt };
-        }
-
-        var handoff = CurrentHandoff(status.Handoff);
-
-        if (handoff is { IsOverdue: true } && status.Handoff is { IsOverdue: false })
-        {
-            status = status with
-            {
-                Phase = "waiting_for_handoff",
-                NextAction = "wait_for_previous_owner",
-                Handoff = handoff
-            };
+            status = status with { Phase = "long_running", Reason = "no_recent_progress" };
         }
 
         var admission = Volatile.Read(ref _admission);

@@ -38,16 +38,6 @@ sealed partial class PortiaWorkloadService(
         Message = "Worker host pressure sampling failed; admission remains at its current target")]
     static partial void LogPressureSamplingFailure(ILogger logger, Exception exception);
 
-    static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
-        LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
-            "Workload {Component} ({Scope}) is waiting for journal transition {Transition}; reason {Reason}, next retry {NextRetry}");
-    static readonly Action<ILogger, string, string, string, TimeSpan, int, Exception?> LogJournalWaitEnded =
-        LoggerMessage.Define<string, string, string, TimeSpan, int>(LogLevel.Information, new EventId(2003),
-            "Workload {Component} ({Scope}) left journal wait for {Transition} after {Duration} and {Attempts} retries");
-    static readonly Action<ILogger, string, string, int, TimeSpan, Exception?> LogHandoffOverdue =
-        LoggerMessage.Define<string, string, int, TimeSpan>(LogLevel.Warning,
-            new EventId(2007, "HandoffOverdue"),
-            "Workload {Component} ({Scope}) is waiting for a previous owner beyond stop timeout {Timeout} after {Attempts} retries");
     static readonly Action<ILogger, string, string?, int, string, Exception?> LogBootstrapFailure =
         LoggerMessage.Define<string, string?, int, string>(LogLevel.Error, new EventId(2004, "BootstrapFailed"),
             "Bootstrap {Component} (tenant {Tenant}) failed after {Attempts} attempts with {FailureKind}");
@@ -717,9 +707,6 @@ sealed partial class PortiaWorkloadService(
         var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
             stallThreshold: workerOptions?.StallThreshold, ownership: ct);
         PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, true, _logger);
-        OperationalJournalWait? journalWait = null;
-        DateTimeOffset? handoffSince = null;
-        var handoffReported = false;
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         ValueTask<IAsyncDisposable> statusTask = default;
@@ -729,7 +716,7 @@ sealed partial class PortiaWorkloadService(
 
         var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
             operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
-                _clock, ObserveJournalWait, failureRedactor),
+                _clock, null, failureRedactor),
             (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
 
         pass.ConfigureObservation();
@@ -831,48 +818,6 @@ sealed partial class PortiaWorkloadService(
                     PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, false, _logger);
                 }
             }
-        }
-
-        void ObserveJournalWait(OperationalJournalWait? wait)
-        {
-            var handoffTimeout = (((object?)_partitionCoordinator ?? _coordinator) as IWorkloadHandoffOptions)?.PartitionStopTimeout ??
-                                 TimeSpan.FromSeconds(30);
-            var now = _clock.GetUtcNow();
-
-            if (wait is { IsHandoff: true })
-            {
-                handoffSince ??= now;
-            }
-            else
-            {
-                handoffSince = null;
-                handoffReported = false;
-            }
-
-            observation?.SetJournalWait(handoffSince is { } since ? wait! with { Since = since } : wait, handoffTimeout, now);
-
-            if (_logger is not null)
-            {
-                if (wait is not null && journalWait is null)
-                {
-                    LogJournalWait(_logger, registration.Name, telemetryScope, wait.Transition, wait.Reason,
-                        wait.NextRetryAt, null);
-                }
-                else if (wait is null && journalWait is { } previous)
-                {
-                    LogJournalWaitEnded(_logger, registration.Name, telemetryScope, previous.Transition,
-                        _clock.GetUtcNow() - previous.Since, previous.Failures, null);
-                }
-
-                if (handoffSince is { } started && now - started >= handoffTimeout && !handoffReported)
-                {
-                    handoffReported = true;
-                    LogHandoffOverdue(_logger, registration.Name, telemetryScope, wait!.Failures, handoffTimeout, null);
-                }
-            }
-
-
-            journalWait = wait;
         }
     }
 

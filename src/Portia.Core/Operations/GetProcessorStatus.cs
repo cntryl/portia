@@ -7,23 +7,21 @@ interface IProcessorStatusRequest : IAuthenticatedRequest
     string? Tenant { get; }
 }
 
-/// <summary>Reads committed progress, schedule delivery state, and available failure evidence for one hosted worker.</summary>
+/// <summary>Reads committed progress, schedule delivery state, and live execution status for one hosted worker.</summary>
 /// <param name="Processor">A stable workload name or the exact schedule route being observed.</param>
 /// <param name="Tenant">The exact tenant, or null for a global workload.</param>
 [Discriminator("portia.processor_status", 1)]
 [RequestRoute("*", "*", "*", "status")]
 public sealed record GetProcessorStatus(string Processor, string? Tenant = null) : IRequest<ProcessorStatus>, ICallable, IProcessorStatusRequest;
 
-/// <summary>A sampled view of one component's authoritative progress and available failure evidence.</summary>
+/// <summary>A sampled view of one component's authoritative progress and live execution status.</summary>
 /// <param name="Processor">The stable registered workload name.</param>
 /// <param name="Kind">The component kind: projector, reactor, bootstrap, or schedule.</param>
 /// <param name="Tenant">The exact tenant, or null for a global workload.</param>
 /// <param name="Pattern">The bound source stream pattern.</param>
 /// <param name="RebuildId">The configured projection generation, or null for live processing.</param>
 /// <param name="Progress">Progress sampled from the native checkpoint and source, or null if the checkpoint is unavailable.</param>
-/// <param name="Failure">Available failure evidence, or null when no current failure is recorded.</param>
 /// <param name="SourceError">The source probe failure classification, or null when sampling succeeded.</param>
-/// <param name="FailureError">The failure-evidence read classification, or null when reading succeeded.</param>
 public sealed record ProcessorStatus(
     string Processor,
     string Kind,
@@ -31,9 +29,7 @@ public sealed record ProcessorStatus(
     string Pattern,
     string? RebuildId,
     EventStreamProgress? Progress,
-    ProcessorStatusFailure? Failure,
-    string? SourceError = null,
-    string? FailureError = null)
+    string? SourceError = null)
 {
     /// <summary>Failure classification for the native checkpoint or its configuration.</summary>
     public string? CheckpointError { get; init; }
@@ -41,20 +37,11 @@ public sealed record ProcessorStatus(
     /// <summary>Time at which the checkpoint read completed or failed.</summary>
     public DateTimeOffset? CheckpointObservedAt { get; init; }
 
-    /// <summary>Time at which the journal read completed or failed, when configured.</summary>
-    public DateTimeOffset? JournalObservedAt { get; init; }
-
     /// <summary>Point-in-time evidence of workload ownership.</summary>
     public ProcessorOwnerStatus? Owner { get; init; }
 
     /// <summary>Observed worker phase and available next step.</summary>
     public ProcessorExecutionStatus? Execution { get; init; }
-
-    /// <summary>Metadata about the latest applicable durable attempt.</summary>
-    public ProcessorAttemptStatus? Attempt { get; init; }
-
-    /// <summary>The latest relevant repair state or available repair action.</summary>
-    public ProcessorRepairStatus? Repair { get; init; }
 
     /// <summary>Best-effort firing counts and last successful delivery for a schedule route, across delivery modes.</summary>
     public ProcessorScheduleStatus? Schedule { get; init; }
@@ -85,9 +72,9 @@ public sealed record ProcessorScheduleStatus(
 public sealed record ProcessorOwnerStatus(bool? HasOwner, DateTimeOffset ObservedAt, string Evidence, string? Error = null);
 
 /// <summary>A sampled execution state. Long-running work is an observation and may still be progressing.</summary>
-/// <param name="Phase">The observed phase of the worker or durable recovery.</param>
+/// <param name="Phase">The observed phase of the worker.</param>
 /// <param name="Since">When the phase was first observed.</param>
-/// <param name="Stage">The processing or journal transition, when known.</param>
+/// <param name="Stage">The processing stage, when known.</param>
 /// <param name="Reason">The safe failure classification or reason, when known.</param>
 /// <param name="NextAction">The next framework action or required operator step, when known.</param>
 /// <param name="RetryAt">The earliest next retry time, when applicable.</param>
@@ -103,28 +90,12 @@ public sealed record ProcessorExecutionStatus(
     /// <summary>Worker-wide admission target, in-flight pass count, and pressure decision.</summary>
     public ProcessorWorkerAdmissionStatus? WorkerAdmission { get; init; }
 
-    /// <summary>Progress and timeout state while ownership acquisition waits for a prior worker.</summary>
-    public ProcessorHandoffStatus? Handoff { get; init; }
-
     /// <summary>The most recent batch whose checkpoint this worker confirmed during current ownership.</summary>
     public DateTimeOffset? LastProgressAt { get; init; }
 
     /// <summary>Whether this workload currently holds a local admission permit.</summary>
     public bool HoldsPermit { get; init; }
 }
-
-/// <summary>Live status for one ownership handoff blocked by the prior journal owner.</summary>
-/// <param name="Since">When the ownership acquisition began waiting.</param>
-/// <param name="Attempts">The retry count observed so far.</param>
-/// <param name="NextRetryAt">The next scheduled acquisition attempt.</param>
-/// <param name="Timeout">The configured partition stop timeout.</param>
-/// <param name="IsOverdue">Whether the wait has exceeded the configured timeout.</param>
-public sealed record ProcessorHandoffStatus(
-    DateTimeOffset Since,
-    int Attempts,
-    DateTimeOffset NextRetryAt,
-    TimeSpan Timeout,
-    bool IsOverdue);
 
 /// <summary>Worker-wide pass admission state at the time processor status was sampled.</summary>
 public sealed class ProcessorWorkerAdmissionStatus(
@@ -160,36 +131,3 @@ public sealed class ProcessorWorkerAdmissionStatus(
 public sealed record ProcessorAdmissionStatus(
     string Dependency, int Target, int Maximum, int InFlight, int Queued, DateTimeOffset AdjustedAt,
     string Reason);
-
-/// <summary>Historical journal evidence for one attempt, independent of current ownership.</summary>
-/// <param name="Id">Durable attempt identity.</param>
-/// <param name="OwnerSession">The journal owner session that began the attempt.</param>
-/// <param name="Outcome">The recorded outcome of the attempt.</param>
-/// <param name="StartedAt">Durable attempt start time.</param>
-/// <param name="CompletedAt">Attempt outcome observation time, when available.</param>
-/// <param name="ExpectedCheckpoint">The opaque checkpoint at the start of the attempt.</param>
-/// <param name="NextCheckpoint">The opaque proposed or confirmed checkpoint, depending on the outcome.</param>
-public sealed record ProcessorAttemptStatus(
-    Guid Id, Guid OwnerSession, string Outcome, DateTimeOffset StartedAt, DateTimeOffset? CompletedAt,
-    string? ExpectedCheckpoint, string? NextCheckpoint);
-
-/// <summary>Observed repair state, or the action available for a currently blocked processor.</summary>
-/// <param name="Id">Repair identity if a repair was requested.</param>
-/// <param name="Action">The repair action, when known.</param>
-/// <param name="Status">The recorded repair status or an indication approval is needed.</param>
-public sealed record ProcessorRepairStatus(Guid? Id, string? Action, string Status);
-
-/// <summary>Recorded processing failure evidence; it does not independently establish worker liveness.</summary>
-/// <param name="Stage">The stage at which processing failed, when recorded.</param>
-/// <param name="Kind">The failure classification, when recorded.</param>
-/// <param name="IsTransient">Whether retry can resolve the failure, when known.</param>
-/// <param name="ConsecutiveFailures">The recorded consecutive failure count.</param>
-/// <param name="IsBlocked">Whether a terminal failure requires recovery.</param>
-/// <param name="FailedAt">The recorded failure completion time, when available.</param>
-public sealed record ProcessorStatusFailure(
-    string? Stage,
-    string? Kind,
-    bool? IsTransient,
-    int ConsecutiveFailures,
-    bool IsBlocked,
-    DateTimeOffset? FailedAt);

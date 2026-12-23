@@ -2,10 +2,16 @@ using Microsoft.Extensions.Configuration;
 
 namespace Cntryl.Portia;
 
-sealed class ProcessorStatusAuthorizer(IOperationalAuthorizer? policy = null, IConfiguration? configuration = null)
+sealed class ProcessorStatusAuthorizer(IConfiguration? configuration = null)
     : IRequestAuthorizer<IProcessorStatusRequest>
 {
-    public async ValueTask<Result> AuthorizeAsync(IRequestContext<IProcessorStatusRequest> context, CancellationToken ct)
+    public ValueTask<Result> AuthorizeAsync(IRequestContext<IProcessorStatusRequest> context, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Authorize(context, configuration));
+    }
+
+    static Result Authorize(IRequestContext<IProcessorStatusRequest> context, IConfiguration? configuration)
     {
         var actor = context.Actor;
 
@@ -18,11 +24,6 @@ sealed class ProcessorStatusAuthorizer(IOperationalAuthorizer? policy = null, IC
         if (context.Request.Tenant is { } tenant && !TenantId.TryParse(tenant, null, out _))
             return RequestError.Validation("Processor status requires a valid tenant identity.");
 
-
-        var scope = new OperationalScope(context.Request.Tenant);
-        return policy is null ||
-               await policy.AuthorizeAsync(actor, scope, OperationalAccess.Read, ct).ConfigureAwait(false)
-            ? Result.Success
-            : RequestError.Forbidden("The actor may not inspect processors in this scope.");
+        return Result.Success;
     }
 }
