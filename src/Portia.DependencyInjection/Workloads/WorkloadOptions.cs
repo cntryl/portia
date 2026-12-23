@@ -29,7 +29,10 @@ public sealed class WorkloadOptions
         }
     } = TimeSpan.FromMinutes(10);
 
-    /// <summary>Gets or sets projection/reaction batch limits and rebuild settings.</summary>
+    /// <summary>
+    ///     Gets or sets projection/reaction batch limits and rebuild settings. A reactor starts from the options
+    ///     set with <see cref="PortiaBuilder.UseReactorProcessing" />, if any.
+    /// </summary>
     public ProjectionRunOptions Processing { get; set; } = ProjectionRunOptions.Default;
 
     /// <summary>Gets or sets the consecutive failed-pass limit; permanent handler results fault immediately.</summary>

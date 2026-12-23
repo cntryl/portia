@@ -25,6 +25,7 @@ An idle processor reads its checkpoint and commits nothing.
 A reactor's effects happen outside the checkpoint commit, so make each effect safe to repeat. Pass
 `context.CreateEffectId(...)` to the receiver and let the receiver recognize a duplicate. If a
 receiver cannot do that, set `MaxBatchSize = 1` so that a crash or a lost lease repeats at most one event's effects.
+`UseReactorProcessing` sets it for every reactor at once.
 [Reactions](projectors-and-reactors.md#reactions)
 
 Every write compares the stored checkpoint with the one the pass started from. A worker that

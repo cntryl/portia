@@ -345,6 +345,39 @@ public sealed partial class PortiaBuilder
             services.AddSingleton<IHostedService, RequestScheduleStartupService>());
     }
 
+    /// <summary>Sets the processing options for every reactor whose registration does not set its own.</summary>
+    /// <param name="processing">The batch and pass limits each reactor registration starts from.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    ///     Call this before registering reactors, in the setup shared by every host, so that workers, API hosts,
+    ///     and tests use the same limits. Repeating the call with equal options has no effect. A registration
+    ///     that sets <see cref="WorkloadOptions.Processing" /> uses its own options instead.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="processing" /> is not positive.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A reactor is already registered, or different default options are already set.
+    /// </exception>
+    public PortiaBuilder UseReactorProcessing(ProjectionRunOptions processing)
+    {
+        ArgumentNullException.ThrowIfNull(processing);
+        processing.Validate();
+
+        if (processing == _catalog.ReactorProcessing)
+            return this;
+
+        if (_catalog.ReactorProcessing is not null)
+            throw new InvalidOperationException("Reactor processing options are already set to different values.");
+
+        if (_catalog.Workloads.Values.FirstOrDefault(item => item.Descriptor.Kind == ProcessorKinds.Reactor) is { } reactor)
+        {
+            throw new InvalidOperationException(
+                $"Call {nameof(UseReactorProcessing)} before registering reactors. '{reactor.Name}' is already registered without it.");
+        }
+
+        _catalog.ReactorProcessing = processing;
+        return this;
+    }
+
     /// <summary>Registers a typed reactor using the host's reactor checkpoint store.</summary>
     /// <typeparam name="TReactor">The application reactor implementing its typed handlers.</typeparam>
     /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
@@ -362,7 +395,7 @@ public sealed partial class PortiaBuilder
         ArgumentNullException.ThrowIfNull(source);
         var scope = source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global;
         var registration = new WorkloadRegistration(ReactorRegistration.Create<TReactor>(name, source), name, scope,
-            configure);
+            configure, _catalog.ReactorProcessing);
         _ = AddWorkload(registration);
         Services.TryAddScoped<TReactor>();
         return this;

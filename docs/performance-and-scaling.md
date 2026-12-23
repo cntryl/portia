@@ -152,7 +152,8 @@ that product:
   identities creates each tenant's array on first enumeration and reuses it across membership changes.
 - Dispatch lookup stores registrations once and tracks active tenants once, so its additional entries
   scale with registrations plus tenants instead of duplicating one lookup entry per tenant workload.
-- Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
+- Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload
+  ([how many to use](#choose-a-shard-count)), and new
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
   worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
 - A membership change refreshes active shard buckets in one scan of the snapshot. If a revoked
@@ -186,6 +187,60 @@ Every workload needs an initial pass and each pass gets a fresh dependency-injec
 worker can own a workload before that pass finishes. An event awaiting the first pass stays in
 the durable stream until the processor catches up. The benchmark measures ownership and readiness
 separately and starts its append probes after readiness.
+
+### Choose a shard count
+
+Work is spread by shard count, so with few shards per worker the busiest worker gets more than its
+share. Choose about 64 shards for each worker in the largest fleet you plan:
+
+| Largest planned fleet | `FleetRunOptions.ShardCount` |
+|---|---:|
+| Up to 4 workers | 256 (default) |
+| Up to 8 | 512 |
+| Up to 16 | 1,024 |
+| Up to 32 | 2,048 |
+| Up to 64 | 4,096 |
+
+Set it before the application first runs. Changing it later means stopping the whole fleet, because
+workers with different values can run the same tenant at the same time. If you expect to grow, start
+with the larger value: 1,024 shards cost little even on three workers.
+
+The busiest worker's share of the average, as the median of 200 fleets with random worker IDs:
+
+| Workers | 256 shards | 512 | 1,024 | 2,048 | 4,096 |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 1.08 | 1.05 | 1.04 | 1.03 | 1.02 |
+| 9 | 1.27 | 1.18 | 1.13 | 1.10 | 1.07 |
+| 16 | 1.44 | 1.34 | 1.20 | 1.15 | 1.10 |
+| 32 | 1.75 | 1.50 | 1.34 | 1.27 | 1.19 |
+| 64 | 2.25 | 1.88 | 1.62 | 1.44 | 1.30 |
+
+Tenants limit this too. A tenant never splits across workers, so 1,000 equal tenants on 16 workers go
+from 1.50 to 1.31 with 1,024 shards, and more shards barely help after that. One very busy tenant stays
+on one worker whatever the shard count.
+
+The main cost is lease renewals. Each shard and each worker renews once per third of `LeaseTtl`, so at the
+default 30 seconds the whole fleet makes about one request per second for every 10 shards:
+
+| Shards | Workers | Lease renewals | All shards owned after a cold start | Join complete | Crash takeover |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 9, 16, 32 | 26–29/s | 3–4 s | 4–5 s | 2–4 s |
+| 512 | 9, 16, 32 | 52–54/s | 3–4 s | 3–6 s | 2–4 s |
+| 1,024 | 9, 16, 32 | 103–106/s | 3–4 s | 3–6 s | 2–5 s |
+| 2,048 | 32 | 208/s | 3–4 s | 5 s | 3–4 s |
+| 4,096 | 64 | 416/s | 5 s | 4–5 s | 4 s |
+| 1,024 | 3 | 103/s | 4 s | 9–10 s | 3 s |
+| 4,096 | 3 | 410/s | 8 s | 24 s | 3 s |
+
+A small fleet with many shards takes longer to finish a join, because each worker releases at most 16
+shards per reconciliation. A shard that moved was without an owner for at most 1.1 seconds, except in
+one 64-worker run, where the longest was 1.7 seconds.
+
+These rows time ownership only, with empty shards, two runs each (one for 4,096 shards on 3 workers), and
+workers sharing one process on an Apple silicon Mac with 18 cores. Crash takeover kills a separate worker process, whose
+connection drops at once. In hosted workers with 0.5 CPU and 512 MiB each, 10,000 processors on three workers were ready
+in 7.5, 8.6, and 11.3 seconds with 256, 1,024, and 4,096 shards. Only 4,096 used noticeably more memory,
+about 25 MB per worker.
 
 ### Qualify a large application's installation burst
 
@@ -321,6 +376,42 @@ In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three c
 survivors restored readiness in 16.7 seconds. All 3,732 expected effects were present and the
 two stale writes were rejected. These measurements describe one run. Placement varies with the
 tenant namespace, and the same Docker Desktop broker was serving another run during startup.
+
+### Restart Fitz under a loaded fleet
+
+Fitz keeps leases in memory, so restarting it takes every shard from every worker. The workers get
+their shards back within seconds. Every processor then starts again, and each one loads its
+checkpoint and reads its source. `--restart-broker` measures both parts:
+
+```sh
+dotnet "$bench" pattern-scale --containers --workers 8 --tenants 1000 --projectors 50 --reactors 50 \
+  --areas 10 --samples 40 --startup 300 --restart-broker
+```
+
+The run restarts the dedicated broker once every processor is idle. When Fitz answers again, it appends
+40 events for random tenants and measures how long their processors take to handle them. It fails if a
+shard stays unowned, a processor does not run again, or an event is not handled and saved.
+
+These are three local runs of each size on December 23, 2026, with .NET 11 on Linux Arm64 containers and
+`latest` Fitz. Eight workers each had half a CPU and 512 MiB. Times start when Fitz answers again, after
+an outage of about 5 seconds.
+
+| | 25,000 processors | 100,000 processors |
+|---|---:|---:|
+| All 256 shards owned | 4.5–5.3 s | 4.1–5.2 s |
+| Every processor has run | 7.9–10.7 s | 14.2–15.6 s |
+| New event reaches its first processor, median | 3.9–4.1 s | 6.1–6.6 s |
+| New event reaches its first processor, slowest | 6.1–8.8 s | 11.8–14.4 s |
+| Broker CPU, average (100% is one CPU) | 68–101% | 162–181% |
+| Broker CPU, highest reading | 164–216% | 274–347% |
+
+- **The reload did not overload Fitz.** It served up to 14,700 requests per second and reported no refused
+  requests. Under 2% of requests waited more than 1 ms inside Fitz, and none waited 50 ms. It turned away
+  18 to 36 connection attempts while it was still starting, and the clients retried them.
+- **New events wait in line with idle processors.** A processor that has not started yet cannot be woken,
+  so its first pass runs in turn whether or not it has work. The wait grows with the number of
+  processors on each worker. More workers or more CPU shorten it.
+- **Nothing was lost.** Every event reached every processor on its area, and its effect was saved.
 
 ### Measure Accounts requests and projection catch-up
 

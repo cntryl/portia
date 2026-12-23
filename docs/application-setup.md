@@ -583,7 +583,8 @@ The same ID preserves placement across reconnects, and every cancelled assignmen
 broker grant before work can resume. Workloads are owned through `ShardCount` shard leases (256 by default) in a separate
 area from membership leases; a per-tenant workload's shard is derived from its tenant and a global
 workload's from its name. Every worker and status caller of an application must use the same
-`ShardCount`, and changing it requires restarting the whole fleet. Fleet coordination (membership,
+`ShardCount`, and changing it requires stopping the whole fleet first, so
+[choose it for the largest fleet you plan](performance-and-scaling.md#choose-a-shard-count). Fleet coordination (membership,
 shard leases and owner probes) runs on its own connection so lease renewals never wait behind
 processor traffic: `AddFitz` opens a second client from the same settings, and an application using
 `AddFitz(client)` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination

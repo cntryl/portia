@@ -477,6 +477,20 @@ the event that did not finish and continues from there, so events that already s
 handled again. A crash, a lost shard lease, or a stop that cannot save in time still replays the batch
 with the same effect IDs.
 
+Set the batch and pass limits for all of an application's reactors once, before registering them:
+
+```csharp
+services.AddPortia()
+    .UseReactorProcessing(new ProjectionRunOptions { MaxBatchSize = 1 })
+    .AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("ledger"));
+```
+
+A registration can still choose its own limits with `options.Processing`, and
+`options.Processing with { ... }` keeps the default's other limits. Put the call in the setup that every
+host shares, so that workers and tests run the same batches. Portia refuses the call after a reactor is
+registered, because that reactor would keep the built-in limits, and it refuses a second, different
+default. Projectors are not affected. `WorkloadRegistration.Processing` shows the limits in effect.
+
 Implement a batch handler when you need a bounded group of events for bulk I/O. Portia
 dispatches contiguous handler groups in source order. A batch handler succeeds or fails as a whole, so
 its retry replays the whole batch.
