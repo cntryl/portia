@@ -50,6 +50,24 @@ public sealed class FleetChangeTests
         Assert.Equal(expected, held);
     }
 
+    /// <summary>A worker that starts slowly still waits for its peers, so it does not first take the whole fleet's work.</summary>
+    [Fact]
+    public async Task ShouldPlaceOnceGivenFirstReconciliationsRunLate()
+    {
+        // Arrange
+        await using var fleet = new Fleet(["worker-a"]);
+        var expected = Assigned(["worker-a", "worker-b"]);
+
+        // Act
+        await fleet.TickAsync(late: 10, change: () => fleet.Membership.SetWorkers("worker-a", "worker-b"));
+        await fleet.TickAsync(4);
+        var held = await fleet.WaitForAsync(expected);
+
+        // Assert
+        Assert.Equal(expected, held);
+        Assert.Equal(expected, fleet.Starts.Keys.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>A worker that restarts once keeps its place, so its work returns to it without moving.</summary>
     [Fact]
     public async Task ShouldKeepPlacementGivenWorkerRestartsOnce()
@@ -158,6 +176,14 @@ public sealed class FleetChangeTests
         await fleet.TickAsync(4);
         var startsWhileStopping = fleet.Starts[slow];
         fleet.Unblock(slow);
+
+        // The slow partition counts as held until it stops, so wait for its second start as well.
+        for (var attempt = 0; attempt < 200 && fleet.Starts[slow] == 1; attempt++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            await fleet.TickAsync();
+        }
+
         var held = await fleet.WaitForAsync(Assigned(["worker-a"]), reconcile: true);
 
         // Assert
@@ -255,14 +281,19 @@ public sealed class FleetChangeTests
         internal Task Stopping(string partition) => Signal(partition).Task
             .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        internal async Task TickAsync(int count = 1)
+        /// <summary>
+        ///     Runs reconciliations, each one <paramref name="late" /> intervals after the last. A
+        ///     <paramref name="change" /> happens between two of them.
+        /// </summary>
+        internal async Task TickAsync(int count = 1, int late = 1, Action? change = null)
         {
             for (var tick = 0; tick < count; tick++)
             {
                 while (await _clock.WaitForDelayAsync(TestContext.Current.CancellationToken) != Interval)
                     continue;
 
-                _clock.Advance(Interval);
+                change?.Invoke();
+                _clock.Advance(Interval * late);
             }
         }
 
@@ -299,8 +330,9 @@ public sealed class FleetChangeTests
 
         async Task HoldAsync(string partition, CancellationToken ct)
         {
-            Overlapped |= !_active.TryAdd(partition, 0);
+            // Count the start first: a test that sees the partition held then sees its start too.
             _ = Starts.AddOrUpdate(partition, 1, static (_, count) => count + 1);
+            Overlapped |= !_active.TryAdd(partition, 0);
 
             try
             {

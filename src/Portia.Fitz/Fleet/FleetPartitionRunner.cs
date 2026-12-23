@@ -143,8 +143,7 @@ public sealed partial class FleetPartitionRunner(
         var prefix = options.MembershipSelector[..^1];
         var memberRoute = prefix + options.WorkerId;
         var unavailable = false;
-        var settled = new SettledMembership(_clock, Intervals(options.MembershipSettleIntervals),
-            Intervals(options.TakeoverGraceIntervals));
+        var settled = new SettledMembership(options.MembershipSettleIntervals, options.TakeoverGraceIntervals);
         // Revoked partitions finish stopping here while reconciliation continues.
         var stopping = new Dictionary<string, PartitionRun>(StringComparer.Ordinal);
         var stops = new List<Task>();
@@ -256,10 +255,6 @@ public sealed partial class FleetPartitionRunner(
         {
             terminal = ex;
         }
-
-        TimeSpan Intervals(int count) => count == 0 ? TimeSpan.Zero
-            : options.ReconciliationInterval.Ticks > TimeSpan.MaxValue.Ticks / count ? TimeSpan.MaxValue
-            : options.ReconciliationInterval * count;
 
         async Task ObserveStoppedAsync()
         {

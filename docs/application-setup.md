@@ -381,9 +381,10 @@ route upsert. Declarations removed from setup remain durable until explicitly ca
 Each hosted projector/reactor pass retries failures with exponential backoff beginning at its
 `PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures stop the
 workload by default; configure `FailureAttemptLimit` when registering it. A successful pass resets
-the count, and so does a handler failure at a later event. In a Fitz fleet the stopped workload is suspended and its peers continue. With
-`UseSingleProcessWorkloads()` the worker faults with `WorkloadFailureException`. Portia does not skip
-the failing event or advance its checkpoint, because doing so would make a projection incomplete.
+the count, and so does a handler failure at a later event. In a Fitz fleet the stopped workload is
+suspended and its peers continue. With `UseSingleProcessWorkloads()` the worker faults with
+`WorkloadFailureException`. Portia does not skip the failing event or advance its checkpoint past it,
+because doing so would make a projection incomplete.
 [When a processor fails](operations.md#when-a-processor-fails)
 
 A worker reading a known event at a newer, unsupported schema version pauses the affected

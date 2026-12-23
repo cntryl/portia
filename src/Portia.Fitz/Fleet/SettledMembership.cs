@@ -1,20 +1,25 @@
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Decides which workers placement counts. Each worker settles on its own clock, so one that keeps
+///     Decides which workers placement counts. Each worker settles separately, so one that keeps
 ///     restarting never counts and cannot hold back the others. A departure is decided within one
 ///     takeover grace plus one settle period.
 /// </summary>
-sealed class SettledMembership(TimeProvider clock, TimeSpan settle, TimeSpan grace)
+/// <remarks>
+///     Waits count snapshots rather than time. A worker whose reconciliation runs late has not watched
+///     the fleet for that long, and must not conclude that it is alone.
+/// </remarks>
+sealed class SettledMembership(int settle, int grace)
 {
-    // The membership lease each visible worker holds, and when it was first seen. A worker that restarts
-    // holds a new lease, which shows the restart even when no snapshot caught the worker missing.
+    // The membership lease each visible worker holds, and the snapshot that first showed it. A worker
+    // that restarts holds a new lease, which shows the restart even when no snapshot caught it missing.
     readonly Dictionary<string, (LeaseListItem Lease, long Since)> _arrived = [with(StringComparer.Ordinal)];
 
-    // When each counted worker left. A brief return does not clear this, or a worker that restarts
-    // faster than the grace period would keep work it never has time to run.
+    // The snapshot that first missed each counted worker. A brief return does not clear this, or a
+    // worker that restarts faster than the grace period would keep work it never has time to run.
     readonly Dictionary<string, long> _left = [with(StringComparer.Ordinal)];
     HashSet<string>? _settled;
+    long _now;
     long? _started;
 
     /// <summary>Gets the workers placement counts, or null before the first placement.</summary>
@@ -23,7 +28,7 @@ sealed class SettledMembership(TimeProvider clock, TimeSpan settle, TimeSpan gra
     /// <summary>Gets whether a counted worker has left and not yet settled again.</summary>
     internal bool HasLeft(string worker) => _left.ContainsKey(worker);
 
-    /// <summary>Restarts every wait. An interval nobody observed cannot count toward a stable change.</summary>
+    /// <summary>Restarts every wait. A snapshot nobody saw cannot count toward a stable change.</summary>
     internal void Interrupt()
     {
         _arrived.Clear();
@@ -33,7 +38,7 @@ sealed class SettledMembership(TimeProvider clock, TimeSpan settle, TimeSpan gra
 
     internal void Observe(IReadOnlyDictionary<string, LeaseListItem> present)
     {
-        var now = clock.GetTimestamp();
+        var now = ++_now;
 
         foreach (var (worker, arrival) in _arrived.ToArray())
         {
@@ -72,18 +77,18 @@ sealed class SettledMembership(TimeProvider clock, TimeSpan settle, TimeSpan gra
         // A replacement that arrives within the grace period takes the work directly, in one move.
         foreach (var (worker, since) in _left.ToArray())
         {
-            if (clock.GetElapsedTime(since, now) >= grace && !AwaitsArrival(since, grace))
+            if (now - since >= grace && !AwaitsArrival(since, grace))
             {
                 _ = _settled.Remove(worker);
                 _ = _left.Remove(worker);
             }
         }
 
-        bool IsSteady(string worker) => clock.GetElapsedTime(_arrived[worker].Since, now) >= settle;
+        bool IsSteady(string worker) => now - _arrived[worker].Since >= settle;
 
-        bool AwaitsArrival(long since, TimeSpan window) => present.Keys.Any(worker => !IsSteady(worker)
+        bool AwaitsArrival(long since, int window) => present.Keys.Any(worker => !IsSteady(worker)
             && (_settled?.Contains(worker) != true || HasLeft(worker))
-            && clock.GetElapsedTime(since, _arrived[worker].Since) <= window);
+            && _arrived[worker].Since - since <= window);
 
         // Renewals change neither value. A new connection or a new grant changes at least one.
         static bool IsSame(LeaseListItem left, LeaseListItem right) =>
