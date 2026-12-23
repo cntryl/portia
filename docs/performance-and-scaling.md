@@ -170,6 +170,12 @@ that product:
   share the wait for a broker signal. A canceled reader leaves the others subscribed.
   A subscribed workload runs when woken, after a reconnect or overflow gap, or on its jittered
   `BackstopInterval` sweep (10 minutes by default). `PollInterval` applies only without a subscription.
+- When a worker gets a shard from Fitz, it starts the processors with the newest events first. It reads
+  the last 64 events of each tenant to find them, and keeps watching for new ones until every processor
+  in the shard has started. This only changes the order: each processor still reads from its own
+  checkpoint, and the rest start in their usual turn. A worker sends at most eight of these lookups at
+  a time, and skips a tenant with fewer than eight processors, where a lookup would cost about as much
+  as it saves.
 - Fitz's optional verified-position cache retains at most 256 routes, each at most 512 characters.
   Least-recently-used eviction and longer routes fall back to a bounded progress probe, trading a
   broker read for bounded retained route state.
@@ -398,19 +404,21 @@ an outage of about 5 seconds.
 
 | | 25,000 processors | 100,000 processors |
 |---|---:|---:|
-| All 256 shards owned | 4.5–5.3 s | 4.1–5.2 s |
-| Every processor has run | 7.9–10.7 s | 14.2–15.6 s |
-| New event reaches its first processor, median | 3.9–4.1 s | 6.1–6.6 s |
-| New event reaches its first processor, slowest | 6.1–8.8 s | 11.8–14.4 s |
-| Broker CPU, average (100% is one CPU) | 68–101% | 162–181% |
-| Broker CPU, highest reading | 164–216% | 274–347% |
+| All 256 shards owned | 5.0–5.5 s | 4.1–5.7 s |
+| Every processor has run | 7.5–9.1 s | 13.2–16.1 s |
+| New event reaches its first processor, median | 3.9–4.6 s | 3.8–4.0 s |
+| New event reaches its first processor, slowest | 5.0–5.5 s | 4.4–5.8 s |
+| Broker CPU, average (100% is one CPU) | 70–89% | 166–190% |
+| Broker CPU, highest reading | 165–199% | 252–339% |
 
-- **The reload did not overload Fitz.** It served up to 14,700 requests per second and reported no refused
-  requests. Under 2% of requests waited more than 1 ms inside Fitz, and none waited 50 ms. It turned away
-  18 to 36 connection attempts while it was still starting, and the clients retried them.
-- **New events wait in line with idle processors.** A processor that has not started yet cannot be woken,
-  so its first pass runs in turn whether or not it has work. The wait grows with the number of
-  processors on each worker. More workers or more CPU shorten it.
+- **The reload did not overload Fitz.** It served up to 15,800 requests per second and reported no refused
+  requests. Under 1% of requests waited more than 1 ms inside Fitz. It turned away 27 to 34 connection
+  attempts while it was still starting, and the clients retried them.
+- **New events do not wait for idle processors.** Each shard starts the processors with the newest events
+  first, so an event waits about as long as its shard takes to get an owner. Before this ordering, the
+  slowest events at 100,000 processors took 12.1 to 13.3 s on the same machine. Tenants with only ten
+  processors gain as much: 50,000 processors in 5,000 tenants went from 10.7–13.9 s to 6.0–6.5 s.
+- **Idle processors still take the whole reload.** More workers or more CPU shorten it.
 - **Nothing was lost.** Every event reached every processor on its area, and its effect was saved.
 
 ### Measure Accounts requests and projection catch-up

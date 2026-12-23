@@ -3,7 +3,7 @@ using System.Runtime.ExceptionServices;
 namespace Cntryl.Portia;
 
 // A lease owns the assignments. Only an executing pass uses the shared dispatch gate.
-sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcileInterval)
+sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcileInterval, RecentWork? recentWork = null)
 {
     const int PriorityBurst = 8;
     const int WakeupCapacity = 256;
@@ -29,6 +29,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         var pending = new Queue<WorkloadIdentity>();
         WorkloadPartition? membership = null;
         IEnumerator<WorkloadIdentity>? scan = null;
+        var scans = 0L;
+        var recent = recentWork?.Open(ct);
         var reconcileAt = TimeSpan.Zero;
         var priority = 0;
         var sweep = false;
@@ -52,8 +54,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (!ReferenceEquals(membership, next))
                     {
                         membership = next;
-                        scan?.Dispose();
-                        scan = next.Keys.GetEnumerator();
+                        StartScan();
+                        recent?.Observe(next);
 
                         foreach (var (identity, entry) in entries)
                         {
@@ -119,7 +121,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 if (scan is null && sweep)
                 {
                     sweep = false;
-                    scan = membership!.Keys.GetEnumerator();
+                    StartScan();
                 }
 
                 if (priority < PriorityBurst && pending.TryDequeue(out var woken))
@@ -139,20 +141,26 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                 priority = 0;
 
+                // A processor with new events starts before idle ones. The scan still reaches all the others.
+                if (scan is not null && recent is not null && recent.TryTake(out var newest))
+                {
+                    if (!entries.ContainsKey(newest) && membership!.Contains(newest))
+                        StartEntry(newest);
+
+                    continue;
+                }
+
                 if (scan is not null && scan.MoveNext())
                 {
                     var key = scan.Current;
 
                     if (!entries.TryGetValue(key, out var entry))
                     {
-                        var assignment = create(key, () => wakeups.Signal(key), ct);
-
-                        if (assignment is null)
-                            continue;
-
-                        entry = new Entry(key, assignment);
-                        entries.Add(key, entry);
-                        StartPass(entry, false);
+                        StartEntry(key);
+                    }
+                    else if (entry.StartedInScan == scans)
+                    {
+                        // It started ahead of this scan, which has nothing more to do for it.
                     }
                     else if (active.ContainsKey(entry))
                     {
@@ -166,8 +174,14 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     continue;
                 }
 
-                scan?.Dispose();
-                scan = null;
+                if (scan is not null)
+                {
+                    scan.Dispose();
+                    scan = null;
+
+                    if (recent is not null)
+                        await recent.StopAsync().ConfigureAwait(false);
+                }
 
                 if (delayed.Min is { } due && due.Due <= now)
                 {
@@ -224,6 +238,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 }
             }
 
+            if (recent is not null)
+                await recent.DisposeAsync().ConfigureAwait(false);
+
             if (cleanup.Count != 0)
             {
                 var errors = new AggregateException(cleanup);
@@ -237,6 +254,23 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
+
+        void StartScan()
+        {
+            scan?.Dispose();
+            scan = membership!.Keys.GetEnumerator();
+            scans++;
+        }
+
+        void StartEntry(WorkloadIdentity key)
+        {
+            if (create(key, () => wakeups.Signal(key), ct) is not { } assignment)
+                return;
+
+            var entry = new Entry(key, assignment) { StartedInScan = scans };
+            entries.Add(key, entry);
+            StartPass(entry, false);
+        }
 
         void StartPass(Entry entry, bool woken)
         {
@@ -364,6 +398,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
     {
         internal Assignment Assignment { get; } = assignment;
         internal WorkloadIdentity Identity { get; } = identity;
+        internal long StartedInScan { get; init; }
         internal TimeSpan Due { get; set; }
         internal long Order { get; set; }
         internal bool WakeOnCommit { get; set; }

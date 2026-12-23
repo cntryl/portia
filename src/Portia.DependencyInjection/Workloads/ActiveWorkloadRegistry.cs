@@ -7,7 +7,8 @@ sealed record CoordinatedWorkload(
     string Name,
     WorkloadScope Scope,
     Func<WorkloadIdentity, CancellationToken, Task> Run,
-    Func<WorkloadIdentity, Action, WorkloadOwnership, ShardDispatch.Assignment>? Assign = null);
+    Func<WorkloadIdentity, Action, WorkloadOwnership, ShardDispatch.Assignment>? Assign = null,
+    EventStreamPattern? Source = null);
 
 /// <summary>Resolves active workload identities without storing a dispatch entry for each tenant workload.</summary>
 sealed class ActiveWorkloadRegistry

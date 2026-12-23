@@ -8,6 +8,9 @@ alerts are as breaking to change as an API.
 
 - `UseReactorProcessing` sets the batch and pass limits for every reactor that does not choose its own.
   Call it before registering reactors. [Reactions](docs/projectors-and-reactors.md#reactions)
+- After a Fitz restart, a cold start or a large shard move, processors with new events run before idle
+  ones. With 100,000 processors, the slowest new event reached its processor in about 6 seconds instead
+  of 13. [Restart Fitz under a loaded fleet](docs/performance-and-scaling.md#restart-fitz-under-a-loaded-fleet)
 
 ## 0.26.2
 
