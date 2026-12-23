@@ -18,10 +18,10 @@ public sealed record FleetRunOptions
     /// <summary>Gets the authoritative snapshot reconciliation interval; defaults to one second.</summary>
     public TimeSpan ReconciliationInterval { get; init; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Gets the stable membership intervals required before initial placement or a sustained join; defaults to two. Zero disables settling.</summary>
+    /// <summary>Gets the intervals each worker must stay visible before placement counts it; defaults to two. Zero disables settling.</summary>
     public int MembershipSettleIntervals { get; init; } = 2;
 
-    /// <summary>Gets the intervals peers wait before taking over after a worker disappears; defaults to two. Zero disables the grace period.</summary>
+    /// <summary>Gets the intervals peers wait before taking over after a worker disappears; defaults to two. A replacement that arrives in that time settles first. Zero disables the grace period.</summary>
     public int TakeoverGraceIntervals { get; init; } = 2;
 
     /// <summary>Gets the maximum voluntary partition releases per reconciliation; defaults to 16.</summary>

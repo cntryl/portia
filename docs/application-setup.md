@@ -587,9 +587,12 @@ processor traffic: `AddFitz` opens a second client from the same settings, and a
 `AddFitz(client)` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
 shares the borrowed client.
 
-New membership settles for two reconciliation intervals by default. On a sustained join, each
-worker releases at most 16 shards per reconciliation. Peers give a missing worker two intervals
-to return before competing for its shards. The broker's lease still determines exclusive ownership.
+New membership settles for two reconciliation intervals by default. Each worker settles separately,
+so one that keeps restarting does not delay placement or takeover for the others. On a sustained
+join, each worker releases at most 16 shards per reconciliation. A released shard keeps its lease
+until its work stops, and one slow shard does not hold up the rest. Peers give a missing worker two
+intervals to return before competing for its shards, and wait for a replacement that arrives in that
+time to settle. The broker's lease still determines exclusive ownership.
 An unavailable inventory preserves valid leases and pauses new assignments. Confirmed ownership
 loss cancels work immediately.
 

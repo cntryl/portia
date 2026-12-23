@@ -51,6 +51,9 @@ sealed class FleetAssignmentCache
         return assigned;
     }
 
+    /// <summary>Gets the owner a partition was given by the last assignment.</summary>
+    internal string? OwnerOf(string partition) => _owners.GetValueOrDefault(partition);
+
     string? GetOwner(string partition)
     {
         string? winner = null;

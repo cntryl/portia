@@ -143,9 +143,11 @@ public sealed partial class FleetPartitionRunner(
         var prefix = options.MembershipSelector[..^1];
         var memberRoute = prefix + options.WorkerId;
         var unavailable = false;
-        string[]? stableWorkers = null;
-        string[]? candidateWorkers = null;
-        long candidateSince = 0;
+        var settled = new SettledMembership(_clock, Intervals(options.MembershipSettleIntervals),
+            Intervals(options.TakeoverGraceIntervals));
+        // Revoked partitions finish stopping here while reconciliation continues.
+        var stopping = new Dictionary<string, PartitionRun>(StringComparer.Ordinal);
+        var stops = new List<Task>();
         Exception? terminal = null;
 
         try
@@ -157,7 +159,7 @@ public sealed partial class FleetPartitionRunner(
                 var workers = WorkersIn(snapshot, prefix);
                 var available = inventoryReady && observer.IsReady;
 
-                if (available && session.WasReady && !workers.Contains(options.WorkerId, StringComparer.Ordinal))
+                if (available && session.WasReady && !workers.ContainsKey(options.WorkerId!))
                 {
                     // This worker has lost its own membership. Peers may still honor their takeover
                     // grace, but this session must cancel all callbacks and obtain fresh grants.
@@ -165,42 +167,12 @@ public sealed partial class FleetPartitionRunner(
                     break;
                 }
 
-                if (!available)
-                {
-                    // An unseen membership interval cannot count toward a stable change.
-                    candidateWorkers = null;
-                }
+                if (available)
+                    settled.Observe(workers);
                 else
-                {
-                    var now = _clock.GetTimestamp();
+                    settled.Interrupt();
 
-                    if (candidateWorkers is null || !candidateWorkers.SequenceEqual(workers, StringComparer.Ordinal))
-                    {
-                        candidateWorkers = workers;
-                        candidateSince = now;
-                    }
-
-                    var intervals = options.MembershipSettleIntervals;
-
-                    if (stableWorkers is not null && stableWorkers.Except(candidateWorkers, StringComparer.Ordinal).Any())
-                    {
-                        // A departure alone needs only takeover grace. A simultaneous join must also settle.
-                        intervals = candidateWorkers.Except(stableWorkers, StringComparer.Ordinal).Any()
-                            ? Math.Max(intervals, options.TakeoverGraceIntervals)
-                            : options.TakeoverGraceIntervals;
-                    }
-
-                    var intervalTicks = options.ReconciliationInterval.Ticks;
-                    var settleTicks = intervals == 0 ? 0 : intervalTicks > TimeSpan.MaxValue.Ticks / intervals
-                        ? TimeSpan.MaxValue.Ticks
-                        : intervalTicks * intervals;
-                    var settleFor = TimeSpan.FromTicks(settleTicks);
-
-                    if (_clock.GetElapsedTime(candidateSince, now) >= settleFor)
-                        stableWorkers = candidateWorkers;
-                }
-
-                var ready = available && stableWorkers?.Contains(options.WorkerId, StringComparer.Ordinal) == true;
+                var ready = available && settled.Workers?.Contains(options.WorkerId!) == true;
 
                 if (!ready && !unavailable && !available)
                 {
@@ -216,38 +188,40 @@ public sealed partial class FleetPartitionRunner(
                 // Only redistribution of still-desired routes is voluntary and subject to the release cap.
                 var desired = current.ToHashSet(StringComparer.Ordinal);
                 var assigned = ready
-                    ? assignments.GetAssignments(current, stableWorkers!, options.WorkerId!)
+                    ? assignments.GetAssignments(current, settled.Workers!, options.WorkerId!)
                     : active.Keys.Where(desired.Contains).ToHashSet(StringComparer.Ordinal);
                 var revoked = active.Keys.Where(partition => !desired.Contains(partition)).ToList();
-                var voluntary = active.Keys.Where(partition => desired.Contains(partition) && !assigned.Contains(partition))
-                    .Order(StringComparer.Ordinal).Take(options.MaxVoluntaryReleasesPerReconciliation).ToArray();
-                var membershipChangedBeforeRelease = false;
 
-                if (voluntary.Length > 0)
+                if (ready)
                 {
-                    var releaseView = observer.View;
-                    var releaseWorkers = WorkersIn(releaseView, prefix);
+                    // Hand work only to a worker that is still there. One that has just left keeps its
+                    // place until its grace period ends, but cannot take over anything new.
+                    var recipients = WorkersIn(observer.View, prefix);
 
-                    if (!observer.IsReady || stableWorkers is null ||
-                        !releaseWorkers.SequenceEqual(stableWorkers, StringComparer.Ordinal))
+                    if (observer.IsReady)
                     {
-                        membershipChangedBeforeRelease = true;
-                    }
-                    else
-                    {
-                        revoked.AddRange(voluntary);
+                        revoked.AddRange(active.Keys.Where(partition => desired.Contains(partition)
+                                && !assigned.Contains(partition)
+                                && assignments.OwnerOf(partition) is { } owner
+                                && recipients.ContainsKey(owner) && !settled.HasLeft(owner))
+                            .Order(StringComparer.Ordinal).Take(options.MaxVoluntaryReleasesPerReconciliation));
                     }
                 }
 
-                await ObserveAsync([.. revoked.Select(partition => (partition, active[partition]))],
-                    options.PartitionStopTimeout).ConfigureAwait(false);
-
-                foreach (var partition in revoked)
+                if (revoked.Count != 0)
                 {
-                    _ = active.Remove(partition);
-                    PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, false, _logger);
+                    var released = revoked.Select(partition => (partition, active[partition])).ToArray();
+
+                    foreach (var (partition, run) in released)
+                    {
+                        _ = active.Remove(partition);
+                        stopping.Add(partition, run);
+                    }
+
+                    stops.Add(ObserveAsync(released, options.PartitionStopTimeout));
                 }
 
+                await ObserveStoppedAsync().ConfigureAwait(false);
 
                 ct.ThrowIfCancellationRequested();
 
@@ -255,13 +229,9 @@ public sealed partial class FleetPartitionRunner(
 
                 foreach (var partition in assigned)
                 {
-                    if (membershipChangedBeforeRelease)
-                        break;
-
-                    if (active.ContainsKey(partition))
-                    {
+                    // A partition assigned back while it is still stopping starts again once it has stopped.
+                    if (active.ContainsKey(partition) || stopping.ContainsKey(partition))
                         continue;
-                    }
 
                     // The rest start on later reconciliations; they stay assigned and unstarted.
                     if (started++ == options.MaxAcquisitionsPerReconciliation)
@@ -275,18 +245,62 @@ public sealed partial class FleetPartitionRunner(
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
                 }
 
-
-
                 foreach (var run in active.Values.Where(run => run.Execution.IsCompleted))
                     await run.Execution.ConfigureAwait(false);
 
                 ReportReconciliation(options.WorkerId!, session);
-                await Task.Delay(options.ReconciliationInterval, _clock, ct).ConfigureAwait(false);
+                await PauseAsync().ConfigureAwait(false);
             }
         }
         catch (Exception ex)
         {
             terminal = ex;
+        }
+
+        TimeSpan Intervals(int count) => count == 0 ? TimeSpan.Zero
+            : options.ReconciliationInterval.Ticks > TimeSpan.MaxValue.Ticks / count ? TimeSpan.MaxValue
+            : options.ReconciliationInterval * count;
+
+        async Task ObserveStoppedAsync()
+        {
+            foreach (var (partition, run) in stopping)
+            {
+                // Work that failed permanently must not start again before its failure ends the runner.
+                if (!run.StopAsync().IsCompleted || run.Execution.IsFaulted)
+                    continue;
+
+                _ = stopping.Remove(partition);
+                PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, false, _logger);
+            }
+
+            foreach (var stop in stops.Where(static stop => stop.IsCompleted).ToArray())
+            {
+                _ = stops.Remove(stop);
+                await stop.ConfigureAwait(false);
+            }
+        }
+
+        // A partition that fails or overruns its stop deadline ends the runner without waiting for the interval.
+        async Task PauseAsync()
+        {
+            using var pause = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var interval = Task.Delay(options.ReconciliationInterval, _clock, pause.Token);
+            var pending = stops.ToList();
+
+            while (pending.Count != 0 && !interval.IsCompleted)
+            {
+                var completed = await Task.WhenAny([interval, .. pending]).ConfigureAwait(false);
+
+                if (completed.IsFaulted)
+                {
+                    await pause.CancelAsync().ConfigureAwait(false);
+                    await completed.ConfigureAwait(false);
+                }
+
+                _ = pending.Remove(completed);
+            }
+
+            await interval.ConfigureAwait(false);
         }
 
         async Task StartGrantedAsync(string partition, CancellationToken token)
@@ -312,34 +326,47 @@ public sealed partial class FleetPartitionRunner(
             }
         }
 
-        static string[] WorkersIn(IReadOnlyDictionary<string, LeaseListItem> view, string membershipPrefix) =>
-            view.Keys.Where(route => route.StartsWith(membershipPrefix, StringComparison.Ordinal))
-                .Select(route => route[membershipPrefix.Length..]).Where(FleetRunOptions.IsSegment)
-                .Order(StringComparer.Ordinal).ToArray();
+        static Dictionary<string, LeaseListItem> WorkersIn(
+            IReadOnlyDictionary<string, LeaseListItem> view,
+            string membershipPrefix
+        ) => view.Where(item => item.Key.StartsWith(membershipPrefix, StringComparison.Ordinal)
+                && FleetRunOptions.IsSegment(item.Key[membershipPrefix.Length..]))
+            .ToDictionary(item => item.Key[membershipPrefix.Length..], item => item.Value, StringComparer.Ordinal);
 
+        stops.Add(ObserveAsync([.. active.Select(pair => (pair.Key, pair.Value))], options.PartitionStopTimeout));
 
-        try
+        foreach (var stop in stops)
         {
-            await ObserveAsync([.. active.Select(pair => (pair.Key, pair.Value))],
-                options.PartitionStopTimeout).ConfigureAwait(false);
+            try
+            {
+                await stop.ConfigureAwait(false);
+            }
+            catch (Exception failure)
+            {
+                terminal = Combine(terminal, failure);
+            }
         }
-        catch (WorkloadFailureException failure) when (terminal is FleetPartitionTerminationTimeoutException)
-        {
-            ProcessorFailureException.RecordCleanup(failure, terminal);
-            throw;
-        }
-        catch (Exception cleanup) when (terminal is WorkloadFailureException or FleetPartitionTerminationTimeoutException)
-        {
-            if (!ReferenceEquals(terminal, cleanup))
-                ProcessorFailureException.RecordCleanup(terminal, cleanup);
-        }
-        finally
-        {
-            ReportReconciliation(options.WorkerId!, session);
-        }
+
+        ReportReconciliation(options.WorkerId!, session);
 
         if (terminal is not null)
             ExceptionDispatchInfo.Capture(terminal).Throw();
+    }
+
+    // A workload failure outranks a stop timeout, and both outrank whatever else ended reconciliation.
+    static Exception Combine(Exception? terminal, Exception failure)
+    {
+        if (terminal is not (WorkloadFailureException or FleetPartitionTerminationTimeoutException)
+            || ReferenceEquals(terminal, failure))
+        {
+            return failure;
+        }
+
+        if (failure is WorkloadFailureException && terminal is not WorkloadFailureException)
+            (terminal, failure) = (failure, terminal);
+
+        ProcessorFailureException.RecordCleanup(terminal, failure);
+        return terminal;
     }
 
     async Task CompeteAsync(
@@ -360,6 +387,7 @@ public sealed partial class FleetPartitionRunner(
         while (!ct.IsCancellationRequested)
         {
             var acquired = false;
+            var held = false;
             var leaseCallbackCompleted = false;
             var leaseCancellation = CancellationToken.None;
 
@@ -415,6 +443,8 @@ public sealed partial class FleetPartitionRunner(
             }
             catch (LeaseException ex) when (!acquired && ex.DomainCode == FitzErrorCodes.LeaseHeld)
             {
+                held = true;
+
                 if (_logger is not null)
                     LogContention(_logger);
             }
@@ -424,9 +454,10 @@ public sealed partial class FleetPartitionRunner(
             }
 
             // Holding the lease means the cycle made progress, so the next retry starts short
-            // again rather than inheriting the backoff an earlier outage had grown.
+            // again rather than inheriting the backoff an earlier outage had grown. A lease held by
+            // another worker is a handoff in progress, not an outage, so its retry stays short too.
 
-            attempt = acquired ? 1 : NextAttempt(attempt);
+            attempt = acquired || held ? 1 : NextAttempt(attempt);
 
             if (!await BackoffAsync(attempt, ct).ConfigureAwait(false))
             {
