@@ -7,13 +7,14 @@ public sealed record WorkloadRegistration
         IWorkloadDescriptor descriptor,
         string name,
         WorkloadScope scope,
-        Action<WorkloadOptions>? configure
+        Action<WorkloadOptions>? configure,
+        ProjectionRunOptions? defaultProcessing = null
     )
     {
         if (!Enum.IsDefined(scope))
             throw new ArgumentOutOfRangeException(nameof(scope), scope, "Choose a defined workload scope.");
 
-        var options = new WorkloadOptions();
+        var options = new WorkloadOptions { Processing = defaultProcessing ?? ProjectionRunOptions.Default };
         configure?.Invoke(options);
         ArgumentNullException.ThrowIfNull(options.Processing);
         Scope = scope;
