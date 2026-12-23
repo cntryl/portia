@@ -36,7 +36,7 @@ An admitted pass binds the workload in a fresh scope, loads authoritative progre
 | Reactor effects happened before a failed or interrupted commit | Replay from the durable cursor can repeat effects, including earlier effects after later ones. Keep stable effect IDs. Reconcile unknown outcomes with the participant. |
 | Broker restarts | Rebuild membership. Resume from surviving progress. Buffered commits can rewind. Even a synchronous reactor checkpoint cannot make an external call atomic with progress. |
 
-**Batching decision.** Retain current standalone batch semantics. Remove journal-driven isolation and exact replay of a recorded batch. When a single-event handler fails, save the events handled before it in the same pass, so only the failed event repeats ([#791](https://github.com/cntryl/portia/issues/791)). A stopped worker can still replay the batch. Use `MaxBatchSize = 1` when that replay would be unsafe. A batch handler keeps a whole batch as its unit.
+**Batching decision.** Retain current standalone batch semantics. Remove journal-driven isolation and exact replay of a recorded batch. When a single-event handler fails or the worker is asked to stop, save the events already handled in the same pass, so only the unfinished event repeats ([#791](https://github.com/cntryl/portia/issues/791)). A crash can still replay the batch. Use `MaxBatchSize = 1` when that replay would be unsafe. A batch handler keeps a whole batch as its unit.
 
 ## Implementation sequence
 

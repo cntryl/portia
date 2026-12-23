@@ -15,13 +15,15 @@ sealed class ReactorRunner(
     IReactorPrincipalProvider? principals = null,
     TimeProvider? timeProvider = null)
 {
+    // Leaves most of the shortest default stop grace, five seconds, for the rest of the worker's cleanup.
+    static readonly TimeSpan StopSaveTimeout = TimeSpan.FromSeconds(2);
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     readonly IReactorPrincipalProvider _principals = principals ?? new SystemReactorPrincipalProvider();
     readonly IDomainEventReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
 
     /// <summary>
-    ///     Processes one bounded pass. Generated reactors save progress after each successful batch.
-    ///     Failures can replay external effects.
+    ///     Processes one bounded pass. Generated reactors save progress after each successful batch. A
+    ///     failure or a stop inside a batch saves the events already handled. A crash can replay external effects.
     /// </summary>
     /// <param name="reactor">The reactor to run.</param>
     /// <param name="checkpoint">The authoritative progress the pass starts from.</param>
@@ -227,19 +229,21 @@ sealed class ReactorRunner(
                 {
                     var unit = reactor.IsBatch ? contexts : [contexts[handled]];
                     var result = await reactor.ReactAsync(unit, ct).ConfigureAwait(false);
+
+                    if (result.IsSuccess)
+                        handled += unit.Count;
+
                     ct.ThrowIfCancellationRequested();
 
                     if (!result.IsSuccess)
                         throw new ProcessorFailureException(identity, checkpoint, stage, error: result.Error);
-
-                    handled += unit.Count;
                 }
 
                 stage = ProcessorFailureStage.Committing;
                 options.ObserveStage?.Invoke("checkpoint_commit");
                 span?.Enter(ProcessorBatchTrace.Commit);
 
-                await SaveAsync(next, page?.Source).ConfigureAwait(false);
+                await SaveAsync(next, page?.Source, ct).ConfigureAwait(false);
                 progress = next;
                 contexts.Clear();
                 return next;
@@ -251,28 +255,17 @@ sealed class ReactorRunner(
                                      exception is not ProjectionConcurrencyException;
                 outcome = outcomeUnknown ? "commit_unknown" : PortiaTelemetry.ExceptionOutcome(exception, ct);
 
-                if (exception is OperationCanceledException && ct.IsCancellationRequested)
-                    throw;
+                var stopping = exception is OperationCanceledException && ct.IsCancellationRequested;
+                var unsaved = handled > 0 && (stopping || stage == ProcessorFailureStage.Handling)
+                    ? await SaveHandledAsync(stopping).ConfigureAwait(false)
+                    : null;
 
-                Exception? unsaved = null;
-
-                if (stage == ProcessorFailureStage.Handling && handled > 0)
+                if (stopping)
                 {
-                    var completed = contexts[handled - 1].Source;
+                    if (unsaved is not null)
+                        ProcessorFailureException.RecordCleanup(exception, unsaved);
 
-                    try
-                    {
-                        var saved = new ProjectionCheckpoint(completed.NextCursor);
-                        await SaveAsync(saved, page is null ? null : DomainEventPosition.FromRecord(completed)).ConfigureAwait(false);
-                        progress = saved;
-                        source.Checkpoint = saved;
-                        options.RecordProgress?.Invoke();
-                    }
-                    catch (Exception failure)
-                    {
-                        // The handled events replay. The handler's failure stays the one reported.
-                        unsaved = failure;
-                    }
+                    throw;
                 }
 
                 if (stage == ProcessorFailureStage.Handling && !reactor.IsBatch && handled < count)
@@ -303,9 +296,36 @@ sealed class ReactorRunner(
                     committed is null ? 0 : handled, committed?.Event.Metadata.OccurredOn);
             }
 
-            ValueTask SaveAsync(ProjectionCheckpoint reached, DomainEventPosition? position) => position is null
-                ? conditional.SaveAsync(identity, checkpoint, reached, ct)
-                : sourceCheckpoints!.SaveAsync(identity, checkpoint, reached, position, ct);
+            // Returns why progress could not be saved. The handled events then replay, and the original
+            // failure or stop stays the one reported.
+            async ValueTask<Exception?> SaveHandledAsync(bool stopping)
+            {
+                // The stop has already cancelled the pass, so this save gets its own short limit. It is still
+                // conditional: a worker that has been replaced cannot change its successor's progress.
+                using var limit = stopping ? new CancellationTokenSource(StopSaveTimeout, _clock) : null;
+                var completed = contexts[handled - 1].Source;
+                var saved = new ProjectionCheckpoint(completed.NextCursor);
+
+                try
+                {
+                    await SaveAsync(saved, page is null ? null : DomainEventPosition.FromRecord(completed), limit?.Token ?? ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception failure)
+                {
+                    return failure;
+                }
+
+                progress = saved;
+                source.Checkpoint = saved;
+                options.RecordProgress?.Invoke();
+                return null;
+            }
+
+            ValueTask SaveAsync(ProjectionCheckpoint reached, DomainEventPosition? position, CancellationToken token) =>
+                position is null
+                    ? conditional.SaveAsync(identity, checkpoint, reached, token)
+                    : sourceCheckpoints!.SaveAsync(identity, checkpoint, reached, position, token);
         }
     }
 }

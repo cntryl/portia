@@ -112,6 +112,136 @@ public sealed class ReactorPartialProgressTests
         Assert.Same(_checkpoints.SaveFailure, failure.CleanupException);
     }
 
+    /// <summary>A worker told to stop inside a batch keeps what it handled, wherever the stop lands.</summary>
+    [Theory]
+    [InlineData("after event 2", 2, new[] { 1, 2, 3, 4, 5 })]
+    [InlineData("during event 3", 2, new[] { 1, 2, 3, 3, 4, 5 })]
+    [InlineData("while saving", 5, new[] { 1, 2, 3, 4, 5 })]
+    public async Task ShouldKeepHandledEventsGivenStopInsideBatch(string moment, int kept, int[] expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(5);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _outcome = value =>
+        {
+            if (moment == "after event 2" && value == 2 || moment == "during event 3" && value == 3)
+                stop.Cancel();
+
+            if (moment == "during event 3")
+                stop.Token.ThrowIfCancellationRequested();
+
+            return Result.Success;
+        };
+
+        if (moment == "while saving")
+            _checkpoints.Saving = _ => stop.CancelAsync();
+
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), _checkpoints, Source, Identity.ComponentName);
+        var runner = new ReactorRunner(_events);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, 512, stop.Token).AsTask());
+        var saved = await _checkpoints.LoadAsync(Identity, ct);
+        _outcome = static _ => Result.Success;
+        _checkpoints.Saving = null;
+        var completed = await runner.RunAsync(reactor, saved, 512, ct);
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(await _events.CursorAfterAsync(Source, kept), saved.Cursor);
+        Assert.Equal(await _events.CursorAfterAsync(Source, 5), completed.Cursor);
+        Assert.Equal(expected, _handled);
+    }
+
+    /// <summary>A stop during a batch handler saves nothing, because the handler answers for all of its events.</summary>
+    [Fact]
+    public async Task ShouldReplayWholeBatchGivenStopInsideBatchHandler()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(3);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _outcome = value =>
+        {
+            if (value == 2)
+                stop.Cancel();
+
+            stop.Token.ThrowIfCancellationRequested();
+            return Result.Success;
+        };
+        var reactor = TestProcessors.Reactor(new BatchHandler(this), _checkpoints, Source, Identity.ComponentName);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(_events)
+            .RunAsync(reactor, ProjectionCheckpoint.Start, 512, stop.Token).AsTask());
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(ProjectionCheckpoint.Start, await _checkpoints.LoadAsync(Identity, ct));
+    }
+
+    /// <summary>A worker whose replacement has already moved on still stops normally, and leaves that progress alone.</summary>
+    [Fact]
+    public async Task ShouldStopNormallyGivenReplacementAlreadySavedProgress()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(5);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var replacement = new ProjectionCheckpoint(await _events.CursorAfterAsync(Source, 4));
+        _outcome = value =>
+        {
+            if (value == 2)
+                stop.Cancel();
+
+            return Result.Success;
+        };
+        _checkpoints.Saving = async _ => await _checkpoints.SaveAsync(Identity, replacement, ct);
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), _checkpoints, Source, Identity.ComponentName);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(_events)
+            .RunAsync(reactor, ProjectionCheckpoint.Start, 512, stop.Token).AsTask());
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        _ = Assert.IsType<ProjectionConcurrencyException>(error!.Data["Portia.CleanupException"]);
+        Assert.Equal(replacement, await _checkpoints.LoadAsync(Identity, ct));
+    }
+
+    /// <summary>A checkpoint store that does not answer cannot hold up a stop.</summary>
+    [Fact]
+    public async Task ShouldBoundSaveGivenStopAndUnresponsiveStore()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(3);
+        var clock = new ManualTestClock();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _outcome = value =>
+        {
+            if (value == 2)
+                stop.Cancel();
+
+            return Result.Success;
+        };
+        _checkpoints.Saving = static token => Task.Delay(Timeout.InfiniteTimeSpan, token);
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), _checkpoints, Source, Identity.ComponentName);
+
+        // Act
+        var run = new ReactorRunner(_events, timeProvider: clock)
+            .RunAsync(reactor, ProjectionCheckpoint.Start, 512, stop.Token).AsTask();
+        var limit = await clock.WaitForDelayAsync(ct);
+        clock.Advance(limit);
+        var error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.InRange(limit, TimeSpan.FromMilliseconds(1), new MultiTenantRunnerOptions().ShutdownGrace / 2);
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(ProjectionCheckpoint.Start, await _checkpoints.LoadAsync(Identity, ct));
+    }
+
     async Task AppendAsync(int count)
     {
         var id = Uuid.CreateVersion4();
@@ -184,19 +314,30 @@ public sealed class ReactorPartialProgressTests
 
         internal Exception? SaveFailure { get; set; }
 
+        // Runs before each conditional save reaches the store, with the token that save was given.
+        internal Func<CancellationToken, Task>? Saving { get; set; }
+
         public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             _inner.LoadAsync(identity, ct);
 
         public ValueTask SaveAsync(CheckpointIdentity identity, ProjectionCheckpoint checkpoint, CancellationToken ct = default) =>
             _inner.SaveAsync(identity, checkpoint, ct);
 
-        public ValueTask SaveAsync(
+        public async ValueTask SaveAsync(
             CheckpointIdentity identity,
             ProjectionCheckpoint expected,
             ProjectionCheckpoint checkpoint,
             CancellationToken ct
-        ) => SaveFailure is { } failure
-            ? ValueTask.FromException(failure)
-            : ((IConditionalProjectionCheckpointStore)_inner).SaveAsync(identity, expected, checkpoint, ct);
+        )
+        {
+            if (SaveFailure is { } failure)
+                throw failure;
+
+            if (Saving is { } saving)
+                await saving(ct);
+
+            ct.ThrowIfCancellationRequested();
+            await ((IConditionalProjectionCheckpointStore)_inner).SaveAsync(identity, expected, checkpoint, ct);
+        }
     }
 }
