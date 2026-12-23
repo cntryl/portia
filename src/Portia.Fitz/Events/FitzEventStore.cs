@@ -10,7 +10,7 @@ namespace Cntryl.Portia;
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
 public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer,
-    IProjectionRebuildSource, IFilteredProcessorSource
+    IProjectionRebuildSource, IFilteredProcessorSource, IRecentStreamSource
 {
     const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
@@ -527,6 +527,42 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         ulong? pendingEvents = records.Contiguous && sourcePosition == records.NextOffset ? records.Count : null;
         return new EventStreamProgress(position, Cursor(pattern, sourcePosition), pendingEvents, false,
             _clock.GetUtcNow(), records.Count);
+    }
+
+    async ValueTask<RecentStreams> IRecentStreamSource.ReadRecentStreamsAsync(
+        string realm,
+        ulong after,
+        int limit,
+        CancellationToken ct
+    )
+    {
+        var pattern = EventStreamPattern.ForPattern(realm);
+        var route = pattern.ToString();
+        var metadata = await _streams.MetadataAsync(route, ct).ConfigureAwait(false);
+
+        // Finding the end of an older broker's realm means reading all of it, which costs more than it saves.
+        if (!TryGetPatternHead(metadata, pattern, out var head) || head <= after)
+            return new RecentStreams([], after);
+
+        var offset = Math.Max(after, head - Math.Min(head, (ulong)limit));
+        var streams = new List<RecentStream>();
+
+        while (offset < head)
+        {
+            var page = await ReadBatchAsync(route, offset, head - offset, maxBytes: ProgressReadByteBudget, ct: ct)
+                .ConfigureAwait(false);
+
+            foreach (var record in page.Records)
+                streams.Add(new RecentStream(EventStreamAddress.Parse(record.Route), record.Timestamp));
+
+            if (page.NextOffset <= offset)
+                break;
+
+            offset = page.NextOffset;
+        }
+
+        streams.Reverse();
+        return new RecentStreams(streams, head);
     }
 
     async ValueTask<EventStreamProgress> ObserveEmptyPatternAsync(

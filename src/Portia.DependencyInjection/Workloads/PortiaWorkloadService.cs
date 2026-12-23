@@ -122,12 +122,13 @@ sealed class PortiaWorkloadService(
         var bootstrapRunner = new BootstrapRunner(runtime, _transientExceptionClassifiers);
         CoordinatedWorkload[] declared = [.. _registrations.Select(workloadRunner.Declare), .. _bootstraps.Select(bootstrapRunner.Declare)];
         var workloads = new ActiveWorkloadRegistry(declared);
+        var recent = RecentWork.Create(notifier, declared, _logger);
 
         await WorkerParticipants.RunAsync(_logger, stoppingToken,
             declared.Any(static item => item.Scope == WorkloadScope.PerTenant)
                 ? ct => RunTenantsAsync(workloads, ct)
                 : static ct => Task.Delay(Timeout.InfiniteTimeSpan, ct),
-            ct => _coordination!.RunAsync(workloads, _passes.Maximum, _clock, ct),
+            ct => _coordination!.RunAsync(workloads, _passes.Maximum, recent, _clock, ct),
             hostPressure.RunAsync).ConfigureAwait(false);
     }
 

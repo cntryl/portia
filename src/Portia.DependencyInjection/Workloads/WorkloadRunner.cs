@@ -6,7 +6,7 @@ sealed class WorkloadRunner(WorkerRuntime worker, IDomainEventNotifier? notifier
 {
     internal CoordinatedWorkload Declare(WorkloadRegistration registration) => new(registration.Name, registration.Scope,
         (identity, ct) => RunAsync(registration, identity, ct),
-        (identity, wake, ownership) => Assign(registration, identity, wake, ownership));
+        (identity, wake, ownership) => Assign(registration, identity, wake, ownership), registration.Descriptor.DeclaredPattern);
 
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
