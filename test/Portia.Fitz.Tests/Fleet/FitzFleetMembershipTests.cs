@@ -74,15 +74,15 @@ public sealed class FitzFleetMembershipTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
             nameof(ILeaseClient.WithLeaseAsync) => HoldAsync(
-                (Func<LeaseAuthority, CancellationToken, ValueTask>)args![2]!, (CancellationToken)args[4]!),
+                (Func<CancellationToken, ValueTask>)args![2]!, (CancellationToken)args[4]!),
             nameof(ILeaseClient.ObserveAsync) => Task.FromResult<ILeaseInventoryObserver>(Observer),
             _ => throw new NotSupportedException($"Unexpected lease call '{targetMethod?.Name}'.")
         };
 
-        async Task HoldAsync(Func<LeaseAuthority, CancellationToken, ValueTask> callback, CancellationToken token)
+        async Task HoldAsync(Func<CancellationToken, ValueTask> callback, CancellationToken token)
         {
             ScopeToken = token;
-            await callback(default, token);
+            await callback(token);
             token.ThrowIfCancellationRequested();
         }
     }

@@ -54,12 +54,17 @@ static class LargeApplication
     }
 
     // Every processor follows one area of the shared history, as a feature follows its own aggregates.
-    internal static PortiaBuilder AddLargeProcessors(this PortiaBuilder application, Type source)
+    internal static PortiaBuilder AddLargeProcessors(
+        this PortiaBuilder application,
+        Type source,
+        int projections,
+        int reactors
+    )
     {
         var projector = typeof(LargeApplication).GetMethod(nameof(AddProjector), BindingFlags.Static | BindingFlags.NonPublic)!;
         var reactor = typeof(LargeApplication).GetMethod(nameof(AddObserver), BindingFlags.Static | BindingFlags.NonPublic)!;
 
-        for (var index = 0; index < ReactorCount; index++)
+        for (var index = 0; index < reactors; index++)
         {
             var types = new[]
             {
@@ -68,7 +73,7 @@ static class LargeApplication
             };
             _ = reactor.MakeGenericMethod(types).Invoke(null, [application, index, source]);
 
-            if (index < ProjectionCount)
+            if (index < projections)
                 _ = projector.MakeGenericMethod(types).Invoke(null, [application, index]);
         }
 
@@ -93,7 +98,7 @@ static class LargeApplication
                 await handler.ApplyAsync(item, ct);
 
             return Result.Success;
-        }, "portia.durability.changed");
+        });
         _ = application.AddProjector<LargeProjector<TFirst, TSecond, TThird>, ILargeProjection>(Projection(ModelName(index)));
     }
 
@@ -101,7 +106,7 @@ static class LargeApplication
     {
         // The generator's registration, which batches single-event reactors, cannot see closed generic types.
         ReactorDispatch<LargeReactor<TFirst, TSecond, TThird>>.RegisterGenerated(
-            static (_, _, _) => ValueTask.FromResult(Result.Success), false, (source, "portia.durability.changed"));
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false, source);
         _ = application.AddReactor<LargeReactor<TFirst, TSecond, TThird>>(ReactorName(index), Area(index));
     }
 
@@ -111,7 +116,7 @@ static class LargeApplication
     static void AddReactor<TFirst, TSecond>(PortiaBuilder application, EventStreamPattern source, string name)
     {
         ReactorDispatch<IdleReactor<TFirst, TSecond>>.Register(
-            static (_, _, _) => ValueTask.FromResult(Result.Success), false, "portia.large.idle");
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false);
         _ = application.AddReactor<IdleReactor<TFirst, TSecond>>(name, source);
     }
 }

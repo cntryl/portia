@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
-// One transition owns the pass and recovery state for one coordinator assignment.
+// One transition owns the pass and its retry budget for one coordinator assignment.
 // The coordinator decides when to resume it; no retry or source wait holds a pass slot.
 sealed partial class WorkloadPassTransition(
     WorkloadPass pass,
@@ -10,9 +10,7 @@ sealed partial class WorkloadPassTransition(
     WorkloadIdentity identity,
     TimeProvider clock,
     ProcessorRuntimeStatus? observation,
-    ILogger? logger,
-    Func<OperationalSession>? createSession = null,
-    Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? acquireAttempt = null)
+    ILogger? logger)
 {
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error,
         Message = "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}, exception type {ExceptionType}, provider code {ProviderCode}")]
@@ -24,10 +22,7 @@ sealed partial class WorkloadPassTransition(
     static partial void LogNewerSchemaWait(ILogger logger, string component, string eventName, int version);
 
     int _consecutiveFailures;
-    OperationalSession? _session;
-    (OperationalTarget Target, OperationalSession Session)? _pendingJournal;
-
-    internal void EndOwnership() => _pendingJournal?.Session.EndOwnershipWait();
+    ProjectionCheckpoint? _failedAt;
 
     internal async ValueTask<Decision> StepAsync(bool woken, CancellationToken ct)
     {
@@ -35,55 +30,17 @@ sealed partial class WorkloadPassTransition(
             return new Decision(Action.Stop);
 
         WorkloadPass.Result result;
-        var completedInline = false;
+        bool completedInline;
 
-        if (_pendingJournal is { } acquisition)
+        try
         {
-            try
-            {
-                var processing = registration.Processing;
-                var wait = await acquisition.Session.TryAcquireAsync(acquisition.Target, registration.Descriptor.Kind,
-                    new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
-                        registration.FailureAttemptLimit, registration.PollInterval.Ticks,
-                        registration.MaximumFailureDelay.Ticks),
-                    null, ct, acquireAttempt).ConfigureAwait(false);
-
-                if (wait is not null)
-                {
-                    var remaining = wait.NextRetryAt - clock.GetUtcNow();
-                    return new Decision(Action.Delay, remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, woken);
-                }
-
-                _session = acquisition.Session;
-                _pendingJournal = null;
-                return new Decision(Action.Continue, Woken: woken);
-            }
-            catch (Exception exception)
-            {
-                result = new WorkloadPass.Result(WorkloadPass.Disposition.Failed, Failure: exception);
-            }
+            var execution = pass.RunAsync(woken, ct);
+            completedInline = execution.IsCompletedSuccessfully;
+            result = await execution.ConfigureAwait(false);
         }
-        else
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            try
-            {
-                var execution = pass.RunAsync(_session, woken, ct);
-                completedInline = execution.IsCompletedSuccessfully;
-                result = await execution.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return new Decision(Action.Stop);
-            }
-
-            if (result.JournalTarget is { } target)
-            {
-                // Demand survives probe cleanup failures, and retries keep the same owner ID.
-                _pendingJournal = (target, createSession!());
-            }
-
-            if (result.Next == WorkloadPass.Disposition.AcquireJournal)
-                return new Decision(Action.Continue, Woken: woken);
+            return new Decision(Action.Stop);
         }
 
         var failure = result.Failure;
@@ -107,33 +64,6 @@ sealed partial class WorkloadPassTransition(
             return new Decision(Action.Delay, Timeout.InfiniteTimeSpan);
         }
 
-        if (failure is OperationalJournalConfigurationException configuration)
-            throw configuration;
-
-        if (_session is null)
-        {
-            var size = failure as OperationalJournalSizeException
-                       ?? (failure as ProcessorFailureException)?.InnerException as OperationalJournalSizeException;
-
-            if (size is not null)
-                throw new OperationalJournalConfigurationException("reading operational ownership state", size);
-        }
-
-        if (result.Next == WorkloadPass.Disposition.Deferred)
-        {
-            if (_session!.RetryAt is { } retryAt)
-            {
-                observation?.Set("retry_wait", next: "retry_processing", retryAt: retryAt,
-                    failures: _session.State.ConsecutiveFailures);
-            }
-            else
-            {
-                observation?.Set("blocked", next: "wait_for_repair");
-            }
-
-            return new Decision(Action.Delay, registration.PollInterval);
-        }
-
         if (result.Next == WorkloadPass.Disposition.AdmissionDeferred)
         {
             observation?.Set("deferred", "admission", "worker_queue_full", "retry_processing");
@@ -143,38 +73,36 @@ sealed partial class WorkloadPassTransition(
         }
 
         if (failure is not null)
-            return await RecordFailureAsync(failure, result.ConfirmedCheckpoint, ct).ConfigureAwait(false);
+            return RecordFailure(failure);
 
         _consecutiveFailures = 0;
+        _failedAt = null;
 
         return result.Next == WorkloadPass.Disposition.Continue
             ? new Decision(Action.Continue, Woken: !result.Yielded, Yield: completedInline)
             : new Decision(Action.WaitForEvents);
     }
 
-    async ValueTask<Decision> RecordFailureAsync(
-        Exception failure,
-        ProjectionCheckpoint? confirmedCheckpoint,
-        CancellationToken ct
-    )
+    Decision RecordFailure(Exception failure)
     {
-        if (_session is not null)
+        // Attempts count against one position. A handler that failed further along has made progress.
+        if (failure is ProcessorFailureException { Stage: ProcessorFailureStage.Handling, Checkpoint: { } reached })
         {
-            await _session.RecordFailureAsync(failure, confirmedCheckpoint, ct).ConfigureAwait(false);
-            _consecutiveFailures = _session.State.ConsecutiveFailures;
-        }
-        else
-        {
-            _consecutiveFailures++;
+            if (_failedAt is { } previous && previous != reached)
+                _consecutiveFailures = 0;
+
+            _failedAt = reached;
         }
 
+        _consecutiveFailures++;
         PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload);
-        var terminal = IsTerminal(failure, _consecutiveFailures, registration, _session);
-        var delay = terminal ? registration.PollInterval : registration.GetFailureDelay(_consecutiveFailures);
+        // A permanent failure or a spent attempt budget suspends the workload until it is assigned again.
+        var terminal = FatalFailure.Contains(failure)
+                       || failure is ProcessorFailureException { IsTransient: false }
+                       || _consecutiveFailures >= registration.FailureAttemptLimit;
+        var delay = terminal ? TimeSpan.Zero : registration.GetFailureDelay(_consecutiveFailures);
         var reason = failure switch
         {
-            ProcessorFailureException { InnerException: OperationalJournalSizeException }
-                or OperationalJournalSizeException => OperationalJournalSizeException.Reason,
             ProcessorFailureException { CommitOutcomeUnknown: true } => "commit_outcome_unknown",
             ProcessorFailureException { Error: { } error } => error.Kind.ToString(),
             ProcessorFailureException { InnerException: { } inner } => inner.GetType().Name,
@@ -185,9 +113,7 @@ sealed partial class WorkloadPassTransition(
 
         if (terminal)
         {
-            observation?.Set("blocked", stage, reason,
-                _session is null ? "inspect_and_restart_worker" : "preview_and_approve_repair",
-                failures: _consecutiveFailures);
+            observation?.Set("blocked", stage, reason, "inspect_and_restart_worker", failures: _consecutiveFailures);
         }
         else
         {
@@ -197,32 +123,19 @@ sealed partial class WorkloadPassTransition(
 
         if (logger is not null)
         {
-            var detail = _session?.LatestFailureDetail ?? OperationalFailureDetail.Capture(failure);
+            var (exceptionType, providerCode) = FailureLogDetail.Capture(failure);
             LogFailureDecision(logger, registration.Name, stage, _consecutiveFailures,
-                terminal ? "stop" : "retry", terminal ? TimeSpan.Zero : delay,
+                terminal ? "stop" : "retry", delay,
                 failure is ProcessorFailureException { Error: { } error }
                     ? error.Kind.ToString() : failure.GetType().Name,
-                detail.ExceptionType, detail.ProviderCode);
+                exceptionType, providerCode);
         }
 
-        if (terminal && _session is null)
+        if (terminal)
             throw new WorkloadFailureException(identity, _consecutiveFailures, failure);
 
         return new Decision(Action.Delay, delay);
     }
-
-    // Retrying ends when the failure is permanent, when the attempt budget is spent, or when the journal has
-    // blocked the processor on the attempt that just failed.
-    static bool IsTerminal(
-        Exception failure,
-        int consecutiveFailures,
-        WorkloadRegistration registration,
-        OperationalSession? session
-    ) =>
-        FatalFailure.Contains(failure)
-        || failure is ProcessorFailureException { IsTransient: false }
-        || consecutiveFailures >= registration.FailureAttemptLimit
-        || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
 
     internal enum Action
     {

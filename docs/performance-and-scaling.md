@@ -35,8 +35,8 @@ For analyzer, code-fix, and source-generator qualification, see the proposed
 ## Measured hot paths
 
 Measure a representative business path in its deployment environment and record the workload,
-latency, throughput, and projection lag. Use the [journal and worker recovery benchmark](operational-worker-benchmark.md)
-when evaluating journal cost, backlog catch-up, or recovery time.
+latency, throughput, and projection lag. Use the [worker qualification](#qualify-worker-memory) when
+evaluating backlog catch-up or recovery time.
 
 Request dispatch now reuses one typed request context and a cached pipeline plan while enforcing
 single-use continuations. The same-session comparison was:
@@ -172,16 +172,15 @@ that product:
 - Fitz's optional verified-position cache retains at most 256 routes, each at most 512 characters.
   Least-recently-used eviction and longer routes fall back to a bounded progress probe, trading a
   broker read for bounded retained route state.
-- A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes,
-  journal acquisition, and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
+- A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes
+  and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
   adapt below the ceiling. Woken passes get priority for up to eight consecutive admissions
   when ordinary work is eligible.
 - Status RPC endpoints are registered per shard. The endpoint tracks active owners in a set,
   checks ownership before dispatch, and releases the set's backing storage when the last owner
   leaves. The worker also withdraws the shard's native endpoint.
-- With the operational journal, an idle healthy workload does not acquire its journal document;
-  it acquires before its first batch, or at once when the journal records failures, a block, an
-  interrupted attempt or a repair.
+- An idle workload reads its checkpoint and source and commits nothing. A batch with events makes one
+  checkpoint commit.
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
 worker can own a workload before that pass finishes. An event awaiting the first pass stays in
@@ -308,9 +307,8 @@ The full qualification allows 15 minutes for each startup and 100 minutes for th
 Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
 upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
 worker 1 runs the current build. Run with `--victim 0` and `--victim 1` to exercise both directions.
-Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads. With `--operations`, the
-verifier reads the successor's operational reactor checkpoint and attempts a stale journal write
-using the prior session. The regular run checks stale standalone reactor checkpoint writes.
+Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads and
+checks that the successor rejects a stale reactor checkpoint write.
 
 ```sh
 dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
@@ -323,6 +321,40 @@ In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three c
 survivors restored readiness in 16.7 seconds. All 3,732 expected effects were present and the
 two stale writes were rejected. These measurements describe one run. Placement varies with the
 tenant namespace, and the same Docker Desktop broker was serving another run during startup.
+
+### Measure Accounts requests and projection catch-up
+
+Dispatch the standalone `Accounts performance` workflow on the candidate branch with the `accounts_baseline` commit input.
+Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
+the provider image digests, and starts fresh providers for every independent process run. The app
+and providers have separate CPU cores. A warmup and six same-build observations precede
+six paired comparisons, with the two run orders used equally.
+Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
+
+The workload starts the Accounts API and worker entry points. It sends demo-authenticated requests
+through the HTTP pipeline and compares Fitz KV and PostgreSQL projections backed by Fitz events.
+Each row records elapsed time, individual HTTP latencies and body bytes, process-wide managed
+allocation and retained bytes after collection, provider call counts, and configured read-cache
+operations. Fitz counts requests from the broker metrics listener. PostgreSQL counts commands from
+Npgsql activities. The conditional row counts `200` responses that serialize a balance and empty
+`304` responses. The backlog row records time from an acknowledged posting through the first
+verified final balance for its account. Divide the backlog posting count by catch-up elapsed time
+to report throughput. This interval includes worker startup and balance probes. Mixed traffic sends
+reads and postings together, then probes verified visibility after the request burst.
+
+For a local run, provide `FITZ_TEST_ENDPOINT`, `PORTIA_ACCOUNTS_FITZ_METRICS` with the broker's
+`/metrics` URL, `PORTIA_ACCOUNTS_FITZ_IMAGE` with its digest, and `PORTIA_ACCOUNTS_REVISION`.
+For PostgreSQL, also set `PORTIA_ACCOUNTS_POSTGRES` to the connection string and
+`PORTIA_ACCOUNTS_POSTGRES_IMAGE` to the image digest. Use `Fitz` or `Postgres` as the provider.
+
+```sh
+dotnet run -c Release --project bench/Portia.Benchmarks -- accounts Fitz artifacts/accounts-fitz.json
+```
+
+Set `PORTIA_ACCOUNTS_SMOKE=1` for a smaller workload. Compare an individual read policy on the
+same build by setting `PORTIA_ACCOUNTS_SHARE_READS=0` or `PORTIA_ACCOUNTS_CONDITIONAL=0` for its
+control. Preserve the same cohort and durability settings for each pair. Review same-build p95
+and p99 variation against the 5% and 10% control margins before interpreting paired differences.
 
 ### Queue delivery and tenant membership
 
@@ -343,10 +375,6 @@ Tenant workloads that throw restart with runner- and tenant-specific jittered ex
 This spreads a large cohort of failing tenant scopes across the retry window and slows persistent
 failures; directory reconnects keep the configured interval. A workload that completes normally
 still restarts after the base interval with tenant-specific jitter.
-
-Fleet admission reads at most 128 sampled peer hints per exchange. Connections with smaller Fitz
-frames read single records to limit reply sizes. Large fleets exchange bounded hint batches and
-converge through successive peer refreshes. Lease ownership and checkpoint fencing stay authoritative.
 
 `EventSourcedTenantDirectory` reports each bounded read pass through
 `portia.tenant_directory.operation.duration`, `portia.tenant_directory.event.count`, and

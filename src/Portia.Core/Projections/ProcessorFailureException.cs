@@ -105,7 +105,7 @@ public sealed class ProcessorFailureException : Exception
             {
                 DbException database => database.IsTransient,
                 InvalidOperationException uninitialized when UninitializedResult.Is(uninitialized) => false,
-                ArgumentException or NotSupportedException or ObjectDisposedException or OperationalJournalSizeException => false,
+                ArgumentException or NotSupportedException or ObjectDisposedException => false,
                 _ => true
             });
         }

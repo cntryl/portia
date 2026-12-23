@@ -53,7 +53,7 @@ static class PatternScaleFleet
         var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
         await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(90)), ct);
-        var durability = new PatternScaleDurability(client, shape, options.Operations, ScaleHost.CreateEventStore(client));
+        var durability = new PatternScaleDurability(client, shape, ScaleHost.CreateEventStore(client));
         var started = Stopwatch.GetTimestamp();
         var worker = Worker.Start(0, shape, endpoint, options, new ConcurrentDictionary<Guid, ProbeState>(), installation);
         (long CaughtUp, int Effects, int Commands) verified;
@@ -260,7 +260,7 @@ static class PatternScaleFleet
             var events = new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
                 new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
                 null, ScaleBenchmarkJsonContext.Default.Options));
-            var durability = new PatternScaleDurability(client, shape, options.Operations, events);
+            var durability = new PatternScaleDurability(client, shape, events);
             await ProbeAsync("wakeup", shape, options, events, probes, log, durability, random, ct);
 
             if (metrics is not null)
@@ -388,8 +388,7 @@ static class PatternScaleFleet
                     {
                         verifiedEffects = durability.EffectCount,
                         staleProjectionRejected = shape.Projectors > 0,
-                        staleCheckpointRejected = shape.Reactors > 0 && !options.Operations,
-                        staleJournalRejected = shape.Reactors > 0 && options.Operations
+                        staleCheckpointRejected = shape.Reactors > 0
                     });
                 }
 
@@ -545,7 +544,7 @@ static class PatternScaleFleet
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new WorkloadCounts();
         await using var host = new ScaleHost(client, shape, observations, counters, exceptions,
-            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination, worker, installation);
+            TimeSpan.FromSeconds(Int("lease-ttl")), coordination, worker, installation);
         await host.StartAsync(stop.Token);
         var process = Process.GetCurrentProcess();
 
@@ -812,7 +811,6 @@ static class PatternScaleFleet
                          "--tenants", shape.Tenants.ToString(CultureInfo.InvariantCulture),
                          "--endpoint", options.Containers ? "ws://fitz:4090/ws" : endpoint.ToString(), "--worker", index.ToString(CultureInfo.InvariantCulture),
                          "--lease-ttl", ((int)options.LeaseTtl.TotalSeconds).ToString(CultureInfo.InvariantCulture),
-                         "--operations", options.Operations ? "true" : "false"
                      })
             {
                 info.ArgumentList.Add(argument);

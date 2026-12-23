@@ -3,37 +3,24 @@ using Microsoft.Extensions.Logging;
 namespace Cntryl.Portia;
 
 sealed class FitzWorkloadCoordinator(
-    FitzApplicationConnection connection,
-    PortiaFitzBuilder configuration,
+    ILeaseClient leases,
+    FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger,
-    TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
+    TimeProvider? clock) : IWorkloadPartitionCoordinator
 {
-    public WorkerAdmission? Admission { private get; set; }
-
-    public TimeSpan PartitionStopTimeout => configuration.Fleet?.PartitionStopTimeout ?? TimeSpan.FromSeconds(30);
-
-    public TimeSpan ReconciliationInterval => Options.ReconciliationInterval;
-
-    FleetRunOptions Options => configuration.Fleet ?? new FleetRunOptions
-    { MembershipSelector = "lease://portia/portia-members/*" };
-
-    public Task RunAsync(
-        Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-        Func<WorkloadIdentity, CancellationToken, Task> run,
-        CancellationToken ct = default
-    ) => CreateCoordinator().RunAsync(workloads, run, ct);
+    public TimeSpan ReconciliationInterval => options.ReconciliationInterval;
 
     public Task RunPartitionsAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-        Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+        Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
         CancellationToken ct = default
     )
     {
-        return CreateCoordinator().RunShardsAsync(workloads, (snapshot, token) =>
+        return CreateCoordinator().RunShardsAsync(workloads, (snapshot, ownership) =>
         {
             ShardedWorkloadCoordinator.ShardWorkloads? previous = null;
             WorkloadPartition? membership = null;
-            return run(ReadMembership, token);
+            return run(ReadMembership, ownership);
 
             WorkloadPartition ReadMembership()
             {
@@ -50,16 +37,6 @@ sealed class FitzWorkloadCoordinator(
         }, ct);
     }
 
-    ShardedWorkloadCoordinator CreateCoordinator()
-    {
-        var options = Options;
-        return new ShardedWorkloadCoordinator(new FitzPartitionLeaseCompetitor(connection.Coordination.Lease),
-                new FitzFleetMembership(connection.Coordination.Lease)
-                {
-                    Hints = options.ShareAdmissionHints && Admission is not null
-                        ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System,
-                            connection.Client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize)
-                        : null
-                }, options, logger, clock, admission: Admission);
-    }
+    ShardedWorkloadCoordinator CreateCoordinator() =>
+        new(new FitzPartitionLeaseCompetitor(leases), new FitzFleetMembership(leases), options, logger, clock);
 }

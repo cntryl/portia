@@ -158,6 +158,10 @@ public sealed class FleetMembershipSettlingTests
             while (await clock.WaitForDelayAsync(ct) != options.ReconciliationInterval)
                 continue;
 
+            // The clock stays still, so everything that stops was revoked by that one reconciliation.
+            for (var attempt = 0; attempt < 200 && active.Count > 1; attempt++)
+                await Task.Delay(10, ct);
+
             retained = [.. active.Keys];
         }
         finally
@@ -596,57 +600,5 @@ public sealed class FleetMembershipSettlingTests
     {
         lock (leases.Acquisitions)
             return [.. leases.Acquisitions];
-    }
-
-    sealed class MutableMembership(string selector, params string[] initialWorkers) : IFleetMembership, IAsyncDisposable
-    {
-        readonly Observer _observer = new(selector, initialWorkers);
-
-        public Task RunAsync(
-            FleetRunOptions options,
-            Func<ILeaseInventoryObserver, CancellationToken, Task> callback,
-            CancellationToken ct = default
-        ) => callback(_observer, ct);
-
-        internal void SetWorkers(params string[] workers) => _observer.SetWorkers(workers);
-
-        internal void SetReady(bool ready) => _observer.SetReady(ready);
-
-        public ValueTask DisposeAsync() => _observer.DisposeAsync();
-    }
-
-    sealed class Observer(string selector, string[] workers) : ILeaseInventoryObserver
-    {
-        readonly Lock _gate = new();
-        IReadOnlyDictionary<string, LeaseListItem> _view = BuildView(selector, workers);
-        int _ready = 1;
-
-        public bool IsReady => Volatile.Read(ref _ready) != 0;
-
-        public IReadOnlyDictionary<string, LeaseListItem> View
-        {
-            get
-            {
-                lock (_gate)
-                    return _view;
-            }
-        }
-
-        public IAsyncEnumerable<LeaseInventoryUpdate> Updates => throw new NotSupportedException();
-
-        internal void SetWorkers(string[] values)
-        {
-            lock (_gate)
-                _view = BuildView(selector, values);
-        }
-
-        internal void SetReady(bool ready) => Volatile.Write(ref _ready, ready ? 1 : 0);
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-        static Dictionary<string, LeaseListItem> BuildView(string prefix, IEnumerable<string> values) =>
-            values.ToDictionary(worker => prefix[..^1] + worker,
-                route => new LeaseListItem(route, "owner", 1, DateTimeOffset.UnixEpoch,
-                    TimeSpan.FromSeconds(30), 0), StringComparer.Ordinal);
     }
 }

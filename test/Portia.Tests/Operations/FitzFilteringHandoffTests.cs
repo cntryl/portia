@@ -6,17 +6,14 @@ namespace Cntryl.Portia;
 public sealed partial class OperationalDurabilityIntegrationTests
 {
     /// <summary>Filtered and unfiltered workers hand real Fitz progress to each other without reapplying work.</summary>
-    [Theory(Skip = "Build the v0.24.10 worker and set PORTIA_MIXED_BASELINE_WORKER.", SkipUnless = nameof(HasBaselineWorker))]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ShouldPreserveFilteredProgressGivenMixedVersionHandoffs(bool baselineFirst)
+    public async Task ShouldPreserveFilteredProgressGivenAlternatingReaders(bool fullFirst)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        var baseline = Path.GetFullPath(Environment.GetEnvironmentVariable("PORTIA_MIXED_BASELINE_WORKER")!);
         var current = LocalWorkerAssembly();
-        Assert.True(File.Exists(baseline), $"The baseline worker does not exist: {baseline}");
-        Assert.NotEqual(current, baseline);
         var currentVersion = typeof(PortiaBuilder).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         await using var client = await ConnectAsync();
         var events = new FitzEventStore(client.Stream, FilteringFixture.Serializer());
@@ -28,35 +25,35 @@ public sealed partial class OperationalDurabilityIntegrationTests
         // Act
         for (var index = 0; index < 3; index++)
         {
-            var useBaseline = (index % 2 == 0) == baselineFirst;
+            var full = (index % 2 == 0) == fullFirst;
             var phase = await AppendFilteringPhaseAsync(client, events, stream, aggregate, (ulong)history.Count, ct);
             history.AddRange(phase);
             var (worker, observation) = await RunFilteringWorkerAsync($"filter-handoff-{index}",
-                useBaseline ? baseline : current, "handoff", "narrow", "filtered", ct);
-            stages.Add(new FilteringStage(useBaseline, observation,
+                current, "handoff", "narrow", full ? "full" : "filtered", ct);
+            stages.Add(new FilteringStage(full, observation,
                 await ReadFilteringSnapshotAsync(client, events, "handoff", expanded: false, ct), phase, [.. history]));
             await KillAsync(worker);
         }
 
         // Assert
-        foreach (var (useBaseline, observation, snapshot, phase, stageHistory) in stages)
+        foreach (var (full, observation, snapshot, phase, stageHistory) in stages)
         {
             AssertFilteringResults(snapshot, stageHistory, expanded: false);
             var appended = Selected(phase, expanded: false);
             Assert.Equal(appended, observation.Projected);
             Assert.Equal(appended, observation.Reacted);
-            Assert.Equal(0, observation.RejectedFilteredReads);
+            Assert.Equal(currentVersion, observation.Version);
 
-            if (useBaseline)
+            if (full)
             {
-                Assert.EndsWith("+" + BaselineRevision, observation.Version, StringComparison.Ordinal);
+                Assert.True(observation.RejectedFilteredReads > 0);
                 Assert.Equal(0, observation.FilteredReads);
                 Assert.Null(snapshot.ProjectionSource);
                 Assert.Null(snapshot.ReactorSource);
             }
             else
             {
-                Assert.Equal(currentVersion, observation.Version);
+                Assert.Equal(0, observation.RejectedFilteredReads);
                 Assert.True(observation.FilteredReads > 0);
                 Assert.True(observation.AllFilteredPages > 0);
                 AssertFilteringReceipt(snapshot, stream, stageHistory);
@@ -217,7 +214,7 @@ public sealed partial class OperationalDurabilityIntegrationTests
     }
 
     sealed record FilteringStage(
-        bool Baseline,
+        bool Full,
         FilteringObservation Observation,
         FilteringSnapshot Snapshot,
         DomainEvent[] Phase,

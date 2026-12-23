@@ -17,7 +17,7 @@ managed request workers by transport when a host supplies a different inbound co
 
 | Capability | Application contract and delivery |
 | --- | --- |
-| Workload coordination | Fitz places shards through renewable leases tied to live sessions. Existing `IWorkloadCoordinator` registrations still work. `IWorkloadPartitionCoordinator` supports bounded dispatch under shard ownership. |
+| Workload coordination | Fitz places shards through renewable leases tied to live sessions. It registers `IWorkloadPartitionCoordinator`, which gives each worker whole shards to dispatch. An application can register its own `IWorkloadCoordinator` instead. |
 | Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
@@ -47,8 +47,7 @@ for notification delivery, reservations, schedule firings, and unknown transport
 
 Event batches commit with `StreamCommitMode.Sync`. `FitzKvProjectionStore`, `UseKvCheckpoints`, and
 `UseKvTenantSnapshots` default to `KvDurability.Buffered` and allow explicit `KvDurability.Sync`.
-`UseOperations` uses synchronous commits for its operational journal and reactor checkpoints;
-see [processor operations](operations.md).
+[Choose reactor checkpoint durability](operations.md#choose-reactor-checkpoint-durability)
 
 Buffered projection commits keep model writes and their checkpoint atomic, but recent buffered KV
 state can be lost after a broker crash. Rebuild derived data from events and make reactor effects
@@ -60,13 +59,13 @@ See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) fo
 Portia derives Fitz stream filters from generated reactor and projector handlers. It excludes
 an event only when the broker recognizes its exact registered discriminator and schema version
 and the processor cannot handle that type. Untagged records, unknown versions, and brokers
-that lack filtering support use ordinary reads. Journaled passes and versioned projection
-rebuilds also use ordinary reads.
+that lack filtering support use ordinary reads. Versioned projection rebuilds also use ordinary
+reads.
 
 A processor can checkpoint across unrelated records only when Fitz confirms contiguous server
 filtering. Portia commits the source receipt alongside the same cursor that older workers
-read. Projection rows and their checkpoint share one transaction. Standalone reactors save
-progress after their effects succeed.
+read. Projection rows and their checkpoint share one transaction. Reactors save progress after
+their effects succeed.
 
 ## Queue publication options
 
@@ -197,10 +196,10 @@ by the application. Return from the handoff after acceptance is confirmed. A sch
 `IIdentifiedRequest` retains the same [operation identity](request-identities.md) across firings.
 Other requests receive a fresh request ID per firing.
 
-Queue handoffs run in fresh scopes and require both worker and queue capacity. The schedule
-worker registers `fitz.queue` before applying fleet hints, including for dynamically created
-schedules. A Fitz queue-full response reduces that dependency's concurrency target while leaving
-the worker target intact. For a different queue provider, call
+Queue handoffs run in fresh scopes and require both worker and queue capacity. The schedule worker
+registers `fitz.queue` at startup, including for dynamically created schedules. A Fitz queue-full
+response reduces that dependency's concurrency target while leaving the worker target intact. For a
+different queue provider, call
 `fitz.UseScheduleQueueDependency("orders-queue")` on the Fitz builder. Use the same stable name
 in `WorkloadOptions.Dependencies` for other workloads sharing that provider.
 

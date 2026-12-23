@@ -204,7 +204,7 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     where TSlot : IScaleSlot
 {
     internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.RegisterGenerated(
-        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
+        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), typeof(ScaleBenchmarkEvent));
 
     async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, IProjectorContext batch, CancellationToken ct)
     {
@@ -228,7 +228,7 @@ sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters c
     static readonly ReadOnlyMemory<byte> Applied = "applied"u8.ToArray();
 
     internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.RegisterGenerated(
-        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), true, (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [batch]"));
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), true, typeof(ScaleBenchmarkEvent));
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
@@ -320,7 +320,6 @@ sealed class ScaleHost : IAsyncDisposable
         ScaleCounters counters,
         ILoggerProvider exceptions,
         TimeSpan? leaseTtl = null,
-        bool operations = false,
         FitzClient? coordination = null,
         int? worker = null,
         ScaleInstallation? installation = null
@@ -357,7 +356,7 @@ sealed class ScaleHost : IAsyncDisposable
                 WorkerId = worker is { } index ? ScaleShape.WorkerId(index) : null,
                 LeaseTtl = leaseTtl ?? TimeSpan.FromSeconds(30)
             })
-            .UseReactorCheckpoints(operations, shape));
+            .UseKvCheckpoints(shape.CheckpointRoute));
 
         for (var slot = 0; slot < shape.Projectors; slot++)
         {
@@ -446,8 +445,4 @@ static class ScaleFitzBuilderExtensions
     // Production AddFitz opens its own coordination client; the harness borrows clients, so it supplies one.
     internal static PortiaFitzBuilder UseCoordinationWhen(this PortiaFitzBuilder fitz, FitzClient? coordination) =>
         coordination is null ? fitz : fitz.UseCoordinationClient(coordination);
-
-    // The operational journal owns reactor checkpoints when enabled, so the two are alternatives.
-    internal static PortiaFitzBuilder UseReactorCheckpoints(this PortiaFitzBuilder fitz, bool operations, ScaleShape shape) =>
-        operations ? fitz.UseOperations($"kv://{shape.Run}/scale/operations") : fitz.UseKvCheckpoints(shape.CheckpointRoute);
 }

@@ -144,13 +144,11 @@ public sealed class FleetLifecycleTests
         var interval = TimeSpan.FromHours(1);
         var timeout = TimeSpan.FromMinutes(10);
         var clock = new ManualTestClock();
-        var runner =
-            new FleetPartitionRunner(new InMemoryLeaseClient(), new SingleWorkerMembership(), timeProvider: clock);
+        var leases = new FailureObservingLeases(new InMemoryLeaseClient());
+        var runner = new FleetPartitionRunner(leases, new SingleWorkerMembership(), timeProvider: clock);
         var terminal = new WorkloadFailureException(new WorkloadIdentity("test"), 1,
             new IOException("permanent workload failure"));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // Complete the failure through the lease/competition await chain inline before advancing
-        // the clock. Otherwise the test can expire both callbacks before the failed one resumes.
         var completion = new TaskCompletionSource();
         var releaseSibling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string[] snapshot = stuckSibling ? [route, stuck] : [route];
@@ -188,6 +186,8 @@ public sealed class FleetLifecycleTests
         {
             Volatile.Write(ref snapshot, []);
             completion.SetException(terminal);
+            // Otherwise the test could reach the stop limit before the failed callback resumes.
+            await leases.Failed.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
             clock.Advance(interval);
 
             if (stuckSibling)
@@ -335,5 +335,30 @@ public sealed class FleetLifecycleTests
 
         if (terminal)
             Assert.Same(terminalFailure, failure);
+    }
+
+    /// <summary>Reports that the runner has seen a callback fail for good.</summary>
+    sealed class FailureObservingLeases(IPartitionLeaseCompetitor leases) : IPartitionLeaseCompetitor
+    {
+        internal TaskCompletionSource Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task WithLeaseAsync(
+            string route,
+            ulong ttlSecs,
+            Func<CancellationToken, ValueTask> callback,
+            LeaseExecutionOptions? options = null,
+            CancellationToken ct = default
+        ) => leases.WithLeaseAsync(route, ttlSecs, async leaseCt =>
+        {
+            try
+            {
+                await callback(leaseCt);
+            }
+            catch (WorkloadFailureException)
+            {
+                _ = Failed.TrySetResult();
+                throw;
+            }
+        }, options, ct);
     }
 }

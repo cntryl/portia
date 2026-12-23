@@ -387,12 +387,10 @@ public sealed partial class PortiaBuilder
         if (typeof(TProjector).IsAbstract)
             throw new ArgumentException("Register a concrete, closed component type.", nameof(TProjector));
 
+        ProjectorDispatch<TProjector>.EnsureInstalled();
         var descriptor = new ProjectorRegistration(typeof(TProjector), typeof(TWritePort), identity,
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector,
-            () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)))
-        {
-            Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
-        };
+            () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)));
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
         _ = AddWorkload(new WorkloadRegistration(descriptor, identity.ComponentName,
             identity.Pattern.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));

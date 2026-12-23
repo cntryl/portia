@@ -74,7 +74,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         using var activity = PortiaTelemetry.StartExecute(policies.Name, transport);
         var started = PortiaTelemetry.StartTimestamp();
         PortiaTelemetry.RequestStarted(policies.Name, transport);
-        ObserveStarted(registration, context);
         var outcome = "fault";
 
         try
@@ -109,13 +108,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         }
         finally
         {
-            if (ProcessingObservation.IsEnabled)
-            {
-                ProcessingObservation.Record("request",
-                    registration.RequestType.FullName ?? registration.RequestType.Name,
-                    context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
-            }
-
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
     }
@@ -144,7 +136,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         using var activity = PortiaTelemetry.StartExecute(policies.Name, transport);
         var started = PortiaTelemetry.StartTimestamp();
         PortiaTelemetry.RequestStarted(policies.Name, transport);
-        ObserveStarted(registration, context);
         var outcome = "fault";
 
         try
@@ -179,13 +170,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         }
         finally
         {
-            if (ProcessingObservation.IsEnabled)
-            {
-                ProcessingObservation.Record("request",
-                    registration.RequestType.FullName ?? registration.RequestType.Name,
-                    context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
-            }
-
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
     }
@@ -228,7 +212,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         using var activity = PortiaTelemetry.StartExecute(policies.Name, transport);
         var started = PortiaTelemetry.StartTimestamp();
         PortiaTelemetry.RequestStarted(policies.Name, transport);
-        ObserveStarted(registration, context);
         var outcome = "fault";
         var completed = false;
         var observed = new StreamObservation();
@@ -298,14 +281,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
 
             if (!completed)
                 PortiaTelemetry.RecordFault(activity);
-
-
-            if (ProcessingObservation.IsEnabled)
-            {
-                ProcessingObservation.Record("request",
-                    registration.RequestType.FullName ?? registration.RequestType.Name,
-                    context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
-            }
 
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
@@ -749,18 +724,6 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
 
         PortiaTelemetry.RecordOutcome(activity, false, error);
         outcome = PortiaTelemetry.Outcome(false, error);
-    }
-
-    static void ObserveStarted(RequestHandlerRegistration registration, RequestDispatchContext context)
-    {
-        if (!ProcessingObservation.IsEnabled)
-            return;
-
-        var name = registration.RequestType.FullName ?? registration.RequestType.Name;
-        var execution = context.ExecutionId.ToString();
-        ProcessingObservation.Record("request", name, context.Metadata.RequestId.ToString(), execution, "started");
-        ProcessingObservation.Record("correlation", name, context.CorrelationId.ToString(), execution, "inherited");
-        ProcessingObservation.Record("causation", name, context.CausationId?.ToString(), execution, "inherited");
     }
 
     // The context's constructor already rejected a null actor, so there is nothing left to check

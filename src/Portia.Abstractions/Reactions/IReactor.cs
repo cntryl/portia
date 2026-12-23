@@ -10,7 +10,6 @@ public static class ReactorDispatch<T> where T : class, IReactor
     sealed record Dispatch(
         Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> Invoke,
         bool Batch,
-        IReadOnlyList<string> Subscriptions,
         IReadOnlyList<Type> EventTypes,
         bool Generated);
 
@@ -19,33 +18,30 @@ public static class ReactorDispatch<T> where T : class, IReactor
     static Dispatch Required => Volatile.Read(ref Registered) ?? throw new InvalidOperationException(
         $"Missing generated dispatch for {typeof(T)}. Implement a typed reactor handler and reference the Portia generator.");
 
-    internal static IReadOnlyList<string> Subscriptions => Required.Subscriptions;
+    // Registration calls this so that a component without generated dispatch fails before the host starts.
+    internal static void EnsureInstalled() => _ = Required;
 
     /// <summary>Installs the dispatch emitted by the Portia generator.</summary>
     /// <param name="dispatch">Reacts to one ordered unit of events.</param>
     /// <param name="batch">
     ///     Whether the reactor accepts bounded batches. When false, progress is saved after each event.
     /// </param>
-    /// <param name="subscriptions">The event types selected by the dispatch.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed reactor type.")]
     public static void Register(
         Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
-        bool batch,
-        params string[] subscriptions
-    ) => Install(new Dispatch(dispatch, batch, Array.AsReadOnly(subscriptions), [], Generated: false));
+        bool batch
+    ) => Install(new Dispatch(dispatch, batch, [], Generated: false));
 
     /// <summary>Installs generated dispatch and its event selection.</summary>
     /// <param name="dispatch">Reacts to an ordered batch.</param>
     /// <param name="batch">Whether the reactor declares a batch handler.</param>
-    /// <param name="subscriptions">The event types selected by the dispatch.</param>
+    /// <param name="eventTypes">The event types selected by the dispatch.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed reactor type.")]
     public static void RegisterGenerated(
         Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
         bool batch,
-        params (Type EventType, string Description)[] subscriptions
-    ) => Install(new Dispatch(dispatch, batch,
-        Array.AsReadOnly(subscriptions.Select(static item => item.Description).ToArray()),
-        Array.AsReadOnly(subscriptions.Select(static item => item.EventType).ToArray()), Generated: true));
+        params Type[] eventTypes
+    ) => Install(new Dispatch(dispatch, batch, Array.AsReadOnly(eventTypes), Generated: true));
 
     static void Install(Dispatch registration)
     {

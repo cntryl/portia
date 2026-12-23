@@ -22,7 +22,7 @@ public sealed class SingleWorkerMembership : IFleetMembership
     {
         public bool IsReady => true;
 
-        public IReadOnlyDictionary<string, LeaseListItem> View { get; } = new Dictionary<string, LeaseListItem>
+        public IReadOnlyDictionary<string, LeaseListItem> View => new Dictionary<string, LeaseListItem>
         {
             [options.MembershipSelector[..^1] + options.WorkerId] =
                 new(options.MembershipSelector[..^1] + options.WorkerId, "owner", 1, DateTimeOffset.UnixEpoch,

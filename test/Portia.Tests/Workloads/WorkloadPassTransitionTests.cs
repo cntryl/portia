@@ -36,6 +36,33 @@ public sealed class WorkloadPassTransitionTests
             CreateTransition(provider, admission, clock, name, run);
     }
 
+    /// <summary>A handler that fails further along has made progress, so its attempts start again.</summary>
+    [Fact]
+    public async Task ShouldRestartAttemptBudgetGivenFailureAtLaterEvent()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var identity = new CheckpointIdentity("moving", EventStreamPattern.ForPattern("test", "reactors"));
+        var reached = new Queue<ProjectionCheckpoint>([ProjectionCheckpoint.Start, new(new EventCursor("later")),
+            new(new EventCursor("later"))]);
+        var moving = CreateTransition(provider, new WorkerAdmission(1, clock), clock, "moving",
+            _ => ValueTask.FromException<ProjectionPassResult>(new ProcessorFailureException(identity, reached.Dequeue(),
+                ProcessorFailureStage.Handling, error: RequestError.Unavailable("offline"))));
+
+        // Act
+        var first = await moving.StepAsync(false, ct);
+        var later = await moving.StepAsync(false, ct);
+        var terminal = await Record.ExceptionAsync(async () => await moving.StepAsync(false, ct));
+
+        // Assert
+        Assert.Equal(WorkloadPassTransition.Action.Delay, first.Next);
+        Assert.Equal(WorkloadPassTransition.Action.Delay, later.Next);
+        Assert.Equal(2, Assert.IsType<WorkloadFailureException>(terminal).Attempts);
+        Assert.Empty(reached);
+    }
+
     /// <summary>An excess wakeup retains priority for its retry without occupying a waiter.</summary>
     [Fact]
     public async Task ShouldRunColdPassWithinPriorityBurstGivenOverflowingWakeups()
@@ -125,7 +152,7 @@ public sealed class WorkloadPassTransitionTests
         });
         var identity = new WorkloadIdentity(name);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), admission, registration,
-            identity, null, null, null, null);
+            identity, null, null, null);
         return new WorkloadPassTransition(pass, registration, identity, clock, null, null);
     }
 }

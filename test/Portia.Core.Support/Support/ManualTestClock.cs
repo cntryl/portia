@@ -5,7 +5,8 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     A <see cref="TimeProvider" /> whose timers only fire when a test advances it, and which reports
 ///     every delay a component asked it to schedule. A component that reaches past its injected clock
-///     to the system timer is therefore visible here as a delay that never arrives.
+///     to the system timer is therefore visible here as a delay that never arrives. Timers follow
+///     elapsed time, as the system's do, so setting the wall clock back does not delay them.
 /// </summary>
 public sealed class ManualTestClock : TimeProvider
 {
@@ -48,14 +49,21 @@ public sealed class ManualTestClock : TimeProvider
         {
             _now += duration;
             _timestamp += duration.Ticks;
-            ready = [.. _timers.Where(timer => timer.Due <= _now)];
+            ready = [.. _timers.Where(timer => timer.Due <= _timestamp)];
 
             foreach (var timer in ready)
-                timer.Due = timer.Period > TimeSpan.Zero ? _now + timer.Period : DateTimeOffset.MaxValue;
+                timer.Due = timer.Period > TimeSpan.Zero ? _timestamp + timer.Period.Ticks : long.MaxValue;
         }
 
         foreach (var timer in ready)
             timer.Callback(timer.State);
+    }
+
+    /// <summary>Sets the wall clock back, as an operator or time synchronization can. Elapsed time is unaffected.</summary>
+    public void SetBack(TimeSpan step)
+    {
+        lock (_gate)
+            _now -= step;
     }
 
     sealed class ClockTimer(ManualTestClock clock, TimerCallback callback, object? state) : ITimer
@@ -63,7 +71,7 @@ public sealed class ManualTestClock : TimeProvider
         bool _disposed;
         public TimerCallback Callback => callback;
         public object? State => state;
-        public DateTimeOffset Due { get; set; } = DateTimeOffset.MaxValue;
+        public long Due { get; set; } = long.MaxValue;
         public TimeSpan Period { get; private set; }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
@@ -73,7 +81,7 @@ public sealed class ManualTestClock : TimeProvider
                 if (_disposed)
                     return false;
 
-                Due = dueTime < TimeSpan.Zero ? DateTimeOffset.MaxValue : clock._now + dueTime;
+                Due = dueTime < TimeSpan.Zero ? long.MaxValue : clock._timestamp + dueTime.Ticks;
                 Period = period;
 
                 if (dueTime >= TimeSpan.Zero)

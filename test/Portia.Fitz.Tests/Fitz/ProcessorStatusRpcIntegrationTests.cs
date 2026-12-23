@@ -11,11 +11,11 @@ namespace Cntryl.Portia;
 public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
 {
     /// <summary>Projectors and reactors report native progress after their worker releases ownership.</summary>
-    /// <param name="operationalPolicy">Whether the application adds an optional operational scope policy.</param>
+    /// <param name="scopePolicy">Whether the application adds an optional scope policy.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldReportOwnedProgressGivenProjectorAndReactorThroughPublicRpcClient(bool operationalPolicy)
+    public async Task ShouldReportOwnedProgressGivenProjectorAndReactorThroughPublicRpcClient(bool scopePolicy)
     {
         // Arrange
         await using var connection = await broker.CreateClientAsync();
@@ -109,9 +109,9 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal("processing", bootstrap.Value.Execution?.Phase);
         Assert.True(bootstrap.Value.Owner?.HasOwner);
         Assert.Equal(RequestErrorKind.Unauthorized, denied.Error.Kind);
-        Assert.Equal(!operationalPolicy, outsideScope.IsSuccess);
+        Assert.Equal(!scopePolicy, outsideScope.IsSuccess);
 
-        if (operationalPolicy)
+        if (scopePolicy)
             Assert.Equal(RequestErrorKind.Forbidden, Assert.IsType<RequestError>(outsideScope.Error).Kind);
 
         Assert.False(member.IsSuccess);
@@ -134,8 +134,8 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
             _ = services.AddSingleton<IProjectionCheckpointStore>(store);
             _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
 
-            if (operationalPolicy)
-                _ = services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
+            if (scopePolicy)
+                _ = services.AddPortia().AddRequestAuthorizer<ProcessorScopeAuthorizer>(AuthorizationStage.ResourceAccess);
 
             var applicationBuilder = services.AddPortia()
                 .AddFitz(connection, fitz =>
@@ -364,7 +364,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                     Result<ClaimsPrincipal>.Failure(RequestError.Unauthorized("Missing credential.")));
             }
 
-            var actor = TestOperationalAuthorizer.Actor(scope: token == "member" ? "global" : token);
+            var actor = ProcessorScopeAuthorizer.Actor(scope: token == "member" ? "global" : token);
 
             if (token != "member")
                 ((ClaimsIdentity)actor.Identity!).AddClaim(new Claim(ClaimTypes.Role, "platform-operators"));

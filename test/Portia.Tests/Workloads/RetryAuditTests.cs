@@ -5,27 +5,24 @@ public sealed class RetryAuditTests
 {
     /// <summary>Runtime failure decisions log safe provider metadata without the original exception.</summary>
     [Fact]
-    public async Task ShouldLogSafeMetadataGivenHostedOperationalFailure()
+    public async Task ShouldLogSafeMetadataGivenHostedProviderFailure()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var cause = new Cntryl.Cassie.CassieException("private-provider-message", "42P01");
-        var wrapped = new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,
+        var wrapped = new ProcessorFailureException(Identity, ProjectionCheckpoint.Start,
             ProcessorFailureStage.Handling, innerException: cause);
-        var descriptor = new AuditDescriptor(kind: ProcessorKinds.Projector,
-            run: (_, _) => ValueTask.FromException<ProjectionPassResult>(wrapped));
-        var journal = new MemoryOperationalStore();
+        var descriptor = new AuditDescriptor(run: (_, _) => ValueTask.FromException<ProjectionPassResult>(wrapped));
         var logger = new CapturingLogger<PortiaWorkloadService>();
-        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        await using var provider = Provider(new DisposalProbe { Fail = false });
         using var worker = Worker(provider, descriptor, attempts: 1, logger: logger);
 
         // Act
         await worker.StartAsync(ct);
-        var error = await WaitForBlockedAsync(worker, journal, ct);
-        await worker.StopAsync(ct);
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3), ct));
 
         // Assert
-        Assert.Null(error);
+        Assert.IsType<WorkloadFailureException>(error);
         var entry = Assert.Single(logger.Entries, e => e.EventId.Id == 2001);
         Assert.Contains(cause.GetType().FullName!, entry.Message, StringComparison.Ordinal);
         Assert.Contains("42P01", entry.Message, StringComparison.Ordinal);
@@ -36,71 +33,92 @@ public sealed class RetryAuditTests
         });
     }
 
-    /// <summary>Permanent failures stop immediately without operations and durably block with operations.</summary>
+    /// <summary>A permanent failure stops the workload on its first attempt.</summary>
     /// <param name="reactor">Whether the hosted processor is a reactor instead of a projector.</param>
-    /// <param name="operations">Whether durable operations are enabled.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldHonorPermanentFailureGivenHostedProcessorAndOperationsMode(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldHonorPermanentFailureGivenHostedProcessor(bool reactor)
     {
         // Arrange
         var original = Failure(transient: false);
         var descriptor = new AuditDescriptor(kind: reactor ? ProcessorKinds.Reactor : ProcessorKinds.Projector,
             run: (_, _) => ValueTask.FromException<ProjectionPassResult>(original));
-        var journal = operations ? new MemoryOperationalStore() : null;
-        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        await using var provider = Provider(new DisposalProbe { Fail = false });
         using var worker = Worker(provider, descriptor, attempts: 3);
 
         // Act
         await worker.StartAsync(TestContext.Current.CancellationToken);
-        var error = operations
-            ? await WaitForBlockedAsync(worker, journal!, TestContext.Current.CancellationToken)
-            : await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3),
-                TestContext.Current.CancellationToken));
-
-        if (operations)
-            await worker.StopAsync(TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3),
+            TestContext.Current.CancellationToken));
 
         // Assert
         Assert.Equal(1, descriptor.Runs);
+        var terminal = Assert.IsType<WorkloadFailureException>(error);
+        Assert.Equal(1, terminal.Attempts);
+        Assert.Same(original, terminal.InnerException);
+    }
 
-        if (operations)
+    /// <summary>A fatal failure is never retried, even when something retryable wraps it.</summary>
+    /// <param name="wrapped">Whether a retryable exception wraps the fatal one.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldStopWithoutRetryGivenFatalFailure(bool wrapped)
+    {
+        // Arrange
+        var fatal = new InsufficientExecutionStackException("synthetic fatal failure");
+        Exception injected = wrapped ? new IOException("failed pass", fatal) : fatal;
+        var descriptor = new AuditDescriptor(run: (_, _) => ValueTask.FromException<ProjectionPassResult>(injected));
+        await using var provider = Provider(new DisposalProbe { Fail = false });
+        using var worker = Worker(provider, descriptor, attempts: 3);
+
+        // Act
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3),
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(1, descriptor.Runs);
+        Assert.Same(injected, Assert.IsType<WorkloadFailureException>(error).InnerException);
+    }
+
+    /// <summary>Fatal exceptions stay terminal when processor layers wrap them.</summary>
+    /// <param name="kind">The fatal exception to wrap.</param>
+    [Theory]
+    [InlineData("memory")]
+    [InlineData("stack")]
+    [InlineData("program")]
+    [InlineData("access")]
+    public void ShouldClassifyWrappedFatalFailureAsPermanentGivenProcessorFailure(string kind)
+    {
+        // Arrange
+#pragma warning disable CA2201 // Synthetic fatal exceptions exercise classification without runtime exhaustion.
+        Exception fatal = kind switch
         {
-            Assert.Null(error);
-            var state = await journal!.ReadAsync(Target, TestContext.Current.CancellationToken);
-            Assert.NotNull(state!.Block);
-            Assert.Equal(1, state.ConsecutiveFailures);
-            var attempt = Assert.Single(state.Attempts);
-            Assert.False(attempt.IsTransient);
-            Assert.Equal("Validation", attempt.FailureKind);
-            Assert.Equal(OperationalAttemptOutcomes.Failed, attempt.Outcome);
-        }
-        else
-        {
-            var terminal = Assert.IsType<WorkloadFailureException>(error);
-            Assert.Equal(1, terminal.Attempts);
-            Assert.Same(original, terminal.InnerException);
-        }
+            "memory" => new OutOfMemoryException("synthetic memory failure"),
+            "stack" => new InsufficientExecutionStackException(),
+            "program" => new InvalidProgramException(),
+            "access" => new AccessViolationException(),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+#pragma warning restore CA2201
+        var failure = new ProcessorFailureException(Identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Reading, innerException: new InvalidOperationException("processor wrapper", fatal));
+
+        // Act
+        var isTransient = failure.IsTransient;
+
+        // Assert
+        Assert.False(isTransient);
     }
 
     /// <summary>A transient failure enters backoff and the next pass resumes processing.</summary>
     /// <param name="reactor">Whether the hosted processor is a reactor instead of a projector.</param>
-    /// <param name="operations">Whether durable operations are enabled.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldRetryTransientFailureGivenHostedProcessorAndOperationsMode(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRetryTransientFailureGivenHostedProcessor(bool reactor)
     {
         // Arrange
         var original = Failure(transient: true);
@@ -108,104 +126,51 @@ public sealed class RetryAuditTests
             run: (run, _) => run == 1
                 ? ValueTask.FromException<ProjectionPassResult>(original)
                 : ValueTask.FromResult(default(ProjectionPassResult)));
-        var journal = operations ? new MemoryOperationalStore() : null;
-        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        await using var provider = Provider(new DisposalProbe { Fail = false });
         using var worker = Worker(provider, descriptor, attempts: 3);
         await worker.StartAsync(TestContext.Current.CancellationToken);
 
         // Act
-        if (operations)
-        {
-            await WaitAsync(async () =>
-                    descriptor.Runs >= 2 &&
-                    (await journal!.ReadAsync(Target, TestContext.Current.CancellationToken)) is
-                    { ConsecutiveFailures: 0 },
-                TestContext.Current.CancellationToken);
-        }
-        else
-        {
-            await WaitAsync(() => descriptor.Runs >= 2, TestContext.Current.CancellationToken);
-        }
-
+        await WaitAsync(() => descriptor.Runs >= 2, TestContext.Current.CancellationToken);
         await worker.StopAsync(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(descriptor.Runs >= 2);
         Assert.False(worker.ExecuteTask!.IsFaulted);
-
-        if (operations)
-        {
-            var state = await journal!.ReadAsync(Target, TestContext.Current.CancellationToken);
-            Assert.NotNull(state);
-            Assert.Null(state.Block);
-            Assert.Equal(0, state.ConsecutiveFailures);
-            Assert.Single(state.Attempts);
-            Assert.Equal(OperationalAttemptOutcomes.Failed, state.Attempts[0].Outcome);
-        }
     }
 
     /// <summary>Repeated transient failures consume exactly the configured retry budget.</summary>
     /// <param name="reactor">Whether the hosted processor is a reactor instead of a projector.</param>
-    /// <param name="operations">Whether durable operations are enabled.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldExhaustRetryBudgetGivenHostedProcessorAndOperationsMode(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldExhaustRetryBudgetGivenHostedProcessor(bool reactor)
     {
         // Arrange
         var original = Failure(transient: true);
         var descriptor = new AuditDescriptor(kind: reactor ? ProcessorKinds.Reactor : ProcessorKinds.Projector,
             run: (_, _) => ValueTask.FromException<ProjectionPassResult>(original));
-        var journal = operations ? new MemoryOperationalStore() : null;
-        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        await using var provider = Provider(new DisposalProbe { Fail = false });
         using var worker = Worker(provider, descriptor, attempts: 2);
 
         // Act
         await worker.StartAsync(TestContext.Current.CancellationToken);
-        var error = operations
-            ? await WaitForBlockedAsync(worker, journal!, TestContext.Current.CancellationToken)
-            : await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3),
-                TestContext.Current.CancellationToken));
-
-        if (operations)
-            await worker.StopAsync(TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(3),
+            TestContext.Current.CancellationToken));
 
         // Assert
         Assert.Equal(2, descriptor.Runs);
-
-        if (operations)
-        {
-            Assert.Null(error);
-            var state = await journal!.ReadAsync(Target, TestContext.Current.CancellationToken);
-            Assert.NotNull(state!.Block);
-            Assert.Equal(2, state.ConsecutiveFailures);
-            Assert.Equal(2, state.Attempts.Count);
-        }
-        else
-        {
-            var terminal = Assert.IsType<WorkloadFailureException>(error);
-            Assert.Equal(2, terminal.Attempts);
-            Assert.Same(original, terminal.InnerException);
-        }
+        var terminal = Assert.IsType<WorkloadFailureException>(error);
+        Assert.Equal(2, terminal.Attempts);
+        Assert.Same(original, terminal.InnerException);
     }
 
     /// <summary>Requested host cancellation interrupts both processor kinds without becoming a failure.</summary>
     /// <param name="reactor">Whether the hosted processor is a reactor instead of a projector.</param>
-    /// <param name="operations">Whether durable operations are enabled.</param>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ShouldHonorRequestedCancellationGivenHostedProcessorAndOperationsMode(
-        bool reactor,
-        bool operations
-    )
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldHonorRequestedCancellationGivenHostedProcessor(bool reactor)
     {
         // Arrange
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -216,8 +181,7 @@ public sealed class RetryAuditTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
                 return default;
             });
-        var journal = operations ? new MemoryOperationalStore() : null;
-        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        await using var provider = Provider(new DisposalProbe { Fail = false });
         using var worker = Worker(provider, descriptor, attempts: 2);
         await worker.StartAsync(TestContext.Current.CancellationToken);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -229,15 +193,6 @@ public sealed class RetryAuditTests
         Assert.Null(error);
         Assert.Equal(1, descriptor.Runs);
         Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
-
-        if (operations)
-        {
-            var state = await journal!.ReadAsync(Target, TestContext.Current.CancellationToken);
-            Assert.NotNull(state);
-            Assert.Null(state.Block);
-            Assert.Empty(state.Attempts);
-            Assert.Equal(0, state.ConsecutiveFailures);
-        }
     }
 
     /// <summary>Repeated scope cleanup failures exhaust the pass retry budget.</summary>
@@ -289,28 +244,12 @@ public sealed class RetryAuditTests
         Assert.Equal(1, disposal.Count);
     }
 
-    static ServiceProvider Provider(DisposalProbe disposal, MemoryOperationalStore? operations = null)
+    static ServiceProvider Provider(DisposalProbe disposal)
     {
         var services = new ServiceCollection();
         _ = services.AddPortia();
-        // One unprocessed event, so the journal is acquired and the audited pass has work to fail on.
-        var events = new InMemoryEventStore();
-        var id = Uuid.CreateVersion4();
-        events.AppendAsync(new EventStreamAddress("test", "events", id.ToString()), 0,
-            [DomainEventSeed.Attach(new ValueChanged(1), id, 1)]).AsTask().GetAwaiter().GetResult();
-        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
         _ = services.AddScoped(_ => new FailingScopeService(disposal));
-
-        if (operations is not null)
-        {
-            _ = services.AddSingleton(operations);
-            _ = services.AddSingleton<IOperationalStore>(operations);
-            _ = services.AddSingleton<IProjectionCheckpointStore>(operations);
-            _ = services.AddSingleton<IOperationalReactionCheckpointStore>(operations);
-            _ = services.AddSingleton(new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) });
-            _ = services.AddScoped<OperationalExecution>();
-        }
-
         return services.BuildServiceProvider();
     }
 
@@ -329,35 +268,14 @@ public sealed class RetryAuditTests
         });
         return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
             provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()],
-            logger: logger,
-            operationalStore: provider.GetService<IOperationalStore>(),
-            operationalOptions: provider.GetService<OperationalOptions>());
+            logger: logger);
     }
 
-    static OperationalTarget Target { get; } =
-        new("audit", EventStreamPattern.ForPattern("test", "events").ToString(), OperationalScope.Global);
+    static CheckpointIdentity Identity { get; } = new("audit", EventStreamPattern.ForPattern("test", "events"));
 
     static ProcessorFailureException Failure(bool transient) => new(
-        Target.Identity, ProjectionCheckpoint.Start, ProcessorFailureStage.Handling,
+        Identity, ProjectionCheckpoint.Start, ProcessorFailureStage.Handling,
         error: RequestError.Validation("audit failure", transient));
-
-    static async Task<Exception?> WaitForBlockedAsync(
-        PortiaWorkloadService worker,
-        MemoryOperationalStore journal,
-        CancellationToken ct
-    )
-    {
-        while (true)
-        {
-            if (worker.ExecuteTask is { IsCompleted: true })
-                return await Record.ExceptionAsync(() => worker.ExecuteTask);
-
-            if ((await journal.ReadAsync(Target, ct))?.Block is not null)
-                return null;
-
-            await Task.Delay(1, ct);
-        }
-    }
 
     static async Task WaitAsync(Func<bool> ready, CancellationToken ct)
     {
@@ -365,15 +283,6 @@ public sealed class RetryAuditTests
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
 
         while (!ready())
-            await Task.Delay(1, timeout.Token);
-    }
-
-    static async Task WaitAsync(Func<Task<bool>> ready, CancellationToken ct)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-
-        while (!await ready())
             await Task.Delay(1, timeout.Token);
     }
 

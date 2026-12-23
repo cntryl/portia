@@ -48,6 +48,7 @@ public sealed class FleetRedistributionTests
             var original = state.Active.ToDictionary();
             membership.Observer.Set("b", "a");
             await AdvanceReconciliation(clock, options.ReconciliationInterval);
+            await Until(() => state.Active.Count == 4);
             Assert.Equal([Partitions[2], Partitions[3], Partitions[5], Partitions[7]],
                 state.Active.Keys.Order(StringComparer.Ordinal));
 
@@ -57,12 +58,16 @@ public sealed class FleetRedistributionTests
             Assert.Equal(4, state.Disposed.Count);
             membership.Observer.Set("a", "b", "c");
             await AdvanceReconciliation(clock, options.ReconciliationInterval);
-            Assert.False(state.Active.ContainsKey(Partitions[5]));
+            await Until(() => !state.Active.ContainsKey(Partitions[5]));
             membership.Observer.Set("c", "b", "a");
             await AdvanceReconciliation(clock, options.ReconciliationInterval);
             Assert.Equal(8, state.Starts);
             membership.Observer.Set("a");
-            await AdvanceReconciliation(clock, options.ReconciliationInterval);
+
+            // A partition that is still releasing its lease starts again on a later reconciliation.
+            for (var attempt = 0; attempt < 100 && state.Active.Count != 8; attempt++)
+                await AdvanceReconciliation(clock, options.ReconciliationInterval);
+
             await Until(() => state.Active.Count == 8);
             Assert.Equal(13, state.Starts);
         }
@@ -425,7 +430,7 @@ public sealed class FleetRedistributionTests
         }
 
         public IReadOnlyDictionary<string, LeaseListItem> View =>
-            FailView ? throw new IOException("Inventory failed") : _view;
+            FailView ? throw new IOException("Inventory failed") : new Dictionary<string, LeaseListItem>(_view);
 
         public IAsyncEnumerable<LeaseInventoryUpdate> Updates => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

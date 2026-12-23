@@ -31,7 +31,7 @@ public sealed class ConstrainedFleetIntegrationTests
 {
     const string WorkerImage = "mcr.microsoft.com/dotnet/aspnet:11.0";
     const string Realm = "qualification";
-    const string Operations = "kv://qualification/portia/checkpoints";
+    const string Checkpoints = "kv://qualification/portia/checkpoints";
     const int ProcessorCount = 240;
 
     /// <summary>The fleet catches up, keeps its leases under load, and resumes from durable progress after loss.</summary>
@@ -96,7 +96,11 @@ public sealed class ConstrainedFleetIntegrationTests
             var endpoint = new Uri($"ws://{IPEndPoint.Parse((await DockerAsync("port", fitz, "4090/tcp")).Trim())}/ws");
             await using var client = new FitzClient(new ClientConfig(endpoint));
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
-            var journal = new FitzOperationalStore(client.Kv, Operations);
+            var checkpoints = new FitzKvCheckpointStore(client.Kv, Checkpoints);
+            var endpointPort = IPEndPoint.Parse((await DockerAsync("port", cassie, "5432/tcp")).Trim());
+            await using var database = new CassieDataSource($"Host={endpointPort.Address};Port={endpointPort.Port};" +
+                "Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable");
+            using var projections = new CassieProjectionDatabase(database);
             var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(
                 new DomainEventTypeCatalog().Register<ValueChanged>(1, "portia.durability.changed")));
             var aggregate = Uuid.CreateVersion4();
@@ -137,8 +141,7 @@ public sealed class ConstrainedFleetIntegrationTests
             var cursor = await events.GetTailCursorAsync(pattern, ct);
             var initial = await UntilFleetAsync(state => state.Sum(item => item.Ready) >= ProcessorCount &&
                 state.Sum(item => item.Active) == 256 && state.Sum(item => item.IncompleteBootstraps) == 1, startup.Token);
-            var initialWriters = (await journal.ListAsync(OperationalScope.Global, ct))
-                .ToDictionary(item => item.Target, item => item.OwnerSession);
+            var initialLeases = await InventoryAsync();
             var cold = elapsed.Elapsed;
             var beforeBootstrap = ReadAll().Sum(item => item.Bootstraps);
 
@@ -183,17 +186,29 @@ public sealed class ConstrainedFleetIntegrationTests
             var stable = ReadAll();
             var health = await Task.WhenAll(workers.Select(worker => DockerAsync("inspect", "--format",
                 "{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}", worker)));
-            var previous = (await journal.ListAsync(OperationalScope.Global, ct))
-                .ToDictionary(item => item.Target, item => item);
+            var previous = await ProgressAsync(ct);
+            var beforeLoss = await InventoryAsync();
             var handoffStarted = elapsed.Elapsed;
             await DockerAsync("kill", workers[0]);
             await events.AppendAsync(stream, 1, [second], ct);
             var secondCursor = await events.GetTailCursorAsync(pattern, ct);
             var takenOver = await WaitForTakeoverAsync(secondCursor, ct);
-            var changed = takenOver.First(item => item.OwnerSession != previous[item.Target].OwnerSession);
-            var stale = previous[changed.Target];
-            var accepted = await journal.CompareExchangeAsync(stale with { Revision = stale.Revision + 1 },
-                stale.Revision, stale.OwnerSession, ct);
+            var afterLoss = await InventoryAsync();
+            var moved = beforeLoss.Keys.Where(route =>
+                beforeLoss[route].HolderIncarnation != afterLoss[route].HolderIncarnation).ToHashSet(StringComparer.Ordinal);
+            var fleet = new FleetRunOptions { MembershipSelector = "lease://qualification/members/*" };
+            var displaced = previous.Keys.Where(identity => moved.Contains(
+                FitzWorkloadShards.Route(fleet, new WorkloadIdentity(identity.ComponentName)))).ToArray();
+            var movedReactor = displaced.First(identity => identity.ComponentName.StartsWith("reaction", StringComparison.Ordinal));
+            var projection = displaced.First(identity => identity.ComponentName.StartsWith("model", StringComparison.Ordinal));
+            var staleSave = await Record.ExceptionAsync(() => ((IConditionalProjectionCheckpointStore)checkpoints)
+                .SaveAsync(movedReactor, previous[movedReactor], previous[movedReactor], ct).AsTask());
+            await using var probe = new ProjectionProbe(projections, projection.ComponentName);
+            var staleBatch = await Record.ExceptionAsync(async () =>
+            {
+                await using var batch = await probe.BeginAsync(new ProjectionBatchContext(projection, previous[projection]), ct);
+                await batch.CommitAsync(previous[projection], ct);
+            });
             var recovered = elapsed.Elapsed - handoffStarted;
             using var restart = CancellationTokenSource.CreateLinkedTokenSource(ct);
             restart.CancelAfter(TimeSpan.FromSeconds(65));
@@ -222,7 +237,9 @@ public sealed class ConstrainedFleetIntegrationTests
             // Assert
             Assert.InRange(startTimes.Max() - startTimes.Min(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
             Assert.Equal(256, initial.Sum(item => item.Active));
-            Assert.Equal(ProcessorCount, initialWriters.Count);
+            Assert.Equal(ProcessorCount, previous.Count);
+            Assert.Equal(256, initialLeases.Count);
+            Assert.All(initialLeases, lease => Assert.Equal(lease.Value.AcquiredAt, beforeLoss[lease.Key].AcquiredAt));
             Assert.Equal(0, beforeBootstrap);
             Assert.True(pressured.Sum(item => item.SkippedSchedules) > skippedBefore);
             Assert.True(warmed.Sum(item => item.CompletedSchedules) > baseline);
@@ -254,12 +271,12 @@ public sealed class ConstrainedFleetIntegrationTests
             Assert.Equal(initial.Sum(item => item.Grants), stable.Sum(item => item.Grants));
             Assert.Equal(ProcessorCount, stable.Sum(item => item.ReadyStarts));
             Assert.All(health, status => Assert.Equal("true false 0", status.Trim()));
-            Assert.All(previous, item =>
-            {
-                Assert.Equal(cursor.Value, item.Value.Checkpoint);
-                Assert.Equal(initialWriters[item.Key], item.Value.OwnerSession);
-            });
-            Assert.False(accepted);
+            Assert.All(previous.Values, progress => Assert.Equal(cursor, progress.Cursor));
+            Assert.True(moved.SetEquals(lostShards));
+            Assert.IsType<ProjectionConcurrencyException>(staleSave);
+            Assert.IsType<ProjectionConcurrencyException>(staleBatch);
+            Assert.Equal(secondCursor, (await checkpoints.LoadAsync(movedReactor, ct)).Cursor);
+            Assert.Equal(secondCursor, (await probe.LoadCheckpointAsync(projection, ct)).Cursor);
             Assert.Equal(expectedEffects.Count, effects.Count);
             Assert.All(effects, effect =>
             {
@@ -269,19 +286,35 @@ public sealed class ConstrainedFleetIntegrationTests
             Assert.Empty(expectedEffects);
             Assert.Single(bootstraps);
             Assert.Equal(ProcessorCount, takenOver.Count);
-            Assert.All(takenOver, item =>
-            {
-                Assert.Equal(secondCursor.Value, item.Checkpoint);
-                var ownerMoved = lostShards.Contains(FitzWorkloadShards.Route(settings, new WorkloadIdentity(item.Target.Processor)));
-                Assert.Equal(ownerMoved, item.OwnerSession != previous[item.Target].OwnerSession);
-            });
+            Assert.All(takenOver.Values, progress => Assert.Equal(secondCursor, progress.Cursor));
             Assert.All(projected, value => Assert.Equal(18, value));
 
             async Task<Dictionary<string, LeaseListItem>> InventoryAsync() =>
                 (await client.Lease.ListAsync("lease://qualification/members-shards/*", limit: 300, ct: ct))
                 .Items.ToDictionary(item => item.Route, StringComparer.Ordinal);
 
-            async Task<IReadOnlyList<OperationalProcessorState>> WaitForTakeoverAsync(
+            async Task<Dictionary<CheckpointIdentity, ProjectionCheckpoint>> ProgressAsync(CancellationToken token)
+            {
+                var state = new Dictionary<CheckpointIdentity, ProjectionCheckpoint>();
+
+                for (var index = 0; index < 160; index++)
+                {
+                    var identity = new CheckpointIdentity("reaction" + index.ToString(CultureInfo.InvariantCulture), pattern);
+                    state.Add(identity, await checkpoints.LoadAsync(identity, token));
+                }
+
+                for (var index = 0; index < 80; index++)
+                {
+                    var model = "model" + index.ToString(CultureInfo.InvariantCulture);
+                    var identity = CheckpointIdentity.ForVersion(model, pattern, 1);
+                    await using var store = new ProjectionProbe(projections, model);
+                    state.Add(identity, await store.LoadCheckpointAsync(identity, token));
+                }
+
+                return state;
+            }
+
+            async Task<Dictionary<CheckpointIdentity, ProjectionCheckpoint>> WaitForTakeoverAsync(
                 EventCursor expected,
                 CancellationToken token
             )
@@ -291,10 +324,10 @@ public sealed class ConstrainedFleetIntegrationTests
 
                 while (true)
                 {
-                    var state = await journal.ListAsync(OperationalScope.Global, handoff.Token);
+                    var state = await ProgressAsync(handoff.Token);
 
                     if (ReadAll().Skip(1).Sum(item => item.Active) == 256 && state.Count == ProcessorCount &&
-                        state.All(item => item.Checkpoint == expected.Value))
+                        state.Values.All(progress => progress.Cursor == expected))
                     {
                         return state;
                     }
@@ -386,3 +419,5 @@ public sealed class ConstrainedFleetIntegrationTests
     }
 
 }
+
+sealed class ProjectionProbe(CassieProjectionDatabase database, string name) : CassieProjectionStore(database, name);

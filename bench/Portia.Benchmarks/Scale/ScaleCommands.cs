@@ -92,7 +92,7 @@ sealed class ScaleCommandReactor<TSlot>(
             }
 
             return Result.Success;
-        }, false, (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
+        }, false, typeof(ScaleBenchmarkEvent));
 
     async ValueTask<Result> SettleAsync(IReactorContext context, Guid probe, CancellationToken ct)
     {

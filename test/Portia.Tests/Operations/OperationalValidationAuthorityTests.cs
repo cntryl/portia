@@ -160,21 +160,16 @@ public sealed partial class OperationalValidationAuthorityTests
         var snapshot = new ProjectionSnapshot<int>(1, identity, new ProjectionCheckpoint(stock.NextCursor),
             DomainEventPosition.FromRecord(stock));
         var observer = new ProjectionFreshnessObserver(events);
-        var journal = new MemoryOperationalStore();
-        var target = new OperationalTarget("reservations", "stream://authority/orders/*", OperationalScope.Global);
-        var session = new OperationalSession(journal, new OperationalOptions(),
-            TimeProvider.System);
-        await session.AcquireAsync(target, "reactor", new OperationalProcessingSettings(512, 4096, 3, 1, 1),
-            ProjectionCheckpoint.Start, ct);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
         var writer = new RecordingDecisionWriter(repository);
-        using var services = CreateApplication(events, journal, writer);
+        using var services = CreateApplication(events, checkpoints, writer);
         using var scope = services.CreateScope();
         var reactor = ResolveReactor(scope.ServiceProvider);
-        reactor.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
+        reactor.BindWorkload(new WorkloadIdentity("reservations"), "reservations");
         using var replayServices = CreateApplication(events, new InMemoryProjectionCheckpointStore());
         using var replayScope = replayServices.CreateScope();
         var replay = ResolveReactor(replayScope.ServiceProvider);
-        replay.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
+        replay.BindWorkload(new WorkloadIdentity("reservations"), "reservations");
 
         // Act
         var advisory = (await observer.ObserveAsync<int>(snapshot, ct)).Value;
@@ -185,7 +180,7 @@ public sealed partial class OperationalValidationAuthorityTests
         var competing = await repository.HydrateAsync(new StockUnit(inventoryId), ct);
         var competingOutcome = competing.Reserve(competingId);
         await repository.SaveAsync(competing, principal, ct);
-        var checkpoint = await new ReactorRunner(events).RunAsync(session, reactor, ProjectionCheckpoint.Start, ct: ct);
+        var checkpoint = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct);
         var resolved = (await repository.HydrateAsync(new Order(orderId), ct)).State;
         _ = await new ReactorRunner(events).RunAsync(replay, ProjectionCheckpoint.Start, ct: ct);
 
@@ -197,8 +192,7 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.True(competingOutcome.IsSuccess);
         Assert.True(competingOutcome.Value.Accepted);
         Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
-        Assert.Null(session.State.Block);
-        Assert.All(session.State.Attempts, a => Assert.Equal("committed", a.Outcome));
+        Assert.Equal(checkpoint, await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct));
         Assert.Equal(OrderState.Rejected, resolved);
         Assert.Collection(writer.Decisions,
             attempt => Assert.IsAssignableFrom<IRequestContext<ReserveInventory>>(attempt),
@@ -216,6 +210,7 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Equal(competingId, Assert.Single(decisions.OfType<ReservationAccepted>()).Reservation);
         var triggerId = Assert.Single(outcomes.OfType<OrderPlaced>()).Metadata.EventId;
         Assert.Equal(2, decisions.Count);
+        Assert.Equal(2, outcomes.Count);
         Assert.All(writer.Decisions, context =>
         {
             var request = Assert.IsAssignableFrom<IRequestContext>(context);

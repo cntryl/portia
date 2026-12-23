@@ -219,70 +219,29 @@ public sealed class ProcessorBatchTelemetryTests
         Assert.Equal(ProjectionRunOptions.Default.MaxBatchSize, batch.GetTagItem("portia.processor.batch.configured_limit"));
     }
 
-    /// <summary>A journaled batch also reports how long its durable attempt took to start.</summary>
-    /// <param name="runner">The processor-runner kind.</param>
-    [Theory]
-    [InlineData("projector")]
-    [InlineData("reactor")]
-    public async Task ShouldReportJournalStartGivenJournaledBatch(string runner)
-    {
-        // Arrange
-        using var listener = Listen(out var activities);
-        await AppendAsync(2);
-        var journal = new InMemoryOperationalStore();
-        var session = await AcquireAsync(journal, runner);
-
-        // Act
-        await RunJournaledAsync(runner, session, journal, Succeed);
-
-        // Assert
-        var batch = Assert.Single(Batches(activities));
-        Assert.NotNull(batch.GetTagItem("portia.processor.journal_start.duration"));
-        Assert.Equal("success", batch.GetTagItem("portia.outcome"));
-    }
-
-    /// <summary>A batch that fails on one event is followed by a span for each event retried alone.</summary>
+    /// <summary>A batch that fails part way ends in error, and the retry's batch starts at the failed event.</summary>
     [Fact]
-    public async Task ShouldTraceEachIsolatedEventGivenFailureInsideJournaledBatch()
+    public async Task ShouldTraceRetryFromFailedEventGivenFailureInsideBatch()
     {
         // Arrange
         using var listener = Listen(out var activities);
         await AppendAsync(3);
-        var journal = new InMemoryOperationalStore();
-        var session = await AcquireAsync(journal, "reactor");
+        var checkpoints = new InMemoryProjectionCheckpointStore();
         var handled = 0;
-        ValueTask<Result> FailSecondOnce() => ValueTask.FromResult(++handled == 2
-            ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success);
-        await RunJournaledAsync("reactor", session, journal, FailSecondOnce);
+        var reactor = Reactor(() => ValueTask.FromResult(++handled == 2
+            ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success), checkpoints);
+        var runner = new ReactorRunner(_events);
+        var ct = TestContext.Current.CancellationToken;
 
         // Act
-        await RunJournaledAsync("reactor", session, journal, FailSecondOnce);
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var saved = await checkpoints.LoadAsync(new CheckpointIdentity("described-reactor", Source), ct);
+        _ = await runner.RunAsync(reactor, saved, ct: ct);
 
         // Assert
-        Assert.Equal([(3, 512, "fault"), (1, 1, "success"), (1, 1, "success"), (1, 1, "success")],
-            Batches(activities).Select(batch => ((int)batch.GetTagItem("portia.processor.event.count")!,
-                (int)batch.GetTagItem("portia.processor.batch.limit")!, (string)batch.GetTagItem("portia.outcome")!)));
-    }
-
-    /// <summary>A projector batch whose journal confirmation fails ends in error although its rows committed.</summary>
-    [Fact]
-    public async Task ShouldEndInErrorGivenCommittedRowsAndRefusedConfirmation()
-    {
-        // Arrange
-        using var listener = Listen(out var activities);
-        await AppendAsync(1);
-        var session = await AcquireAsync(new RefusingConfirmationStore(), "projector");
-
-        // Act
-        var error = await Record.ExceptionAsync(() =>
-            RunJournaledAsync("projector", session, new InMemoryOperationalStore(), Succeed));
-
-        // Assert
-        Assert.Equal(ProcessorFailureStage.Committing, Assert.IsType<ProcessorFailureException>(error).Stage);
-        var batch = Assert.Single(Batches(activities));
-        Assert.Equal("fault", batch.GetTagItem("portia.outcome"));
-        Assert.Equal(ActivityStatusCode.Error, batch.Status);
-        Assert.NotNull(batch.GetTagItem("portia.processor.commit.duration"));
+        Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal([(3, "fault"), (2, "success")], Batches(activities).Select(batch =>
+            ((int)batch.GetTagItem("portia.processor.event.count")!, (string)batch.GetTagItem("portia.outcome")!)));
     }
 
     static ActivityListener Listen(out ConcurrentQueue<Activity> activities)
@@ -333,33 +292,6 @@ public sealed class ProcessorBatchTelemetryTests
                 checkpoint, options ?? ProjectionRunOptions.Default, ct);
     }
 
-    static async Task<OperationalSession> AcquireAsync(IOperationalStore journal, string runner)
-    {
-        var session = new OperationalSession(journal, new OperationalOptions(), TimeProvider.System);
-        await session.AcquireAsync(new OperationalTarget($"described-{runner}", Source.ToString(), OperationalScope.Global),
-            runner == "projector" ? ProcessorKinds.Projector : ProcessorKinds.Reactor,
-            new OperationalProcessingSettings(512, 4096, 2, 1, 1), ProjectionCheckpoint.Start,
-            TestContext.Current.CancellationToken);
-        return session;
-    }
-
-    // One hosted pass from the journal's own progress.
-    async Task RunJournaledAsync(
-        string runner,
-        OperationalSession session,
-        InMemoryOperationalStore checkpoints,
-        Func<ValueTask<Result>> handle
-    )
-    {
-        var ct = TestContext.Current.CancellationToken;
-        session.BeginPass();
-        Assert.True(await session.PrepareAsync(ProjectionCheckpoint.Start, ct));
-        _ = runner == "projector"
-            ? await new ProjectorRunner(_events).RunAsync(session, Projector(handle), ProjectionCheckpoint.Start, ct: ct)
-            : await new ReactorRunner(_events).RunAsync(session, Reactor(handle, checkpoints), ProjectionCheckpoint.Start, ct: ct);
-        await session.PassSucceededAsync(ct);
-    }
-
     static Projector Projector(Func<ValueTask<Result>> handle) =>
         TestProcessors.Projector(new DescribedProjector(handle), new RecordingProjectionTarget(), Source, "described-projector");
 
@@ -374,27 +306,6 @@ public sealed class ProcessorBatchTelemetryTests
     internal sealed class DescribedReactor(Func<ValueTask<Result>> handle) : IReactorHandler<ValueChanged>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct) => handle();
-    }
-
-    // Accepts every write except the one that confirms a committed batch.
-    sealed class RefusingConfirmationStore : IOperationalStore
-    {
-        readonly InMemoryOperationalStore _inner = new();
-
-        public ValueTask<OperationalProcessorState?> ReadAsync(OperationalTarget target, CancellationToken ct = default) =>
-            _inner.ReadAsync(target, ct);
-
-        public ValueTask<IReadOnlyList<OperationalProcessorState>> ListAsync(OperationalScope scope, CancellationToken ct = default) =>
-            _inner.ListAsync(scope, ct);
-
-        public ValueTask<bool> CompareExchangeAsync(
-            OperationalProcessorState replacement,
-            long expectedRevision,
-            Guid expectedOwner,
-            CancellationToken ct = default
-        ) => replacement.Attempts.Any(attempt => attempt.Outcome == OperationalAttemptOutcomes.Committed)
-            ? throw OperationalJournalSizeException.Refused()
-            : _inner.CompareExchangeAsync(replacement, expectedRevision, expectedOwner, ct);
     }
 
     internal sealed class Reacted

@@ -424,6 +424,63 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal(committed, await first.LoadAsync(identity, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>A successor saves progress after its predecessor abandons an open transaction and loses its lease.</summary>
+    /// <param name="disconnect">Whether the predecessor's connection also closes.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldSaveSuccessorCheckpointGivenPredecessorAbandonedTransactionAtLeaseExpiry(bool disconnect)
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(50));
+        var ct = deadline.Token;
+        await using var predecessorClient = await _broker.CreateClientAsync();
+        await using var successorClient = await _broker.CreateClientAsync();
+        var realm = "checkpoint-expiry-" + Uuid.CreateVersion4();
+        var route = $"kv://{realm}/portia/checkpoints";
+        var shard = $"lease://{realm}/shards/0";
+        var identity = new CheckpointIdentity("reactor", EventStreamPattern.ForPattern(realm, "events"));
+        var predecessor = new FitzKvCheckpointStore(predecessorClient.Kv, route, KvDurability.Sync);
+        IConditionalProjectionCheckpointStore successor =
+            new FitzKvCheckpointStore(successorClient.Kv, route, KvDurability.Sync);
+        var started = new ProjectionCheckpoint(new EventCursor("1"));
+        var advanced = new ProjectionCheckpoint(new EventCursor("2"));
+        await predecessor.SaveAsync(identity, started, ct);
+        await using var expiring = await predecessorClient.Lease.AcquireAsync(shard, TimeSpan.FromSeconds(2), TimeSpan.Zero, ct);
+        await using var abandoned = await predecessorClient.Kv.BeginAsync(
+            FitzKvCheckpoints.WorkloadRoute(route, identity), ct: ct);
+
+        // Act
+        await using var owned = await successorClient.Lease.AcquireAsync(shard, TimeSpan.FromSeconds(40),
+            TimeSpan.FromSeconds(6), ct);
+        var blocked = await Record.ExceptionAsync(() => successor.SaveAsync(identity, started, advanced, ct).AsTask());
+
+        if (disconnect)
+            await predecessorClient.CloseAsync(ct);
+
+        using var handoff = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        handoff.CancelAfter(new FleetRunOptions { MembershipSelector = $"lease://{realm}/members/*" }.PartitionStopTimeout);
+
+        while (await Record.ExceptionAsync(() => successor.SaveAsync(identity, started, advanced, handoff.Token).AsTask()) is { } error)
+        {
+            Assert.IsType<ProjectionConcurrencyException>(error);
+            await Task.Delay(TimeSpan.FromMilliseconds(250), handoff.Token);
+        }
+
+        IConditionalProjectionCheckpointStore stale = disconnect
+            ? new FitzKvCheckpointStore(successorClient.Kv, route, KvDurability.Sync)
+            : predecessor;
+        var refused = await Record.ExceptionAsync(() =>
+            stale.SaveAsync(identity, started, new ProjectionCheckpoint(new EventCursor("9")), ct).AsTask());
+        var committed = await ((IProjectionCheckpointStore)successor).LoadAsync(identity, ct);
+
+        // Assert
+        Assert.IsType<ProjectionConcurrencyException>(blocked);
+        Assert.IsType<ProjectionConcurrencyException>(refused);
+        Assert.Equal(advanced, committed);
+    }
+
     static async Task<Exception?> CaptureAsync(Func<Task> action)
     {
         try
@@ -607,8 +664,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var options = new ProjectionRunOptions { MaxBatchSize = 2, MaxEventsPerPass = 2 };
 
         // Act
-        var first = await runner.ExecutePassAsync(null, reactor, ProjectionCheckpoint.Start, options, ct: ct);
-        var last = await runner.ExecutePassAsync(null, reactor, first.Checkpoint, options, ct: ct);
+        var first = await runner.ExecutePassAsync(reactor, ProjectionCheckpoint.Start, options, ct: ct);
+        var last = await runner.ExecutePassAsync(reactor, first.Checkpoint, options, ct: ct);
 
         // Assert
         Assert.True(first.ContinueImmediately);
@@ -1403,7 +1460,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
                 return new FitzWorkloadCoordinatorWorker(
                     client,
                     connection,
-                    new FitzWorkloadCoordinator(connection, configuration, null, null));
+                    new FitzWorkloadCoordinator(client.Lease, configuration.Fleet!, null, null));
             }
             catch
             {
@@ -1416,15 +1473,33 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
     sealed class FitzWorkloadCoordinatorWorker(
         FitzClient client,
         FitzApplicationConnection connection,
-        IWorkloadCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
+        FitzWorkloadCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
     {
-        public IWorkloadCoordinator Coordinator { get; } = coordinator;
+        public IWorkloadCoordinator Coordinator { get; } = new Shards(coordinator);
 
         public async ValueTask DisposeAsync()
         {
             await connection.DisposeAsync();
             await client.DisposeAsync();
         }
+    }
+
+    // The suite drives a partition coordinator through its partitions, never through one callback per workload.
+    sealed class Shards(FitzWorkloadCoordinator coordinator) : IWorkloadCoordinator, IWorkloadPartitionCoordinator
+    {
+        public TimeSpan ReconciliationInterval => coordinator.ReconciliationInterval;
+
+        public Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        ) => throw new NotSupportedException("Fitz coordinates partitions.");
+
+        public Task RunPartitionsAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
+            CancellationToken ct = default
+        ) => coordinator.RunPartitionsAsync(workloads, run, ct);
     }
 
     sealed class FitzKvProjectionProbe(FitzBrokerFixture broker) : IProjectionStoreConformanceProbe

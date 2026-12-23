@@ -542,12 +542,12 @@ public sealed class WorkloadCoordinatorConformanceTests
 
         public Task RunPartitionsAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
-            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            Func<Func<WorkloadPartition>, WorkloadOwnership, Task> run,
             CancellationToken ct = default
         ) => fixture.RunAsync(workloads, (key, ownership) =>
         {
             var partition = new WorkloadPartition([key], candidate => candidate == key);
-            return run(() => partition, ownership);
+            return run(() => partition, new WorkloadOwnership(ownership));
         }, ct);
     }
 

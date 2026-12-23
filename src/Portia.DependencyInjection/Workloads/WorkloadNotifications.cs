@@ -17,7 +17,8 @@ sealed class WorkloadNotifications(
 )
 {
     (CancellationTokenSource Lifetime, Task<IDomainEventSubscription?> Task)? _pending;
-    DateTimeOffset _retryAt = DateTimeOffset.MinValue;
+    readonly long _started = clock.GetTimestamp();
+    TimeSpan _retryAt;
     int _failures;
 
     internal IDomainEventSubscription? Subscription { get; private set; }
@@ -67,7 +68,7 @@ sealed class WorkloadNotifications(
 
         if (_pending is null)
         {
-            if (clock.GetUtcNow() < _retryAt)
+            if (clock.GetElapsedTime(_started) < _retryAt)
                 return;
 
             ownership.ThrowIfCancellationRequested();
@@ -91,7 +92,7 @@ sealed class WorkloadNotifications(
         else
         {
             _failures = Math.Min(_failures, 30) + 1;
-            _retryAt = clock.GetUtcNow() + registration.GetFailureDelay(_failures);
+            _retryAt = clock.GetElapsedTime(_started) + registration.GetFailureDelay(_failures);
         }
     }
 

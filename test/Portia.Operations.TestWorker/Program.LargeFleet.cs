@@ -12,12 +12,24 @@ namespace Cntryl.Portia;
 // Isolated process hosted by LargeApplicationFleetIntegrationTests.
 static partial class Program
 {
-    static async Task RunLargeFleetAsync(string worker)
+    static async Task RunLargeFleetAsync(string worker, int projections, int reactors)
     {
+        var domains = new long[8];
+        long saves = 0;
+        var settings = new ClientConfig(new Uri("ws://fitz:4090/ws"))
+        {
+            TransportFactory = config => new RecordingTransport(TransportResolver.Resolve(config with { TransportFactory = null }),
+                operation =>
+                {
+                    _ = Interlocked.Increment(ref domains[Math.Min(operation / 100, domains.Length - 1)]);
+
+                    // The only KV writer in this fixture is the reactor checkpoint store.
+                    if (operation == 101)
+                        _ = Interlocked.Increment(ref saves);
+                })
+        };
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddFilter("Cntryl.Portia", LogLevel.Warning);
-        builder.Configuration["PORTIA_SYSTEM_ADMIN_ROLE"] = "qualification-operators";
-        builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
         builder.Services.AddSingleton<IDomainEventSerializer>(new JsonDomainEventSerializer(new DomainEventTypeCatalog()
             .Register<Changed>(1, "portia.durability.changed"), [], DurabilityJsonContext.Default.Options));
         builder.Services.AddScoped(provider => new LargeProjectionStore(
@@ -26,16 +38,18 @@ static partial class Program
         builder.Services.AddScoped<ILargeProjection>(provider => provider.GetRequiredService<LargeProjectionStore>());
         _ = builder.Services.AddPortia()
             .AddCassie("Host=cassie;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable")
-            .AddFitz(new ClientConfig(new Uri("ws://fitz:4090/ws")), fitz => fitz.UseFleet(new FleetRunOptions
+            .AddFitz(settings, fitz => fitz.UseFleet(new FleetRunOptions
             {
                 MembershipSelector = "lease://qualification/members/*",
                 WorkerId = worker
-            }).UseOperations(Route))
+            }).UseKvCheckpoints(Route))
             .AddLargeRequestCatalog()
-            .AddLargeProcessors(typeof(Changed))
+            .AddLargeProcessors(typeof(Changed), projections, reactors)
             .AddWorkers();
         using var host = builder.Build();
         await host.RunAsync();
+        Console.WriteLine($"Traffic worker={worker} kv={domains[1]} queue={domains[2]} rpc={domains[3]} " +
+            $"lease={domains[4]} notice={domains[5]} stream={domains[6]} checkpointRequests={saves}");
     }
 
     internal sealed class LargeProjectionStore(CassieProjectionDatabase database, string model)

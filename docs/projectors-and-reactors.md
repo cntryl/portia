@@ -159,9 +159,11 @@ resume record. A query that depends on a particular resource can verify its own 
 as the Accounts balance query does.
 
 Return `Result.Success` only after the handler's work succeeds. Return a failed `Result` with
-`RequestError.IsTransient = true` when retrying may succeed. A permanent result faults the hosted
-worker immediately. Transient results and unclassified exceptions use the workload's bounded
-exponential backoff, capped by `MaximumFailureDelay`, and fault at `FailureAttemptLimit`.
+`RequestError.IsTransient = true` when retrying may succeed. A permanent result stops the hosted
+workload immediately. Transient results and unclassified exceptions use the workload's bounded
+exponential backoff, capped by `MaximumFailureDelay`, and stop it at `FailureAttemptLimit`.
+A Fitz fleet suspends the stopped workload and keeps its peers running. A single-process worker
+faults. [When a processor fails](operations.md#when-a-processor-fails)
 Database exceptions use the provider's `IsTransient` classification. Invalid arguments, disposed
 objects, and unsupported operations stop immediately. Other unexpected exceptions receive bounded
 retries rather than an unlimited retry loop.
@@ -189,7 +191,7 @@ using the diagnostic alone. Hosted workers perform that reload automatically.
 
 Hosted failures produce structured logs with the component, stage, attempt, retry or stop decision,
 and planned delay, alongside the existing worker-failure telemetry. A terminal
-`WorkloadFailureException` retains the pass diagnostic and faults the worker; no event is skipped.
+`WorkloadFailureException` retains the pass diagnostic; no event is skipped.
 
 ## Operator inspection of a projector or reactor
 
@@ -207,7 +209,7 @@ var result = await status.GetAsync("AccountProjector", tenant, actorToken, ct);
 For status during worker outages, enable `fitz.AddProcessorStatusReader()` on a separately hosted
 operator service. Register the same workloads, checkpoint repositories, and Fitz application or
 fleet on that service. The reader runs without `AddWorkers()`. The client first tries the owning
-worker for live evidence. The owner response budget covers the four two-second probes and allows
+worker for live evidence. The owner response budget covers the three two-second probes and allows
 another second to return partial evidence. If the owner route is unavailable, backpressured, or
 exceeds that budget, the client tries the independent reader within the caller's deadline.
 Authentication and authorization failures remain ordinary request results.
@@ -217,33 +219,28 @@ or fleet configuration. Requests pass through the ordinary RPC identity and auth
 Set `PORTIA_SYSTEM_ADMIN_ROLE` to the application role required for inspection. Portia reads the
 configuration key or environment variable and requires that role on an authenticated identity,
 honoring the identity's role claim type. A role on an unauthenticated identity grants no access.
-Missing or blank role configuration denies access. No custom authorizer is required. If the
-application already registers an `IOperationalAuthorizer`, that policy must also permit
-`OperationalAccess.Read` in the requested scope.
-These checks apply to both RPC and local request-bus calls. Durable operations do not have to be
-enabled to inspect progress.
+Missing or blank role configuration denies access. No custom authorizer is required. To restrict
+operators further, register an `IRequestAuthorizer<GetProcessorStatus>`.
+[Operator access](operations.md#operator-access)
+These checks apply to both RPC and local request-bus calls.
 
 `Progress` reports the authoritative committed checkpoint, observed source position, pending
 records, caught-up status, and observation time. Projectors load progress from their native
 repository and reactors load their checkpoint store. If checkpoint loading fails, `Progress` is
 null and `CheckpointError` explains why. `SourceError` reports a failed source probe while retaining
-the committed checkpoint. `FailureError` reports an unavailable journal. Caller cancellation still
-propagates.
+the committed checkpoint. Caller cancellation still propagates.
 
 `Execution` reports the current observed phase, reason, and next action. During retry backoff it
 includes the eligible time and failure count. Processing observed for at least 30 seconds is
-reported as `long_running`. With operations enabled, `Attempt` and `Repair` explain durable
-evidence, including uncertain commit outcomes and an approved resume when required. A journaled
-transient failure remains `retry_wait` with its next eligible time when status is read independently
-of the worker. A permanently failed or exhausted processor remains `blocked` until an approved
-repair is queued. A journaled attempt is historical evidence.
+reported as `long_running`. A suspended processor reports `blocked` with the next action
+`inspect_and_restart_worker`. This is live evidence from the owning worker. An independent reader
+sees progress and ownership, and a restarted worker does not remember earlier failures.
 
 `Owner` reports local execution or an independent Fitz lease observation. A confirmed false value
 produces `owner_unavailable`; a failed probe leaves `HasOwner` null and retains `Owner.Error` while
-`Execution` reports `observation_unavailable` for the `owner` stage. `CheckpointError`,
-`SourceError`, and `FailureError` similarly distinguish unavailable authoritative or advisory
-observations without discarding any checkpoint or repair evidence that was read successfully.
-Confirmed status never advances checkpoints, invokes handlers, or changes repair approval.
+`Execution` reports `observation_unavailable` for the `owner` stage. `CheckpointError` and
+`SourceError` similarly identify an unavailable observation without discarding what was read
+successfully. Reading status never advances checkpoints or invokes handlers.
 
 Counts describe unread source records, including events without a matching handler. Cursors remain
 opaque. An event-store provider can implement `IDomainEventProgressReader` to measure progress;
@@ -474,18 +471,15 @@ Effect names must contain well-formed UTF-16. The helper derives only a key; the
 any deduplication, tracking, and resolution of pending or unknown external effects.
 
 Use the same single-event handler shape for a direct integration call. Generated dispatch
-invokes those handlers in source order. Portia saves progress after all reactions in a batch of
-up to `MaxBatchSize` events succeed. A failed batch can replay earlier effects from that batch with
-the same effect IDs.
-
-With the operations journal, one attempt covers the batch. If a handler fails, Portia records the
-failed batch, then retries its events one at a time. Only the failing event uses the retry limit, and
-only that event is blocked. An unknown commit outcome or a fatal process error still belongs to the
-whole batch, and its repair replays the whole batch. An attempt's trace keeps its first
-`MaxTraceEntries` entries, so a large batch records less detail for each event.
+invokes those handlers in source order. Portia saves progress once for a batch of up to
+`MaxBatchSize` events. If a handler fails or the worker is asked to stop, Portia saves progress up to
+the event that did not finish and continues from there, so events that already succeeded are not
+handled again. A crash, a lost shard lease, or a stop that cannot save in time still replays the batch
+with the same effect IDs.
 
 Implement a batch handler when you need a bounded group of events for bulk I/O. Portia
-dispatches contiguous handler groups in source order.
+dispatches contiguous handler groups in source order. A batch handler succeeds or fails as a whole, so
+its retry replays the whole batch.
 
 ```csharp
 public interface IAccountReactions

@@ -306,6 +306,49 @@ public sealed class ShardDispatchTests
         }
     }
 
+    /// <summary>Setting the wall clock back must not stop a shard from polling or from following its membership.</summary>
+    [Fact]
+    public async Task ShouldKeepPollingAndReconcilingGivenClockSetBack()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var clock = new ManualTestClock();
+        var retained = new WorkloadIdentity("work", new TenantId("retained"));
+        var added = new WorkloadIdentity("work", new TenantId("added"));
+        WorkloadPartition membership = new([retained], key => key == retained);
+        var passes = new SemaphoreSlim(0);
+        var addedRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new ShardDispatch(new PassGate(2), clock, TimeSpan.FromSeconds(1));
+        var run = dispatcher.RunAsync(() => Volatile.Read(ref membership), (identity, _, _) => new((_, _) =>
+        {
+            _ = identity == added ? addedRan.TrySetResult() : passes.Release() >= 0;
+            return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromSeconds(1)));
+        }, static () => ValueTask.CompletedTask), ct);
+        await passes.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        clock.SetBack(TimeSpan.FromMinutes(1));
+        Volatile.Write(ref membership, new WorkloadPartition([retained, added], key => key == retained || key == added));
+        var polled = false;
+        var began = TimeProvider.System.GetTimestamp();
+
+        // Simulated seconds pass much faster than a busy thread pool can start a pass, so give up on real time.
+        while (!(polled && addedRan.Task.IsCompleted) && TimeProvider.System.GetElapsedTime(began) < TimeSpan.FromSeconds(3))
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            polled |= await passes.WaitAsync(TimeSpan.FromMilliseconds(20), ct);
+        }
+
+        var followed = addedRan.Task.IsCompleted;
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(polled);
+        Assert.True(followed);
+    }
+
     /// <summary>Reconciliation cancels active work and waits for cleanup before reassigning its key.</summary>
     [Fact]
     public async Task ShouldCancelAnActivePassGivenTenantRemoval()
@@ -371,6 +414,96 @@ public sealed class ShardDispatchTests
 
                 return ValueTask.CompletedTask;
             });
+    }
+
+    /// <summary>A suspended workload runs again only when its key is assigned again.</summary>
+    [Fact]
+    public async Task ShouldStaySuspendedUntilReassignmentGivenWakeupsAndRescans()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var suspended = new WorkloadIdentity("suspended");
+        var peer = new WorkloadIdentity("peer");
+        var both = Partition(suspended, peer);
+        var membership = both;
+        var wakeups = new Dictionary<WorkloadIdentity, Action>();
+        var assignments = 0;
+        var suspendedRuns = 0;
+        var peerRuns = 0;
+        var ended = 0;
+        var dispatcher = new ShardDispatch(new PassGate(1), TimeProvider.System, TimeSpan.FromMilliseconds(5));
+
+        // Act
+        var run = dispatcher.RunAsync(() => Volatile.Read(ref membership), Create, ct);
+        int whileSuspended;
+
+        try
+        {
+            await WaitUntilAsync(() => Volatile.Read(ref suspendedRuns) == 1 && Volatile.Read(ref peerRuns) >= 1);
+
+            // Each round wakes both keys and publishes a new snapshot, which rescans every key.
+            for (var round = 0; round < 10; round++)
+            {
+                var observed = Volatile.Read(ref peerRuns);
+                wakeups[suspended]();
+                Volatile.Write(ref membership, Partition(suspended, peer));
+                wakeups[peer]();
+                await WaitUntilAsync(() => Volatile.Read(ref peerRuns) > observed);
+            }
+
+            whileSuspended = Volatile.Read(ref suspendedRuns);
+            Volatile.Write(ref membership, Partition(peer));
+            await WaitUntilAsync(() => Volatile.Read(ref ended) == 1);
+            Volatile.Write(ref membership, both);
+            await WaitUntilAsync(() => Volatile.Read(ref suspendedRuns) > whileSuspended);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(1, whileSuspended);
+        Assert.Equal(2, suspendedRuns);
+        Assert.Equal(2, assignments);
+
+        static WorkloadPartition Partition(params WorkloadIdentity[] keys) => new(keys, keys.Contains);
+
+        async Task WaitUntilAsync(Func<bool> condition)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+            while (!condition())
+                await Task.Delay(1, deadline.Token);
+        }
+
+        ShardDispatch.Assignment Create(WorkloadIdentity identity, Action wake, CancellationToken ownership)
+        {
+            wakeups[identity] = wake;
+
+            if (identity == peer)
+            {
+                return new ShardDispatch.Assignment((_, _) =>
+                {
+                    _ = Interlocked.Increment(ref peerRuns);
+                    return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromMinutes(1), WakeOnCommit: true));
+                }, static () => ValueTask.CompletedTask);
+            }
+
+            _ = Interlocked.Increment(ref assignments);
+            return new ShardDispatch.Assignment((_, _) =>
+            {
+                _ = Interlocked.Increment(ref suspendedRuns);
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, () =>
+            {
+                _ = Interlocked.Increment(ref ended);
+                return ValueTask.CompletedTask;
+            });
+        }
     }
 
     /// <summary>A delayed workload releases the dispatcher and resumes with the same assignment.</summary>

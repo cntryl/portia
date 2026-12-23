@@ -135,7 +135,6 @@ Cntryl.Portia.TenantDirectorySnapshot.Cursor.get -> Cntryl.Portia.EventCursor
 Cntryl.Portia.TenantDirectorySnapshot.TenantDirectorySnapshot(Cntryl.Portia.EventCursor cursor, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>! activeTenants) -> void
 Cntryl.Portia.TenantDirectorySnapshots
 static Cntryl.Portia.TenantDirectorySnapshots.Create<TStartEvent, TStopEvent>(Cntryl.Portia.IDomainEventReader! reader, Cntryl.Portia.EventStreamPattern! pattern, System.Func<Cntryl.Portia.DomainEvent!, Cntryl.Portia.TenantId>! getTenantId, Cntryl.Portia.ITenantDirectorySnapshotStore! snapshotStore, System.TimeSpan? pollInterval = null, System.TimeProvider? timeProvider = null, Cntryl.Portia.IDomainEventNotifier? notifier = null) -> Cntryl.Portia.EventSourcedTenantDirectory<TStartEvent!, TStopEvent!>!
-static Cntryl.Portia.PortiaOperations.Create(Microsoft.Extensions.Configuration.IConfiguration? configuration, Cntryl.Portia.IOperationalStore! store, Cntryl.Portia.OperationalOptions! options, Cntryl.Portia.IApplicationTopology! topology, Cntryl.Portia.IOperationalAuthorizer? authorizer = null, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.PortiaOperations!
 Cntryl.Portia.ClaimTenantResolver
 Cntryl.Portia.ClaimTenantResolver.ClaimTenantResolver(string! claimType) -> void
 Cntryl.Portia.ClaimTenantResolver.ResolveAsync(System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantId?>
@@ -163,376 +162,6 @@ Cntryl.Portia.ProcessorFailureException.Error.get -> Cntryl.Portia.RequestError?
 Cntryl.Portia.ProcessorFailureException.IsTransient.get -> bool
 Cntryl.Portia.ProcessorFailureException.CleanupException.get -> System.Exception?
 Cntryl.Portia.ProcessorFailureStage.Loading = 5 -> Cntryl.Portia.ProcessorFailureStage
-Cntryl.Portia.ApplicationTopology
-Cntryl.Portia.ApplicationTopology.<Clone>$() -> Cntryl.Portia.ApplicationTopology!
-Cntryl.Portia.ApplicationTopology.ApplicationTopology(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestTopology!>! Requests, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.ProcessorTopology!>! Processors, string! Coverage) -> void
-Cntryl.Portia.ApplicationTopology.Coverage.get -> string!
-Cntryl.Portia.ApplicationTopology.Coverage.init -> void
-Cntryl.Portia.ApplicationTopology.Deconstruct(out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestTopology!>! Requests, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.ProcessorTopology!>! Processors, out string! Coverage) -> void
-Cntryl.Portia.ApplicationTopology.Equals(Cntryl.Portia.ApplicationTopology? other) -> bool
-Cntryl.Portia.ApplicationTopology.Processors.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.ProcessorTopology!>!
-Cntryl.Portia.ApplicationTopology.Processors.init -> void
-Cntryl.Portia.ApplicationTopology.Requests.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestTopology!>!
-Cntryl.Portia.ApplicationTopology.Requests.init -> void
-Cntryl.Portia.IApplicationTopology
-Cntryl.Portia.IApplicationTopology.Describe() -> Cntryl.Portia.ApplicationTopology!
-Cntryl.Portia.IOperationalAuthorizer
-Cntryl.Portia.IOperationalAuthorizer.AuthorizeAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, Cntryl.Portia.OperationalAccess permission, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-Cntryl.Portia.IOperationalReactionCheckpointStore
-Cntryl.Portia.IOperationalReactionCheckpointStore.CommitAsync(Cntryl.Portia.OperationalProcessorState! replacement, long expectedRevision, System.Guid ownerSession, System.Guid attemptId, string? expectedCheckpoint, string? nextCheckpoint, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-Cntryl.Portia.IOperationalStore
-Cntryl.Portia.IOperationalStore.CompareExchangeAsync(Cntryl.Portia.OperationalProcessorState! replacement, long expectedRevision, System.Guid expectedOwner, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-Cntryl.Portia.IOperationalStore.ListAsync(Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalProcessorState!>!>
-Cntryl.Portia.IOperationalStore.ReadAsync(Cntryl.Portia.OperationalTarget! target, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalProcessorState?>
-Cntryl.Portia.IPortiaOperations
-Cntryl.Portia.IPortiaOperations.DescribeApplicationAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ApplicationTopology!>
-Cntryl.Portia.IPortiaOperations.GetSystemHealthAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalHealth!>
-Cntryl.Portia.IPortiaOperations.InspectProcessorAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalProcessorState?>
-Cntryl.Portia.IPortiaOperations.ListIssuesAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalProcessorState!>!>
-Cntryl.Portia.IPortiaOperations.PreviewRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RepairPlan!>
-Cntryl.Portia.IPortiaOperations.RevokeRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IPortiaOperations.TraceCausalityAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid attemptId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalAttempt!>
-Cntryl.Portia.OperationalAccess
-Cntryl.Portia.OperationalAccess.Approve = 2 -> Cntryl.Portia.OperationalAccess
-Cntryl.Portia.OperationalAccess.Execute = 3 -> Cntryl.Portia.OperationalAccess
-Cntryl.Portia.OperationalAccess.Preview = 1 -> Cntryl.Portia.OperationalAccess
-Cntryl.Portia.OperationalAccess.Read = 0 -> Cntryl.Portia.OperationalAccess
-Cntryl.Portia.OperationalAttempt
-Cntryl.Portia.OperationalAttempt.<Clone>$() -> Cntryl.Portia.OperationalAttempt!
-Cntryl.Portia.OperationalAttempt.CompletedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.OperationalAttempt.CompletedAt.init -> void
-Cntryl.Portia.OperationalAttempt.Coverage.get -> string!
-Cntryl.Portia.OperationalAttempt.Coverage.init -> void
-Cntryl.Portia.OperationalAttempt.Deconstruct(out System.Guid Id, out System.Guid OwnerSession, out System.DateTimeOffset StartedAt, out System.DateTimeOffset? CompletedAt, out string! Outcome, out string? ExpectedCheckpoint, out string? NextCheckpoint, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>! Sources, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalTraceEntry!>! Trace, out string! Coverage, out Cntryl.Portia.ApplicationTopology! Topology, out string? FailureStage, out string? FailureKind, out bool? IsTransient) -> void
-Cntryl.Portia.OperationalAttempt.Equals(Cntryl.Portia.OperationalAttempt? other) -> bool
-Cntryl.Portia.OperationalAttempt.ExpectedCheckpoint.get -> string?
-Cntryl.Portia.OperationalAttempt.ExpectedCheckpoint.init -> void
-Cntryl.Portia.OperationalAttempt.FailureKind.get -> string?
-Cntryl.Portia.OperationalAttempt.FailureKind.init -> void
-Cntryl.Portia.OperationalAttempt.FailureStage.get -> string?
-Cntryl.Portia.OperationalAttempt.FailureStage.init -> void
-Cntryl.Portia.OperationalAttempt.Id.get -> System.Guid
-Cntryl.Portia.OperationalAttempt.Id.init -> void
-Cntryl.Portia.OperationalAttempt.IsTransient.get -> bool?
-Cntryl.Portia.OperationalAttempt.IsTransient.init -> void
-Cntryl.Portia.OperationalAttempt.NextCheckpoint.get -> string?
-Cntryl.Portia.OperationalAttempt.NextCheckpoint.init -> void
-Cntryl.Portia.OperationalAttempt.OperationalAttempt(System.Guid Id, System.Guid OwnerSession, System.DateTimeOffset StartedAt, System.DateTimeOffset? CompletedAt, string! Outcome, string? ExpectedCheckpoint, string? NextCheckpoint, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>! Sources, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalTraceEntry!>! Trace, string! Coverage, Cntryl.Portia.ApplicationTopology! Topology, string? FailureStage = null, string? FailureKind = null, bool? IsTransient = null) -> void
-Cntryl.Portia.OperationalAttempt.Outcome.get -> string!
-Cntryl.Portia.OperationalAttempt.Outcome.init -> void
-Cntryl.Portia.OperationalAttempt.OwnerSession.get -> System.Guid
-Cntryl.Portia.OperationalAttempt.OwnerSession.init -> void
-Cntryl.Portia.OperationalAttempt.Sources.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>!
-Cntryl.Portia.OperationalAttempt.Sources.init -> void
-Cntryl.Portia.OperationalAttempt.StartedAt.get -> System.DateTimeOffset
-Cntryl.Portia.OperationalAttempt.StartedAt.init -> void
-Cntryl.Portia.OperationalAttempt.Topology.get -> Cntryl.Portia.ApplicationTopology!
-Cntryl.Portia.OperationalAttempt.Topology.init -> void
-Cntryl.Portia.OperationalAttempt.Trace.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalTraceEntry!>!
-Cntryl.Portia.OperationalAttempt.Trace.init -> void
-Cntryl.Portia.OperationalBlock
-Cntryl.Portia.OperationalBlock.<Clone>$() -> Cntryl.Portia.OperationalBlock!
-Cntryl.Portia.OperationalBlock.AttemptId.get -> System.Guid
-Cntryl.Portia.OperationalBlock.AttemptId.init -> void
-Cntryl.Portia.OperationalBlock.Deconstruct(out System.Guid AttemptId, out long FailureRevision) -> void
-Cntryl.Portia.OperationalBlock.Equals(Cntryl.Portia.OperationalBlock? other) -> bool
-Cntryl.Portia.OperationalBlock.FailureRevision.get -> long
-Cntryl.Portia.OperationalBlock.FailureRevision.init -> void
-Cntryl.Portia.OperationalBlock.OperationalBlock(System.Guid AttemptId, long FailureRevision) -> void
-Cntryl.Portia.OperationalHealth
-Cntryl.Portia.OperationalHealth.<Clone>$() -> Cntryl.Portia.OperationalHealth!
-Cntryl.Portia.OperationalHealth.Blocked.get -> int
-Cntryl.Portia.OperationalHealth.Blocked.init -> void
-Cntryl.Portia.OperationalHealth.Deconstruct(out int Processors, out int Blocked, out int Running, out System.DateTimeOffset? RetainedSince) -> void
-Cntryl.Portia.OperationalHealth.Equals(Cntryl.Portia.OperationalHealth? other) -> bool
-Cntryl.Portia.OperationalHealth.OperationalHealth(int Processors, int Blocked, int Running, System.DateTimeOffset? RetainedSince) -> void
-Cntryl.Portia.OperationalHealth.Processors.get -> int
-Cntryl.Portia.OperationalHealth.Processors.init -> void
-Cntryl.Portia.OperationalHealth.RetainedSince.get -> System.DateTimeOffset?
-Cntryl.Portia.OperationalHealth.RetainedSince.init -> void
-Cntryl.Portia.OperationalHealth.Running.get -> int
-Cntryl.Portia.OperationalHealth.Running.init -> void
-Cntryl.Portia.OperationalOptions
-Cntryl.Portia.OperationalOptions.CompletedRecordRetention.get -> System.TimeSpan
-Cntryl.Portia.OperationalOptions.CompletedRecordRetention.set -> void
-Cntryl.Portia.OperationalOptions.JournalRetryDelay.get -> System.TimeSpan
-Cntryl.Portia.OperationalOptions.JournalRetryDelay.set -> void
-Cntryl.Portia.OperationalOptions.MaxTraceEntries.get -> int
-Cntryl.Portia.OperationalOptions.MaxTraceEntries.set -> void
-Cntryl.Portia.OperationalOptions.OperationalOptions() -> void
-Cntryl.Portia.OperationalOptions.RepairPlanLifetime.get -> System.TimeSpan
-Cntryl.Portia.OperationalOptions.RepairPlanLifetime.set -> void
-Cntryl.Portia.OperationalProcessingSettings
-Cntryl.Portia.OperationalProcessingSettings.<Clone>$() -> Cntryl.Portia.OperationalProcessingSettings!
-Cntryl.Portia.OperationalProcessingSettings.Deconstruct(out int MaxBatchSize, out int MaxEventsPerPass, out int FailureAttemptLimit, out long PollIntervalTicks, out long MaximumFailureDelayTicks) -> void
-Cntryl.Portia.OperationalProcessingSettings.Equals(Cntryl.Portia.OperationalProcessingSettings? other) -> bool
-Cntryl.Portia.OperationalProcessingSettings.FailureAttemptLimit.get -> int
-Cntryl.Portia.OperationalProcessingSettings.FailureAttemptLimit.init -> void
-Cntryl.Portia.OperationalProcessingSettings.MaxBatchSize.get -> int
-Cntryl.Portia.OperationalProcessingSettings.MaxBatchSize.init -> void
-Cntryl.Portia.OperationalProcessingSettings.MaxEventsPerPass.get -> int
-Cntryl.Portia.OperationalProcessingSettings.MaxEventsPerPass.init -> void
-Cntryl.Portia.OperationalProcessingSettings.MaximumFailureDelayTicks.get -> long
-Cntryl.Portia.OperationalProcessingSettings.MaximumFailureDelayTicks.init -> void
-Cntryl.Portia.OperationalProcessingSettings.OperationalProcessingSettings(int MaxBatchSize, int MaxEventsPerPass, int FailureAttemptLimit, long PollIntervalTicks, long MaximumFailureDelayTicks) -> void
-Cntryl.Portia.OperationalProcessingSettings.PollIntervalTicks.get -> long
-Cntryl.Portia.OperationalProcessingSettings.PollIntervalTicks.init -> void
-Cntryl.Portia.OperationalProcessorState
-Cntryl.Portia.OperationalProcessorState.<Clone>$() -> Cntryl.Portia.OperationalProcessorState!
-Cntryl.Portia.OperationalProcessorState.Approvals.init -> void
-Cntryl.Portia.OperationalProcessorState.Attempts.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalAttempt!>!
-Cntryl.Portia.OperationalProcessorState.Attempts.init -> void
-Cntryl.Portia.OperationalProcessorState.Block.get -> Cntryl.Portia.OperationalBlock?
-Cntryl.Portia.OperationalProcessorState.Block.init -> void
-Cntryl.Portia.OperationalProcessorState.Checkpoint.get -> string?
-Cntryl.Portia.OperationalProcessorState.Checkpoint.init -> void
-Cntryl.Portia.OperationalProcessorState.ConsecutiveFailures.get -> int
-Cntryl.Portia.OperationalProcessorState.ConsecutiveFailures.init -> void
-Cntryl.Portia.OperationalProcessorState.Equals(Cntryl.Portia.OperationalProcessorState? other) -> bool
-Cntryl.Portia.OperationalProcessorState.Kind.get -> string!
-Cntryl.Portia.OperationalProcessorState.Kind.init -> void
-Cntryl.Portia.OperationalProcessorState.OwnerSession.get -> System.Guid
-Cntryl.Portia.OperationalProcessorState.OwnerSession.init -> void
-Cntryl.Portia.OperationalProcessorState.Plans.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairPlan!>!
-Cntryl.Portia.OperationalProcessorState.Plans.init -> void
-Cntryl.Portia.OperationalProcessorState.Repairs.init -> void
-Cntryl.Portia.OperationalProcessorState.RetainedSince.get -> System.DateTimeOffset
-Cntryl.Portia.OperationalProcessorState.RetainedSince.init -> void
-Cntryl.Portia.OperationalProcessorState.Revision.get -> long
-Cntryl.Portia.OperationalProcessorState.Revision.init -> void
-Cntryl.Portia.OperationalProcessorState.Settings.get -> Cntryl.Portia.OperationalProcessingSettings!
-Cntryl.Portia.OperationalProcessorState.Settings.init -> void
-Cntryl.Portia.OperationalProcessorState.Target.get -> Cntryl.Portia.OperationalTarget!
-Cntryl.Portia.OperationalProcessorState.Target.init -> void
-Cntryl.Portia.OperationalScope
-Cntryl.Portia.OperationalScope.<Clone>$() -> Cntryl.Portia.OperationalScope!
-Cntryl.Portia.OperationalScope.Deconstruct(out string? Tenant) -> void
-Cntryl.Portia.OperationalScope.Equals(Cntryl.Portia.OperationalScope? other) -> bool
-Cntryl.Portia.OperationalScope.OperationalScope(string? Tenant) -> void
-Cntryl.Portia.OperationalScope.Tenant.get -> string?
-Cntryl.Portia.OperationalScope.Tenant.init -> void
-Cntryl.Portia.OperationalSource
-Cntryl.Portia.OperationalSource.<Clone>$() -> Cntryl.Portia.OperationalSource!
-Cntryl.Portia.OperationalSource.Deconstruct(out string! Stream, out string! EventId, out ulong ResourceOffset, out string? NextCursor) -> void
-Cntryl.Portia.OperationalSource.Equals(Cntryl.Portia.OperationalSource? other) -> bool
-Cntryl.Portia.OperationalSource.EventId.get -> string!
-Cntryl.Portia.OperationalSource.EventId.init -> void
-Cntryl.Portia.OperationalSource.NextCursor.get -> string?
-Cntryl.Portia.OperationalSource.NextCursor.init -> void
-Cntryl.Portia.OperationalSource.OperationalSource(string! Stream, string! EventId, ulong ResourceOffset, string? NextCursor) -> void
-Cntryl.Portia.OperationalSource.ResourceOffset.get -> ulong
-Cntryl.Portia.OperationalSource.ResourceOffset.init -> void
-Cntryl.Portia.OperationalSource.Stream.get -> string!
-Cntryl.Portia.OperationalSource.Stream.init -> void
-Cntryl.Portia.OperationalTarget
-Cntryl.Portia.OperationalTarget.<Clone>$() -> Cntryl.Portia.OperationalTarget!
-Cntryl.Portia.OperationalTarget.Deconstruct(out string! Processor, out string! Pattern, out Cntryl.Portia.OperationalScope! Scope, out string? RebuildId) -> void
-Cntryl.Portia.OperationalTarget.Equals(Cntryl.Portia.OperationalTarget? other) -> bool
-Cntryl.Portia.OperationalTarget.OperationalTarget(string! Processor, string! Pattern, Cntryl.Portia.OperationalScope! Scope, string? RebuildId = null) -> void
-Cntryl.Portia.OperationalTarget.Pattern.get -> string!
-Cntryl.Portia.OperationalTarget.Pattern.init -> void
-Cntryl.Portia.OperationalTarget.Processor.get -> string!
-Cntryl.Portia.OperationalTarget.Processor.init -> void
-Cntryl.Portia.OperationalTarget.RebuildId.get -> string?
-Cntryl.Portia.OperationalTarget.RebuildId.init -> void
-Cntryl.Portia.OperationalTarget.Scope.get -> Cntryl.Portia.OperationalScope!
-Cntryl.Portia.OperationalTarget.Scope.init -> void
-Cntryl.Portia.OperationalTraceEntry
-Cntryl.Portia.OperationalTraceEntry.<Clone>$() -> Cntryl.Portia.OperationalTraceEntry!
-Cntryl.Portia.OperationalTraceEntry.Component.get -> string!
-Cntryl.Portia.OperationalTraceEntry.Component.init -> void
-Cntryl.Portia.OperationalTraceEntry.Deconstruct(out string! Kind, out string! Component, out string? Identity, out string? ExecutionId, out string! Outcome) -> void
-Cntryl.Portia.OperationalTraceEntry.Equals(Cntryl.Portia.OperationalTraceEntry? other) -> bool
-Cntryl.Portia.OperationalTraceEntry.ExecutionId.get -> string?
-Cntryl.Portia.OperationalTraceEntry.ExecutionId.init -> void
-Cntryl.Portia.OperationalTraceEntry.Identity.get -> string?
-Cntryl.Portia.OperationalTraceEntry.Identity.init -> void
-Cntryl.Portia.OperationalTraceEntry.Kind.get -> string!
-Cntryl.Portia.OperationalTraceEntry.Kind.init -> void
-Cntryl.Portia.OperationalTraceEntry.OperationalTraceEntry(string! Kind, string! Component, string? Identity, string? ExecutionId, string! Outcome) -> void
-Cntryl.Portia.OperationalTraceEntry.Outcome.get -> string!
-Cntryl.Portia.OperationalTraceEntry.Outcome.init -> void
-Cntryl.Portia.PortiaOperations
-Cntryl.Portia.PortiaOperations.DescribeApplicationAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ApplicationTopology!>
-Cntryl.Portia.PortiaOperations.GetSystemHealthAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalHealth!>
-Cntryl.Portia.PortiaOperations.InspectProcessorAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalProcessorState?>
-Cntryl.Portia.PortiaOperations.ListIssuesAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalScope! scope, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalProcessorState!>!>
-Cntryl.Portia.PortiaOperations.PortiaOperations(Cntryl.Portia.IOperationalStore! store, Cntryl.Portia.OperationalOptions! options, Cntryl.Portia.IApplicationTopology! topology, Cntryl.Portia.IOperationalAuthorizer? authorizer = null, System.TimeProvider? timeProvider = null) -> void
-Cntryl.Portia.PortiaOperations.PreviewRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RepairPlan!>
-Cntryl.Portia.PortiaOperations.RevokeRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.PortiaOperations.TraceCausalityAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid attemptId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalAttempt!>
-Cntryl.Portia.ProcessorTopology
-Cntryl.Portia.ProcessorTopology.<Clone>$() -> Cntryl.Portia.ProcessorTopology!
-Cntryl.Portia.ProcessorTopology.Component.get -> string!
-Cntryl.Portia.ProcessorTopology.Component.init -> void
-Cntryl.Portia.ProcessorTopology.Coverage.get -> string!
-Cntryl.Portia.ProcessorTopology.Coverage.init -> void
-Cntryl.Portia.ProcessorTopology.Deconstruct(out string! Name, out string! Component, out string! Kind, out string! Scope, out System.Collections.Generic.IReadOnlyList<string!>! Subscriptions, out string! Coverage) -> void
-Cntryl.Portia.ProcessorTopology.Equals(Cntryl.Portia.ProcessorTopology? other) -> bool
-Cntryl.Portia.ProcessorTopology.Kind.get -> string!
-Cntryl.Portia.ProcessorTopology.Kind.init -> void
-Cntryl.Portia.ProcessorTopology.Name.get -> string!
-Cntryl.Portia.ProcessorTopology.Name.init -> void
-Cntryl.Portia.ProcessorTopology.ProcessorTopology(string! Name, string! Component, string! Kind, string! Scope, System.Collections.Generic.IReadOnlyList<string!>! Subscriptions, string! Coverage) -> void
-Cntryl.Portia.ProcessorTopology.Scope.get -> string!
-Cntryl.Portia.ProcessorTopology.Scope.init -> void
-Cntryl.Portia.ProcessorTopology.Subscriptions.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Cntryl.Portia.ProcessorTopology.Subscriptions.init -> void
-Cntryl.Portia.RepairPlan
-Cntryl.Portia.RepairPlan.<Clone>$() -> Cntryl.Portia.RepairPlan!
-Cntryl.Portia.RepairPlan.Action.get -> string!
-Cntryl.Portia.RepairPlan.Action.init -> void
-Cntryl.Portia.RepairPlan.Deconstruct(out System.Guid Id, out Cntryl.Portia.OperationalTarget! Target, out System.Guid OwnerSession, out System.Guid FailedAttemptId, out long FailureRevision, out string! Action, out string? ExpectedCheckpoint, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>! Sources, out Cntryl.Portia.OperationalProcessingSettings! Settings, out System.DateTimeOffset ExpiresAt) -> void
-Cntryl.Portia.RepairPlan.Equals(Cntryl.Portia.RepairPlan? other) -> bool
-Cntryl.Portia.RepairPlan.ExpectedCheckpoint.get -> string?
-Cntryl.Portia.RepairPlan.ExpectedCheckpoint.init -> void
-Cntryl.Portia.RepairPlan.ExpiresAt.get -> System.DateTimeOffset
-Cntryl.Portia.RepairPlan.ExpiresAt.init -> void
-Cntryl.Portia.RepairPlan.FailedAttemptId.get -> System.Guid
-Cntryl.Portia.RepairPlan.FailedAttemptId.init -> void
-Cntryl.Portia.RepairPlan.FailureRevision.get -> long
-Cntryl.Portia.RepairPlan.FailureRevision.init -> void
-Cntryl.Portia.RepairPlan.Id.get -> System.Guid
-Cntryl.Portia.RepairPlan.Id.init -> void
-Cntryl.Portia.RepairPlan.OwnerSession.get -> System.Guid
-Cntryl.Portia.RepairPlan.OwnerSession.init -> void
-Cntryl.Portia.RepairPlan.RepairPlan(System.Guid Id, Cntryl.Portia.OperationalTarget! Target, System.Guid OwnerSession, System.Guid FailedAttemptId, long FailureRevision, string! Action, string? ExpectedCheckpoint, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>! Sources, Cntryl.Portia.OperationalProcessingSettings! Settings, System.DateTimeOffset ExpiresAt) -> void
-Cntryl.Portia.RepairPlan.Settings.get -> Cntryl.Portia.OperationalProcessingSettings!
-Cntryl.Portia.RepairPlan.Settings.init -> void
-Cntryl.Portia.RepairPlan.Sources.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalSource!>!
-Cntryl.Portia.RepairPlan.Sources.init -> void
-Cntryl.Portia.RepairPlan.Target.get -> Cntryl.Portia.OperationalTarget!
-Cntryl.Portia.RepairPlan.Target.init -> void
-Cntryl.Portia.RequestTopology
-Cntryl.Portia.RequestTopology.<Clone>$() -> Cntryl.Portia.RequestTopology!
-Cntryl.Portia.RequestTopology.Deconstruct(out string! Request, out string! Handler) -> void
-Cntryl.Portia.RequestTopology.Equals(Cntryl.Portia.RequestTopology? other) -> bool
-Cntryl.Portia.RequestTopology.Handler.get -> string!
-Cntryl.Portia.RequestTopology.Handler.init -> void
-Cntryl.Portia.RequestTopology.Request.get -> string!
-Cntryl.Portia.RequestTopology.Request.init -> void
-Cntryl.Portia.RequestTopology.RequestTopology(string! Request, string! Handler) -> void
-override Cntryl.Portia.ApplicationTopology.Equals(object? obj) -> bool
-override Cntryl.Portia.ApplicationTopology.GetHashCode() -> int
-override Cntryl.Portia.ApplicationTopology.ToString() -> string!
-override Cntryl.Portia.OperationalAttempt.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalAttempt.GetHashCode() -> int
-override Cntryl.Portia.OperationalAttempt.ToString() -> string!
-override Cntryl.Portia.OperationalBlock.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalBlock.GetHashCode() -> int
-override Cntryl.Portia.OperationalBlock.ToString() -> string!
-override Cntryl.Portia.OperationalHealth.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalHealth.GetHashCode() -> int
-override Cntryl.Portia.OperationalHealth.ToString() -> string!
-override Cntryl.Portia.OperationalProcessingSettings.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalProcessingSettings.GetHashCode() -> int
-override Cntryl.Portia.OperationalProcessingSettings.ToString() -> string!
-override Cntryl.Portia.OperationalProcessorState.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalProcessorState.GetHashCode() -> int
-override Cntryl.Portia.OperationalProcessorState.ToString() -> string!
-override Cntryl.Portia.OperationalScope.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalScope.GetHashCode() -> int
-override Cntryl.Portia.OperationalScope.ToString() -> string!
-override Cntryl.Portia.OperationalSource.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalSource.GetHashCode() -> int
-override Cntryl.Portia.OperationalSource.ToString() -> string!
-override Cntryl.Portia.OperationalTarget.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalTarget.GetHashCode() -> int
-override Cntryl.Portia.OperationalTarget.ToString() -> string!
-override Cntryl.Portia.OperationalTraceEntry.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalTraceEntry.GetHashCode() -> int
-override Cntryl.Portia.OperationalTraceEntry.ToString() -> string!
-override Cntryl.Portia.ProcessorTopology.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorTopology.GetHashCode() -> int
-override Cntryl.Portia.ProcessorTopology.ToString() -> string!
-override Cntryl.Portia.RepairPlan.Equals(object? obj) -> bool
-override Cntryl.Portia.RepairPlan.GetHashCode() -> int
-override Cntryl.Portia.RepairPlan.ToString() -> string!
-override Cntryl.Portia.RequestTopology.Equals(object? obj) -> bool
-override Cntryl.Portia.RequestTopology.GetHashCode() -> int
-override Cntryl.Portia.RequestTopology.ToString() -> string!
-static Cntryl.Portia.ApplicationTopology.operator !=(Cntryl.Portia.ApplicationTopology? left, Cntryl.Portia.ApplicationTopology? right) -> bool
-static Cntryl.Portia.ApplicationTopology.operator ==(Cntryl.Portia.ApplicationTopology? left, Cntryl.Portia.ApplicationTopology? right) -> bool
-static Cntryl.Portia.OperationalAttempt.operator !=(Cntryl.Portia.OperationalAttempt? left, Cntryl.Portia.OperationalAttempt? right) -> bool
-static Cntryl.Portia.OperationalAttempt.operator ==(Cntryl.Portia.OperationalAttempt? left, Cntryl.Portia.OperationalAttempt? right) -> bool
-static Cntryl.Portia.OperationalBlock.operator !=(Cntryl.Portia.OperationalBlock? left, Cntryl.Portia.OperationalBlock? right) -> bool
-static Cntryl.Portia.OperationalBlock.operator ==(Cntryl.Portia.OperationalBlock? left, Cntryl.Portia.OperationalBlock? right) -> bool
-static Cntryl.Portia.OperationalHealth.operator !=(Cntryl.Portia.OperationalHealth? left, Cntryl.Portia.OperationalHealth? right) -> bool
-static Cntryl.Portia.OperationalHealth.operator ==(Cntryl.Portia.OperationalHealth? left, Cntryl.Portia.OperationalHealth? right) -> bool
-static Cntryl.Portia.OperationalProcessingSettings.operator !=(Cntryl.Portia.OperationalProcessingSettings? left, Cntryl.Portia.OperationalProcessingSettings? right) -> bool
-static Cntryl.Portia.OperationalProcessingSettings.operator ==(Cntryl.Portia.OperationalProcessingSettings? left, Cntryl.Portia.OperationalProcessingSettings? right) -> bool
-static Cntryl.Portia.OperationalProcessorState.operator !=(Cntryl.Portia.OperationalProcessorState? left, Cntryl.Portia.OperationalProcessorState? right) -> bool
-static Cntryl.Portia.OperationalProcessorState.operator ==(Cntryl.Portia.OperationalProcessorState? left, Cntryl.Portia.OperationalProcessorState? right) -> bool
-static Cntryl.Portia.OperationalScope.ForTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.OperationalScope!
-static Cntryl.Portia.OperationalScope.Global.get -> Cntryl.Portia.OperationalScope!
-static Cntryl.Portia.OperationalScope.operator !=(Cntryl.Portia.OperationalScope? left, Cntryl.Portia.OperationalScope? right) -> bool
-static Cntryl.Portia.OperationalScope.operator ==(Cntryl.Portia.OperationalScope? left, Cntryl.Portia.OperationalScope? right) -> bool
-static Cntryl.Portia.OperationalSource.operator !=(Cntryl.Portia.OperationalSource? left, Cntryl.Portia.OperationalSource? right) -> bool
-static Cntryl.Portia.OperationalSource.operator ==(Cntryl.Portia.OperationalSource? left, Cntryl.Portia.OperationalSource? right) -> bool
-static Cntryl.Portia.OperationalTarget.operator !=(Cntryl.Portia.OperationalTarget? left, Cntryl.Portia.OperationalTarget? right) -> bool
-static Cntryl.Portia.OperationalTarget.operator ==(Cntryl.Portia.OperationalTarget? left, Cntryl.Portia.OperationalTarget? right) -> bool
-static Cntryl.Portia.OperationalTraceEntry.operator !=(Cntryl.Portia.OperationalTraceEntry? left, Cntryl.Portia.OperationalTraceEntry? right) -> bool
-static Cntryl.Portia.OperationalTraceEntry.operator ==(Cntryl.Portia.OperationalTraceEntry? left, Cntryl.Portia.OperationalTraceEntry? right) -> bool
-static Cntryl.Portia.ProcessorTopology.operator !=(Cntryl.Portia.ProcessorTopology? left, Cntryl.Portia.ProcessorTopology? right) -> bool
-static Cntryl.Portia.ProcessorTopology.operator ==(Cntryl.Portia.ProcessorTopology? left, Cntryl.Portia.ProcessorTopology? right) -> bool
-static Cntryl.Portia.RepairPlan.operator !=(Cntryl.Portia.RepairPlan? left, Cntryl.Portia.RepairPlan? right) -> bool
-static Cntryl.Portia.RepairPlan.operator ==(Cntryl.Portia.RepairPlan? left, Cntryl.Portia.RepairPlan? right) -> bool
-static Cntryl.Portia.RequestTopology.operator !=(Cntryl.Portia.RequestTopology? left, Cntryl.Portia.RequestTopology? right) -> bool
-static Cntryl.Portia.RequestTopology.operator ==(Cntryl.Portia.RequestTopology? left, Cntryl.Portia.RequestTopology? right) -> bool
-Cntryl.Portia.OperationalProcessorState.Deconstruct(out Cntryl.Portia.OperationalTarget! Target, out string! Kind, out System.Guid OwnerSession, out long Revision, out string? Checkpoint, out Cntryl.Portia.OperationalProcessingSettings! Settings, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalAttempt!>! Attempts, out Cntryl.Portia.OperationalBlock? Block, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairPlan!>! Plans, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairApproval!>! Approvals, out System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalRepair!>! Repairs, out int ConsecutiveFailures, out System.DateTimeOffset RetainedSince) -> void
-Cntryl.Portia.OperationalProcessorState.Approvals.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairApproval!>!
-Cntryl.Portia.OperationalProcessorState.Repairs.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalRepair!>!
-Cntryl.Portia.RepairApproval.PlanId.get -> System.Guid
-Cntryl.Portia.RepairApproval.PlanId.init -> void
-Cntryl.Portia.RepairApproval.Actor.get -> Cntryl.Portia.ActorAttribution!
-Cntryl.Portia.RepairApproval.Actor.init -> void
-Cntryl.Portia.RepairApproval.ApprovedAt.get -> System.DateTimeOffset
-Cntryl.Portia.RepairApproval.ApprovedAt.init -> void
-Cntryl.Portia.RepairApproval.ExpiresAt.get -> System.DateTimeOffset
-Cntryl.Portia.RepairApproval.ExpiresAt.init -> void
-Cntryl.Portia.RepairApproval.Revoked.get -> bool
-Cntryl.Portia.RepairApproval.Revoked.init -> void
-Cntryl.Portia.RepairApproval
-override Cntryl.Portia.RepairApproval.ToString() -> string!
-static Cntryl.Portia.RepairApproval.operator !=(Cntryl.Portia.RepairApproval? left, Cntryl.Portia.RepairApproval? right) -> bool
-static Cntryl.Portia.RepairApproval.operator ==(Cntryl.Portia.RepairApproval? left, Cntryl.Portia.RepairApproval? right) -> bool
-override Cntryl.Portia.RepairApproval.GetHashCode() -> int
-override Cntryl.Portia.RepairApproval.Equals(object? obj) -> bool
-Cntryl.Portia.RepairApproval.Equals(Cntryl.Portia.RepairApproval? other) -> bool
-Cntryl.Portia.RepairApproval.<Clone>$() -> Cntryl.Portia.RepairApproval!
-Cntryl.Portia.RepairApproval.Deconstruct(out System.Guid PlanId, out Cntryl.Portia.ActorAttribution! Actor, out System.DateTimeOffset ApprovedAt, out System.DateTimeOffset ExpiresAt, out bool Revoked) -> void
-Cntryl.Portia.OperationalRepair.Id.get -> System.Guid
-Cntryl.Portia.OperationalRepair.Id.init -> void
-Cntryl.Portia.OperationalRepair.PlanId.get -> System.Guid
-Cntryl.Portia.OperationalRepair.PlanId.init -> void
-Cntryl.Portia.OperationalRepair.Status.get -> string!
-Cntryl.Portia.OperationalRepair.RequestedAt.get -> System.DateTimeOffset
-Cntryl.Portia.OperationalRepair.RequestedBy.get -> Cntryl.Portia.ActorAttribution!
-Cntryl.Portia.OperationalRepair.Status.init -> void
-Cntryl.Portia.OperationalRepair
-Cntryl.Portia.OperationalRepair.RequestedAt.init -> void
-Cntryl.Portia.OperationalRepair.RequestedBy.init -> void
-override Cntryl.Portia.OperationalRepair.ToString() -> string!
-static Cntryl.Portia.OperationalRepair.operator !=(Cntryl.Portia.OperationalRepair? left, Cntryl.Portia.OperationalRepair? right) -> bool
-Cntryl.Portia.OperationalRepair.AttemptId.get -> System.Guid?
-static Cntryl.Portia.OperationalRepair.operator ==(Cntryl.Portia.OperationalRepair? left, Cntryl.Portia.OperationalRepair? right) -> bool
-override Cntryl.Portia.OperationalRepair.GetHashCode() -> int
-Cntryl.Portia.OperationalRepair.AttemptId.init -> void
-override Cntryl.Portia.OperationalRepair.Equals(object? obj) -> bool
-Cntryl.Portia.OperationalRepair.Equals(Cntryl.Portia.OperationalRepair? other) -> bool
-Cntryl.Portia.OperationalRepair.<Clone>$() -> Cntryl.Portia.OperationalRepair!
-Cntryl.Portia.OperationalRepair.Checkpoint.get -> string?
-Cntryl.Portia.OperationalRepair.Checkpoint.init -> void
-Cntryl.Portia.OperationalRepair.Deconstruct(out System.Guid Id, out System.Guid PlanId, out Cntryl.Portia.ActorAttribution! RequestedBy, out string! Status, out System.DateTimeOffset RequestedAt, out System.Guid? AttemptId, out string? Checkpoint) -> void
-Cntryl.Portia.IPortiaOperations.ApproveRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RepairApproval!>
-Cntryl.Portia.IPortiaOperations.ExecuteRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalRepair!>
-Cntryl.Portia.IPortiaOperations.VerifyRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalRepair!>
-Cntryl.Portia.RepairApproval.RepairApproval(System.Guid PlanId, Cntryl.Portia.ActorAttribution! Actor, System.DateTimeOffset ApprovedAt, System.DateTimeOffset ExpiresAt, bool Revoked = false) -> void
-Cntryl.Portia.OperationalRepair.OperationalRepair(System.Guid Id, System.Guid PlanId, Cntryl.Portia.ActorAttribution! RequestedBy, string! Status, System.DateTimeOffset RequestedAt, System.Guid? AttemptId = null, string? Checkpoint = null) -> void
-Cntryl.Portia.OperationalProcessorState.OperationalProcessorState(Cntryl.Portia.OperationalTarget! Target, string! Kind, System.Guid OwnerSession, long Revision, string? Checkpoint, Cntryl.Portia.OperationalProcessingSettings! Settings, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalAttempt!>! Attempts, Cntryl.Portia.OperationalBlock? Block, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairPlan!>! Plans, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RepairApproval!>! Approvals, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.OperationalRepair!>! Repairs, int ConsecutiveFailures, System.DateTimeOffset RetainedSince) -> void
-Cntryl.Portia.PortiaOperations.ApproveRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RepairApproval!>
-Cntryl.Portia.PortiaOperations.ExecuteRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalRepair!>
-Cntryl.Portia.PortiaOperations.VerifyRepairAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.OperationalTarget! target, System.Guid planId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.OperationalRepair!>
 Cntryl.Portia.GetProcessorStatus
 Cntryl.Portia.GetProcessorStatus.<Clone>$() -> Cntryl.Portia.GetProcessorStatus!
 Cntryl.Portia.GetProcessorStatus.Deconstruct(out string! Processor, out string? Tenant) -> void
@@ -549,8 +178,6 @@ Cntryl.Portia.IProcessorStatusRpcRegistrar.RegisterAsync(Cntryl.Portia.WorkloadI
 Cntryl.Portia.ProcessorStatus
 Cntryl.Portia.ProcessorStatus.<Clone>$() -> Cntryl.Portia.ProcessorStatus!
 Cntryl.Portia.ProcessorStatus.Equals(Cntryl.Portia.ProcessorStatus? other) -> bool
-Cntryl.Portia.ProcessorStatus.Failure.get -> Cntryl.Portia.ProcessorStatusFailure?
-Cntryl.Portia.ProcessorStatus.Failure.init -> void
 Cntryl.Portia.ProcessorStatus.Kind.get -> string!
 Cntryl.Portia.ProcessorStatus.Kind.init -> void
 Cntryl.Portia.ProcessorStatus.Pattern.get -> string!
@@ -563,86 +190,25 @@ Cntryl.Portia.ProcessorStatus.RebuildId.get -> string?
 Cntryl.Portia.ProcessorStatus.RebuildId.init -> void
 Cntryl.Portia.ProcessorStatus.Tenant.get -> string?
 Cntryl.Portia.ProcessorStatus.Tenant.init -> void
-Cntryl.Portia.ProcessorStatusFailure
-Cntryl.Portia.ProcessorStatusFailure.<Clone>$() -> Cntryl.Portia.ProcessorStatusFailure!
-Cntryl.Portia.ProcessorStatusFailure.ConsecutiveFailures.get -> int
-Cntryl.Portia.ProcessorStatusFailure.ConsecutiveFailures.init -> void
-Cntryl.Portia.ProcessorStatusFailure.Deconstruct(out string? Stage, out string? Kind, out bool? IsTransient, out int ConsecutiveFailures, out bool IsBlocked, out System.DateTimeOffset? FailedAt) -> void
-Cntryl.Portia.ProcessorStatusFailure.Equals(Cntryl.Portia.ProcessorStatusFailure? other) -> bool
-Cntryl.Portia.ProcessorStatusFailure.FailedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.ProcessorStatusFailure.FailedAt.init -> void
-Cntryl.Portia.ProcessorStatusFailure.IsBlocked.get -> bool
-Cntryl.Portia.ProcessorStatusFailure.IsBlocked.init -> void
-Cntryl.Portia.ProcessorStatusFailure.IsTransient.get -> bool?
-Cntryl.Portia.ProcessorStatusFailure.IsTransient.init -> void
-Cntryl.Portia.ProcessorStatusFailure.Kind.get -> string?
-Cntryl.Portia.ProcessorStatusFailure.Kind.init -> void
-Cntryl.Portia.ProcessorStatusFailure.ProcessorStatusFailure(string? Stage, string? Kind, bool? IsTransient, int ConsecutiveFailures, bool IsBlocked, System.DateTimeOffset? FailedAt) -> void
-Cntryl.Portia.ProcessorStatusFailure.Stage.get -> string?
-Cntryl.Portia.ProcessorStatusFailure.Stage.init -> void
 override Cntryl.Portia.GetProcessorStatus.Equals(object? obj) -> bool
 override Cntryl.Portia.GetProcessorStatus.GetHashCode() -> int
 override Cntryl.Portia.GetProcessorStatus.ToString() -> string!
 override Cntryl.Portia.ProcessorStatus.Equals(object? obj) -> bool
 override Cntryl.Portia.ProcessorStatus.GetHashCode() -> int
 override Cntryl.Portia.ProcessorStatus.ToString() -> string!
-override Cntryl.Portia.ProcessorStatusFailure.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorStatusFailure.GetHashCode() -> int
-override Cntryl.Portia.ProcessorStatusFailure.ToString() -> string!
 static Cntryl.Portia.GetProcessorStatus.operator !=(Cntryl.Portia.GetProcessorStatus? left, Cntryl.Portia.GetProcessorStatus? right) -> bool
 static Cntryl.Portia.GetProcessorStatus.operator ==(Cntryl.Portia.GetProcessorStatus? left, Cntryl.Portia.GetProcessorStatus? right) -> bool
 static Cntryl.Portia.ProcessorStatus.operator !=(Cntryl.Portia.ProcessorStatus? left, Cntryl.Portia.ProcessorStatus? right) -> bool
 static Cntryl.Portia.ProcessorStatus.operator ==(Cntryl.Portia.ProcessorStatus? left, Cntryl.Portia.ProcessorStatus? right) -> bool
-static Cntryl.Portia.ProcessorStatusFailure.operator !=(Cntryl.Portia.ProcessorStatusFailure? left, Cntryl.Portia.ProcessorStatusFailure? right) -> bool
-static Cntryl.Portia.ProcessorStatusFailure.operator ==(Cntryl.Portia.ProcessorStatusFailure? left, Cntryl.Portia.ProcessorStatusFailure? right) -> bool
 Cntryl.Portia.ProcessorStatus.SourceError.get -> string?
 Cntryl.Portia.ProcessorStatus.SourceError.init -> void
-Cntryl.Portia.ProcessorStatus.Deconstruct(out string! Processor, out string! Kind, out string? Tenant, out string! Pattern, out string? RebuildId, out Cntryl.Portia.EventStreamProgress? Progress, out Cntryl.Portia.ProcessorStatusFailure? Failure, out string? SourceError, out string? FailureError) -> void
-Cntryl.Portia.ProcessorStatus.FailureError.get -> string?
-Cntryl.Portia.ProcessorStatus.FailureError.init -> void
-Cntryl.Portia.ProcessorStatus.ProcessorStatus(string! Processor, string! Kind, string? Tenant, string! Pattern, string? RebuildId, Cntryl.Portia.EventStreamProgress? Progress, Cntryl.Portia.ProcessorStatusFailure? Failure, string? SourceError = null, string? FailureError = null) -> void
-Cntryl.Portia.OperationalAttemptOutcomes
-const Cntryl.Portia.OperationalAttemptOutcomes.Running = "running" -> string!
-const Cntryl.Portia.OperationalAttemptOutcomes.Failed = "failed" -> string!
-const Cntryl.Portia.OperationalAttemptOutcomes.Interrupted = "interrupted" -> string!
-const Cntryl.Portia.OperationalAttemptOutcomes.Indeterminate = "indeterminate" -> string!
-const Cntryl.Portia.OperationalAttemptOutcomes.Committed = "committed" -> string!
-const Cntryl.Portia.OperationalAttemptOutcomes.CommittedCleanupFailed = "committed_cleanup_failed" -> string!
-Cntryl.Portia.OperationalRepairStatuses
-const Cntryl.Portia.OperationalRepairStatuses.Queued = "queued" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Running = "running" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Invalidated = "invalidated" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Indeterminate = "indeterminate" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Committed = "committed" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Failed = "failed" -> string!
-Cntryl.Portia.RepairActions
-const Cntryl.Portia.RepairActions.Resume = "resume" -> string!
-const Cntryl.Portia.RepairActions.Retry = "retry" -> string!
+Cntryl.Portia.ProcessorStatus.Deconstruct(out string! Processor, out string! Kind, out string? Tenant, out string! Pattern, out string? RebuildId, out Cntryl.Portia.EventStreamProgress? Progress, out string? SourceError) -> void
+Cntryl.Portia.ProcessorStatus.ProcessorStatus(string! Processor, string! Kind, string? Tenant, string! Pattern, string? RebuildId, Cntryl.Portia.EventStreamProgress? Progress, string? SourceError = null) -> void
 Cntryl.Portia.ProcessorKinds
 const Cntryl.Portia.ProcessorKinds.Projector = "projector" -> string!
 const Cntryl.Portia.ProcessorKinds.Reactor = "reactor" -> string!
-const Cntryl.Portia.OperationalRepairStatuses.Resumed = "resumed" -> string!
 Cntryl.Portia.RequestHandlerRegistration.StaticPermission.get -> string?
 Cntryl.Portia.RequestHandlerRegistration.StaticPermission.init -> void
-Cntryl.Portia.ProcessorAttemptStatus
-Cntryl.Portia.ProcessorAttemptStatus.<Clone>$() -> Cntryl.Portia.ProcessorAttemptStatus!
-Cntryl.Portia.ProcessorAttemptStatus.CompletedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.ProcessorAttemptStatus.CompletedAt.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.Deconstruct(out System.Guid Id, out System.Guid OwnerSession, out string! Outcome, out System.DateTimeOffset StartedAt, out System.DateTimeOffset? CompletedAt, out string? ExpectedCheckpoint, out string? NextCheckpoint) -> void
-Cntryl.Portia.ProcessorAttemptStatus.Equals(Cntryl.Portia.ProcessorAttemptStatus? other) -> bool
-Cntryl.Portia.ProcessorAttemptStatus.ExpectedCheckpoint.get -> string?
-Cntryl.Portia.ProcessorAttemptStatus.ExpectedCheckpoint.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.Id.get -> System.Guid
-Cntryl.Portia.ProcessorAttemptStatus.Id.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.NextCheckpoint.get -> string?
-Cntryl.Portia.ProcessorAttemptStatus.NextCheckpoint.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.Outcome.get -> string!
-Cntryl.Portia.ProcessorAttemptStatus.Outcome.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.OwnerSession.get -> System.Guid
-Cntryl.Portia.ProcessorAttemptStatus.OwnerSession.init -> void
-Cntryl.Portia.ProcessorAttemptStatus.ProcessorAttemptStatus(System.Guid Id, System.Guid OwnerSession, string! Outcome, System.DateTimeOffset StartedAt, System.DateTimeOffset? CompletedAt, string? ExpectedCheckpoint, string? NextCheckpoint) -> void
-Cntryl.Portia.ProcessorAttemptStatus.StartedAt.get -> System.DateTimeOffset
-Cntryl.Portia.ProcessorAttemptStatus.StartedAt.init -> void
 Cntryl.Portia.ProcessorExecutionStatus
 Cntryl.Portia.ProcessorExecutionStatus.<Clone>$() -> Cntryl.Portia.ProcessorExecutionStatus!
 Cntryl.Portia.ProcessorExecutionStatus.AttemptLimit.get -> int
@@ -677,51 +243,24 @@ Cntryl.Portia.ProcessorOwnerStatus.HasOwner.init -> void
 Cntryl.Portia.ProcessorOwnerStatus.ObservedAt.get -> System.DateTimeOffset
 Cntryl.Portia.ProcessorOwnerStatus.ObservedAt.init -> void
 Cntryl.Portia.ProcessorOwnerStatus.ProcessorOwnerStatus(bool? HasOwner, System.DateTimeOffset ObservedAt, string! Evidence, string? Error = null) -> void
-Cntryl.Portia.ProcessorRepairStatus
-Cntryl.Portia.ProcessorRepairStatus.<Clone>$() -> Cntryl.Portia.ProcessorRepairStatus!
-Cntryl.Portia.ProcessorRepairStatus.Action.get -> string?
-Cntryl.Portia.ProcessorRepairStatus.Action.init -> void
-Cntryl.Portia.ProcessorRepairStatus.Deconstruct(out System.Guid? Id, out string? Action, out string! Status) -> void
-Cntryl.Portia.ProcessorRepairStatus.Equals(Cntryl.Portia.ProcessorRepairStatus? other) -> bool
-Cntryl.Portia.ProcessorRepairStatus.Id.get -> System.Guid?
-Cntryl.Portia.ProcessorRepairStatus.Id.init -> void
-Cntryl.Portia.ProcessorRepairStatus.ProcessorRepairStatus(System.Guid? Id, string? Action, string! Status) -> void
-Cntryl.Portia.ProcessorRepairStatus.Status.get -> string!
-Cntryl.Portia.ProcessorRepairStatus.Status.init -> void
-Cntryl.Portia.ProcessorStatus.Attempt.get -> Cntryl.Portia.ProcessorAttemptStatus?
-Cntryl.Portia.ProcessorStatus.Attempt.init -> void
 Cntryl.Portia.ProcessorStatus.CheckpointError.get -> string?
 Cntryl.Portia.ProcessorStatus.CheckpointError.init -> void
 Cntryl.Portia.ProcessorStatus.CheckpointObservedAt.get -> System.DateTimeOffset?
 Cntryl.Portia.ProcessorStatus.CheckpointObservedAt.init -> void
 Cntryl.Portia.ProcessorStatus.Execution.get -> Cntryl.Portia.ProcessorExecutionStatus?
 Cntryl.Portia.ProcessorStatus.Execution.init -> void
-Cntryl.Portia.ProcessorStatus.JournalObservedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.ProcessorStatus.JournalObservedAt.init -> void
 Cntryl.Portia.ProcessorStatus.Owner.get -> Cntryl.Portia.ProcessorOwnerStatus?
 Cntryl.Portia.ProcessorStatus.Owner.init -> void
-Cntryl.Portia.ProcessorStatus.Repair.get -> Cntryl.Portia.ProcessorRepairStatus?
-Cntryl.Portia.ProcessorStatus.Repair.init -> void
-override Cntryl.Portia.ProcessorAttemptStatus.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorAttemptStatus.GetHashCode() -> int
-override Cntryl.Portia.ProcessorAttemptStatus.ToString() -> string!
 override Cntryl.Portia.ProcessorExecutionStatus.Equals(object? obj) -> bool
 override Cntryl.Portia.ProcessorExecutionStatus.GetHashCode() -> int
 override Cntryl.Portia.ProcessorExecutionStatus.ToString() -> string!
 override Cntryl.Portia.ProcessorOwnerStatus.Equals(object? obj) -> bool
 override Cntryl.Portia.ProcessorOwnerStatus.GetHashCode() -> int
 override Cntryl.Portia.ProcessorOwnerStatus.ToString() -> string!
-override Cntryl.Portia.ProcessorRepairStatus.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorRepairStatus.GetHashCode() -> int
-override Cntryl.Portia.ProcessorRepairStatus.ToString() -> string!
-static Cntryl.Portia.ProcessorAttemptStatus.operator !=(Cntryl.Portia.ProcessorAttemptStatus? left, Cntryl.Portia.ProcessorAttemptStatus? right) -> bool
-static Cntryl.Portia.ProcessorAttemptStatus.operator ==(Cntryl.Portia.ProcessorAttemptStatus? left, Cntryl.Portia.ProcessorAttemptStatus? right) -> bool
 static Cntryl.Portia.ProcessorExecutionStatus.operator !=(Cntryl.Portia.ProcessorExecutionStatus? left, Cntryl.Portia.ProcessorExecutionStatus? right) -> bool
 static Cntryl.Portia.ProcessorExecutionStatus.operator ==(Cntryl.Portia.ProcessorExecutionStatus? left, Cntryl.Portia.ProcessorExecutionStatus? right) -> bool
 static Cntryl.Portia.ProcessorOwnerStatus.operator !=(Cntryl.Portia.ProcessorOwnerStatus? left, Cntryl.Portia.ProcessorOwnerStatus? right) -> bool
 static Cntryl.Portia.ProcessorOwnerStatus.operator ==(Cntryl.Portia.ProcessorOwnerStatus? left, Cntryl.Portia.ProcessorOwnerStatus? right) -> bool
-static Cntryl.Portia.ProcessorRepairStatus.operator !=(Cntryl.Portia.ProcessorRepairStatus? left, Cntryl.Portia.ProcessorRepairStatus? right) -> bool
-static Cntryl.Portia.ProcessorRepairStatus.operator ==(Cntryl.Portia.ProcessorRepairStatus? left, Cntryl.Portia.ProcessorRepairStatus? right) -> bool
 Cntryl.Portia.IConditionalProjectionCheckpointStore
 Cntryl.Portia.IConditionalProjectionCheckpointStore.SaveAsync(Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.ProjectionCheckpoint expected, Cntryl.Portia.ProjectionCheckpoint checkpoint, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.ProcessorFailureException.CommitOutcomeUnknown.get -> bool
@@ -751,8 +290,8 @@ override Cntryl.Portia.ProcessorAdmissionStatus.GetHashCode() -> int
 override Cntryl.Portia.ProcessorAdmissionStatus.ToString() -> string!
 static Cntryl.Portia.ProcessorAdmissionStatus.operator !=(Cntryl.Portia.ProcessorAdmissionStatus? left, Cntryl.Portia.ProcessorAdmissionStatus? right) -> bool
 static Cntryl.Portia.ProcessorAdmissionStatus.operator ==(Cntryl.Portia.ProcessorAdmissionStatus? left, Cntryl.Portia.ProcessorAdmissionStatus? right) -> bool
-Cntryl.Portia.ProcessorAdmissionStatus.ProcessorAdmissionStatus(string! Dependency, int Target, int Maximum, int InFlight, int Queued, System.DateTimeOffset AdjustedAt, string! Reason, int? FleetStart, System.DateTimeOffset? HintObservedAt, bool Fallback) -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Deconstruct(out string! Dependency, out int Target, out int Maximum, out int InFlight, out int Queued, out System.DateTimeOffset AdjustedAt, out string! Reason, out int? FleetStart, out System.DateTimeOffset? HintObservedAt, out bool Fallback) -> void
+Cntryl.Portia.ProcessorAdmissionStatus.ProcessorAdmissionStatus(string! Dependency, int Target, int Maximum, int InFlight, int Queued, System.DateTimeOffset AdjustedAt, string! Reason) -> void
+Cntryl.Portia.ProcessorAdmissionStatus.Deconstruct(out string! Dependency, out int Target, out int Maximum, out int InFlight, out int Queued, out System.DateTimeOffset AdjustedAt, out string! Reason) -> void
 Cntryl.Portia.ProcessorAdmissionStatus.Dependency.get -> string!
 Cntryl.Portia.ProcessorAdmissionStatus.Dependency.init -> void
 Cntryl.Portia.ProcessorAdmissionStatus.Target.get -> int
@@ -767,149 +306,10 @@ Cntryl.Portia.ProcessorAdmissionStatus.AdjustedAt.get -> System.DateTimeOffset
 Cntryl.Portia.ProcessorAdmissionStatus.AdjustedAt.init -> void
 Cntryl.Portia.ProcessorAdmissionStatus.Reason.get -> string!
 Cntryl.Portia.ProcessorAdmissionStatus.Reason.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.FleetStart.get -> int?
-Cntryl.Portia.ProcessorAdmissionStatus.FleetStart.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.HintObservedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.ProcessorAdmissionStatus.HintObservedAt.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Fallback.get -> bool
-Cntryl.Portia.ProcessorAdmissionStatus.Fallback.init -> void
 Cntryl.Portia.ProcessorExecutionStatus.Admission.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.ProcessorAdmissionStatus!>!
 Cntryl.Portia.ProcessorExecutionStatus.Admission.init -> void
-Cntryl.Portia.IOperationalBlockObserver
-Cntryl.Portia.IOperationalBlockObserver.BlockClearedAsync(Cntryl.Portia.OperationalBlockNotice! notice, Cntryl.Portia.OperationalBlockClearance! clearance, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IOperationalBlockObserver.BlockRecordedAsync(Cntryl.Portia.OperationalBlockNotice! notice, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IOperationalFailureRedactor
-Cntryl.Portia.IOperationalFailureRedactor.Redact(System.Exception! exception) -> string?
-Cntryl.Portia.OperationalAttempt.FailureDetail.get -> Cntryl.Portia.OperationalFailureDetail?
-Cntryl.Portia.OperationalAttempt.FailureDetail.init -> void
-Cntryl.Portia.OperationalBlockClearance
-Cntryl.Portia.OperationalBlockClearance.<Clone>$() -> Cntryl.Portia.OperationalBlockClearance!
-Cntryl.Portia.OperationalBlockClearance.Deconstruct(out Cntryl.Portia.OperationalBlockClearanceReason Reason, out System.Guid? RepairPlanId) -> void
-Cntryl.Portia.OperationalBlockClearance.Equals(Cntryl.Portia.OperationalBlockClearance? other) -> bool
-Cntryl.Portia.OperationalBlockClearance.OperationalBlockClearance(Cntryl.Portia.OperationalBlockClearanceReason Reason, System.Guid? RepairPlanId = null) -> void
-Cntryl.Portia.OperationalBlockClearance.Reason.get -> Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockClearance.Reason.init -> void
-Cntryl.Portia.OperationalBlockClearance.RepairPlanId.get -> System.Guid?
-Cntryl.Portia.OperationalBlockClearance.RepairPlanId.init -> void
-Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockClearanceReason.ApprovedResume = 1 -> Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockClearanceReason.ConfirmedRepair = 0 -> Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockClearanceReason.InterruptedRepairScheduledForReplay = 2 -> Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockClearanceReason.Superseded = 3 -> Cntryl.Portia.OperationalBlockClearanceReason
-Cntryl.Portia.OperationalBlockDeliveryId
-Cntryl.Portia.OperationalBlockDeliveryId.<Clone>$() -> Cntryl.Portia.OperationalBlockDeliveryId!
-Cntryl.Portia.OperationalBlockDeliveryId.AttemptId.get -> System.Guid
-Cntryl.Portia.OperationalBlockDeliveryId.AttemptId.init -> void
-Cntryl.Portia.OperationalBlockDeliveryId.Deconstruct(out Cntryl.Portia.OperationalTarget! Target, out System.Guid AttemptId, out long FailureRevision, out Cntryl.Portia.OperationalBlockEvent Event) -> void
-Cntryl.Portia.OperationalBlockDeliveryId.Equals(Cntryl.Portia.OperationalBlockDeliveryId? other) -> bool
-Cntryl.Portia.OperationalBlockDeliveryId.Event.get -> Cntryl.Portia.OperationalBlockEvent
-Cntryl.Portia.OperationalBlockDeliveryId.Event.init -> void
-Cntryl.Portia.OperationalBlockDeliveryId.FailureRevision.get -> long
-Cntryl.Portia.OperationalBlockDeliveryId.FailureRevision.init -> void
-Cntryl.Portia.OperationalBlockDeliveryId.OperationalBlockDeliveryId(Cntryl.Portia.OperationalTarget! Target, System.Guid AttemptId, long FailureRevision, Cntryl.Portia.OperationalBlockEvent Event) -> void
-Cntryl.Portia.OperationalBlockDeliveryId.Target.get -> Cntryl.Portia.OperationalTarget!
-Cntryl.Portia.OperationalBlockDeliveryId.Target.init -> void
-Cntryl.Portia.OperationalBlockEvent
-Cntryl.Portia.OperationalBlockEvent.Cleared = 1 -> Cntryl.Portia.OperationalBlockEvent
-Cntryl.Portia.OperationalBlockEvent.Recorded = 0 -> Cntryl.Portia.OperationalBlockEvent
-Cntryl.Portia.OperationalBlockNotice
-Cntryl.Portia.OperationalBlockNotice.<Clone>$() -> Cntryl.Portia.OperationalBlockNotice!
-Cntryl.Portia.OperationalBlockNotice.AttemptId.get -> System.Guid
-Cntryl.Portia.OperationalBlockNotice.AttemptId.init -> void
-Cntryl.Portia.OperationalBlockNotice.BlockedAt.get -> System.DateTimeOffset
-Cntryl.Portia.OperationalBlockNotice.BlockedAt.init -> void
-Cntryl.Portia.OperationalBlockNotice.Deconstruct(out Cntryl.Portia.OperationalTarget! Target, out string! ProcessorKind, out System.Guid AttemptId, out long FailureRevision, out System.DateTimeOffset BlockedAt, out string? FailureStage, out string? FailureKind, out Cntryl.Portia.OperationalFailureDetail? FailureDetail) -> void
-Cntryl.Portia.OperationalBlockNotice.DeliveryId(Cntryl.Portia.OperationalBlockEvent kind) -> Cntryl.Portia.OperationalBlockDeliveryId!
-Cntryl.Portia.OperationalBlockNotice.Equals(Cntryl.Portia.OperationalBlockNotice? other) -> bool
-Cntryl.Portia.OperationalBlockNotice.FailureDetail.get -> Cntryl.Portia.OperationalFailureDetail?
-Cntryl.Portia.OperationalBlockNotice.FailureDetail.init -> void
-Cntryl.Portia.OperationalBlockNotice.FailureKind.get -> string?
-Cntryl.Portia.OperationalBlockNotice.FailureKind.init -> void
-Cntryl.Portia.OperationalBlockNotice.FailureRevision.get -> long
-Cntryl.Portia.OperationalBlockNotice.FailureRevision.init -> void
-Cntryl.Portia.OperationalBlockNotice.FailureStage.get -> string?
-Cntryl.Portia.OperationalBlockNotice.FailureStage.init -> void
-Cntryl.Portia.OperationalBlockNotice.OperationalBlockNotice(Cntryl.Portia.OperationalTarget! Target, string! ProcessorKind, System.Guid AttemptId, long FailureRevision, System.DateTimeOffset BlockedAt, string? FailureStage, string? FailureKind, Cntryl.Portia.OperationalFailureDetail? FailureDetail) -> void
-Cntryl.Portia.OperationalBlockNotice.ProcessorKind.get -> string!
-Cntryl.Portia.OperationalBlockNotice.ProcessorKind.init -> void
-Cntryl.Portia.OperationalBlockNotice.Target.get -> Cntryl.Portia.OperationalTarget!
-Cntryl.Portia.OperationalBlockNotice.Target.init -> void
-Cntryl.Portia.OperationalFailureDetail
-Cntryl.Portia.OperationalFailureDetail.<Clone>$() -> Cntryl.Portia.OperationalFailureDetail!
-Cntryl.Portia.OperationalFailureDetail.Deconstruct(out string! ExceptionType, out string? ProviderCode, out string? Message) -> void
-Cntryl.Portia.OperationalFailureDetail.Equals(Cntryl.Portia.OperationalFailureDetail? other) -> bool
-Cntryl.Portia.OperationalFailureDetail.ExceptionType.get -> string!
-Cntryl.Portia.OperationalFailureDetail.ExceptionType.init -> void
-Cntryl.Portia.OperationalFailureDetail.Message.get -> string?
-Cntryl.Portia.OperationalFailureDetail.Message.init -> void
-Cntryl.Portia.OperationalFailureDetail.OperationalFailureDetail(string! ExceptionType, string? ProviderCode, string? Message) -> void
-Cntryl.Portia.OperationalFailureDetail.ProviderCode.get -> string?
-Cntryl.Portia.OperationalFailureDetail.ProviderCode.init -> void
-Cntryl.Portia.OperationalHealth.Notifications.get -> Cntryl.Portia.OperationalNotificationHealth?
-Cntryl.Portia.OperationalHealth.Notifications.init -> void
-Cntryl.Portia.OperationalNotificationHealth
-Cntryl.Portia.OperationalNotificationHealth.<Clone>$() -> Cntryl.Portia.OperationalNotificationHealth!
-Cntryl.Portia.OperationalNotificationHealth.Deconstruct(out int Pending, out int Retrying, out System.DateTimeOffset? OldestPendingAt) -> void
-Cntryl.Portia.OperationalNotificationHealth.Equals(Cntryl.Portia.OperationalNotificationHealth? other) -> bool
-Cntryl.Portia.OperationalNotificationHealth.OldestPendingAt.get -> System.DateTimeOffset?
-Cntryl.Portia.OperationalNotificationHealth.OldestPendingAt.init -> void
-Cntryl.Portia.OperationalNotificationHealth.OperationalNotificationHealth(int Pending, int Retrying, System.DateTimeOffset? OldestPendingAt) -> void
-Cntryl.Portia.OperationalNotificationHealth.Pending.get -> int
-Cntryl.Portia.OperationalNotificationHealth.Pending.init -> void
-Cntryl.Portia.OperationalNotificationHealth.Retrying.get -> int
-Cntryl.Portia.OperationalNotificationHealth.Retrying.init -> void
-Cntryl.Portia.OperationalOptions.BlockNotificationScopes.get -> System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.OperationalScope!>!
-Cntryl.Portia.OperationalOptions.BlockNotificationScopes.set -> void
-override Cntryl.Portia.OperationalBlockClearance.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalBlockClearance.GetHashCode() -> int
-override Cntryl.Portia.OperationalBlockClearance.ToString() -> string!
-override Cntryl.Portia.OperationalBlockDeliveryId.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalBlockDeliveryId.GetHashCode() -> int
-override Cntryl.Portia.OperationalBlockDeliveryId.ToString() -> string!
-override Cntryl.Portia.OperationalBlockNotice.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalBlockNotice.GetHashCode() -> int
-override Cntryl.Portia.OperationalBlockNotice.ToString() -> string!
-override Cntryl.Portia.OperationalFailureDetail.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalFailureDetail.GetHashCode() -> int
-override Cntryl.Portia.OperationalFailureDetail.ToString() -> string!
-override Cntryl.Portia.OperationalNotificationHealth.Equals(object? obj) -> bool
-override Cntryl.Portia.OperationalNotificationHealth.GetHashCode() -> int
-override Cntryl.Portia.OperationalNotificationHealth.ToString() -> string!
-static Cntryl.Portia.OperationalBlockClearance.operator !=(Cntryl.Portia.OperationalBlockClearance? left, Cntryl.Portia.OperationalBlockClearance? right) -> bool
-static Cntryl.Portia.OperationalBlockClearance.operator ==(Cntryl.Portia.OperationalBlockClearance? left, Cntryl.Portia.OperationalBlockClearance? right) -> bool
-static Cntryl.Portia.OperationalBlockDeliveryId.operator !=(Cntryl.Portia.OperationalBlockDeliveryId? left, Cntryl.Portia.OperationalBlockDeliveryId? right) -> bool
-static Cntryl.Portia.OperationalBlockDeliveryId.operator ==(Cntryl.Portia.OperationalBlockDeliveryId? left, Cntryl.Portia.OperationalBlockDeliveryId? right) -> bool
-static Cntryl.Portia.OperationalBlockNotice.operator !=(Cntryl.Portia.OperationalBlockNotice? left, Cntryl.Portia.OperationalBlockNotice? right) -> bool
-static Cntryl.Portia.OperationalBlockNotice.operator ==(Cntryl.Portia.OperationalBlockNotice? left, Cntryl.Portia.OperationalBlockNotice? right) -> bool
-static Cntryl.Portia.OperationalFailureDetail.operator !=(Cntryl.Portia.OperationalFailureDetail? left, Cntryl.Portia.OperationalFailureDetail? right) -> bool
-static Cntryl.Portia.OperationalFailureDetail.operator ==(Cntryl.Portia.OperationalFailureDetail? left, Cntryl.Portia.OperationalFailureDetail? right) -> bool
-static Cntryl.Portia.OperationalNotificationHealth.operator !=(Cntryl.Portia.OperationalNotificationHealth? left, Cntryl.Portia.OperationalNotificationHealth? right) -> bool
-static Cntryl.Portia.OperationalNotificationHealth.operator ==(Cntryl.Portia.OperationalNotificationHealth? left, Cntryl.Portia.OperationalNotificationHealth? right) -> bool
-Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.get -> bool
-Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.set -> void
-Cntryl.Portia.RepairPlan.PreviewedBy.get -> Cntryl.Portia.ActorAttribution?
-Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
-Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.get -> System.TimeSpan?
-Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.set -> void
 Cntryl.Portia.ProcessorExecutionStatus.WorkerAdmission.get -> Cntryl.Portia.ProcessorWorkerAdmissionStatus?
 Cntryl.Portia.ProcessorExecutionStatus.WorkerAdmission.init -> void
-Cntryl.Portia.ProcessorExecutionStatus.Handoff.get -> Cntryl.Portia.ProcessorHandoffStatus?
-Cntryl.Portia.ProcessorExecutionStatus.Handoff.init -> void
-Cntryl.Portia.ProcessorHandoffStatus
-Cntryl.Portia.ProcessorHandoffStatus.<Clone>$() -> Cntryl.Portia.ProcessorHandoffStatus!
-Cntryl.Portia.ProcessorHandoffStatus.Attempts.get -> int
-Cntryl.Portia.ProcessorHandoffStatus.Attempts.init -> void
-Cntryl.Portia.ProcessorHandoffStatus.Deconstruct(out System.DateTimeOffset Since, out int Attempts, out System.DateTimeOffset NextRetryAt, out System.TimeSpan Timeout, out bool IsOverdue) -> void
-Cntryl.Portia.ProcessorHandoffStatus.Equals(Cntryl.Portia.ProcessorHandoffStatus? other) -> bool
-Cntryl.Portia.ProcessorHandoffStatus.IsOverdue.get -> bool
-Cntryl.Portia.ProcessorHandoffStatus.IsOverdue.init -> void
-Cntryl.Portia.ProcessorHandoffStatus.NextRetryAt.get -> System.DateTimeOffset
-Cntryl.Portia.ProcessorHandoffStatus.NextRetryAt.init -> void
-Cntryl.Portia.ProcessorHandoffStatus.ProcessorHandoffStatus(System.DateTimeOffset Since, int Attempts, System.DateTimeOffset NextRetryAt, System.TimeSpan Timeout, bool IsOverdue) -> void
-Cntryl.Portia.ProcessorHandoffStatus.Since.get -> System.DateTimeOffset
-Cntryl.Portia.ProcessorHandoffStatus.Since.init -> void
-Cntryl.Portia.ProcessorHandoffStatus.Timeout.get -> System.TimeSpan
-Cntryl.Portia.ProcessorHandoffStatus.Timeout.init -> void
 Cntryl.Portia.ProcessorScheduleStatus
 Cntryl.Portia.ProcessorScheduleStatus.<Clone>$() -> Cntryl.Portia.ProcessorScheduleStatus!
 Cntryl.Portia.ProcessorScheduleStatus.CompletedFirings.init -> void
@@ -934,11 +334,6 @@ override Cntryl.Portia.ProcessorScheduleStatus.GetHashCode() -> int
 override Cntryl.Portia.ProcessorScheduleStatus.ToString() -> string!
 static Cntryl.Portia.ProcessorScheduleStatus.operator !=(Cntryl.Portia.ProcessorScheduleStatus? left, Cntryl.Portia.ProcessorScheduleStatus? right) -> bool
 static Cntryl.Portia.ProcessorScheduleStatus.operator ==(Cntryl.Portia.ProcessorScheduleStatus? left, Cntryl.Portia.ProcessorScheduleStatus? right) -> bool
-override Cntryl.Portia.ProcessorHandoffStatus.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorHandoffStatus.GetHashCode() -> int
-override Cntryl.Portia.ProcessorHandoffStatus.ToString() -> string!
-static Cntryl.Portia.ProcessorHandoffStatus.operator !=(Cntryl.Portia.ProcessorHandoffStatus? left, Cntryl.Portia.ProcessorHandoffStatus? right) -> bool
-static Cntryl.Portia.ProcessorHandoffStatus.operator ==(Cntryl.Portia.ProcessorHandoffStatus? left, Cntryl.Portia.ProcessorHandoffStatus? right) -> bool
 Cntryl.Portia.ProcessorWorkerAdmissionStatus
 Cntryl.Portia.ProcessorWorkerAdmissionStatus.ProcessorWorkerAdmissionStatus(int target, int maximum, int inFlight, int queued, System.DateTimeOffset adjustedAt, string! reason) -> void
 Cntryl.Portia.ProcessorWorkerAdmissionStatus.Target.get -> int

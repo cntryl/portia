@@ -41,8 +41,6 @@ public sealed class ObservabilityContractTests
             ("portia.fleet.lease.active", "{lease}"),
             ("portia.fleet.lease.event", "{event}"),
             ("portia.guard.duration", "s"),
-            ("portia.journal.record.size", "By"),
-            ("portia.journal.write.duration", "s"),
             ("portia.processor.batch.duration", "s"),
             ("portia.processor.event.count", "{event}"),
             ("portia.processor.lag", "s"),

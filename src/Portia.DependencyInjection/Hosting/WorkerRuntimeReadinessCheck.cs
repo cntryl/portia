@@ -16,7 +16,6 @@ sealed class WorkerRuntimeReadinessCheck(
         var bootstraps = processors?.ObserveBootstraps() ?? [];
         var incomplete = bootstraps.Count(pair => pair.Value.Phase != "completed");
         var failed = bootstraps.Count(pair => pair.Value.Phase == "failed");
-        var handoffs = processors?.ObserveHandoffs() ?? default;
         var scheduleStates = schedules?.ObserveAll() ?? [];
         var overflow = schedules?.ObserveOverflow();
         var observedRoutes = scheduleStates.Count(state => state.ObservedAt is not null);
@@ -29,8 +28,6 @@ sealed class WorkerRuntimeReadinessCheck(
             ["bootstrap_assigned"] = bootstraps.Length,
             ["bootstrap_incomplete"] = incomplete,
             ["bootstrap_failed"] = failed,
-            ["handoff_waiting"] = handoffs.Waiting,
-            ["handoff_overdue"] = handoffs.Overdue,
             ["schedule_routes_observed"] = observedRoutes,
             ["schedule_routes_truncated"] = overflow?.ObservedAt is not null,
             ["schedule_completed"] = scheduleStates.Sum(state => state.CompletedFirings),

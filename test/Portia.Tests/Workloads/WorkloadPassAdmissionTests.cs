@@ -43,44 +43,35 @@ public sealed class WorkloadPassAdmissionTests
         Assert.False(continuedInline);
     }
 
-    /// <summary>Pressure after journal acquisition still limits every fresh pass.</summary>
+    /// <summary>Host pressure limits the batch and pass budgets of every fresh pass.</summary>
+    /// <param name="kind">The processor kind.</param>
     [Theory]
     [InlineData("reactor")]
     [InlineData("projector")]
-    public async Task ShouldLimitFreshPassGivenPressureAfterJournalAcquisition(string kind)
+    public async Task ShouldLimitFreshPassGivenHostPressure(string kind)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        var services = new ServiceCollection();
-        _ = services.AddPortia();
-        _ = services.AddScoped<OperationalExecution>();
-        await using var provider = services.BuildServiceProvider();
-        var journal = new MemoryOperationalStore();
-        var session = new OperationalSession(journal, new OperationalOptions(),
-            TimeProvider.System);
-        var target = new OperationalTarget("processor", EventStreamPattern.ForPattern("test", "events").ToString(),
-            OperationalScope.Global);
-        var settings = new OperationalProcessingSettings(64, 256, 3, TimeSpan.TicksPerSecond, TimeSpan.TicksPerMinute);
-        await session.AcquireAsync(target, kind, settings, ProjectionCheckpoint.Start, ct);
+        await using var provider = WorkloadLifecycleTestHost.Create();
         var descriptor = new WorkloadLifecycleDescriptor(static _ => ValueTask.FromResult(default(ProjectionPassResult)),
             kind: kind);
-        var registration = new WorkloadRegistration(descriptor, target.Processor, WorkloadScope.Global,
+        var registration = new WorkloadRegistration(descriptor, "processor", WorkloadScope.Global,
             options => options.Processing = new ProjectionRunOptions { MaxBatchSize = 64, MaxEventsPerPass = 256 });
         var gate = new WorkerAdmission(4, TimeProvider.System);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
-            new WorkloadIdentity(target.Processor), journal, null, null, null);
+            new WorkloadIdentity("processor"), null, null, null);
         var pressure = new WorkerHostPressureSample(2, 50, 512, true, false);
         gate.ObserveHostPressure(pressure);
         gate.ObserveHostPressure(pressure);
 
         // Act
-        var result = await pass.RunAsync(session, false, ct);
+        var result = await pass.RunAsync(false, ct);
 
         // Assert
         Assert.Null(result.Failure);
         Assert.Equal(32, descriptor.LastPassOptions?.MaxBatchSize);
         Assert.Equal(128, descriptor.LastPassOptions?.MaxEventsPerPass);
-        Assert.Equal(settings, session.State.Settings);
+        Assert.Equal(64, descriptor.LastPassOptions?.ConfiguredBatchSize);
     }
 
     /// <summary>A workload becomes ready after its initial catch-up and leaves readiness on stop.</summary>

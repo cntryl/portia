@@ -2,12 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
-interface IAdmissionCoordinator
-{
-    WorkerAdmission Admission { set; }
-}
-
-readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
 sealed record CapacityClassifier(
     Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false,
     string? Dependency = null);
@@ -38,7 +32,9 @@ sealed class WorkerAdmission(
     int _hostPressureStreak;
     bool _hostPressureActive;
     bool _memoryPaused;
-    DateTimeOffset _hostRecoveryAt;
+    // Waits use elapsed time. The wall clock is only for reporting, because it can be set back.
+    readonly long _started = clock.GetTimestamp();
+    TimeSpan _hostRecoveryAt;
     DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
     string _hostReason = hostSized ? "host_capacity" : "configured";
     WorkerHostPressureSample? _lastHostSample;
@@ -81,7 +77,7 @@ sealed class WorkerAdmission(
             {
                 var b = GetBudget(name);
                 return new ProcessorAdmissionStatus(name, b.Target, Maximum, b.Active, b.Waiting, b.Adjusted,
-                    b.Reason, b.Start, b.Observed, b.Fallback);
+                    b.Reason);
             });
         }
     }
@@ -138,7 +134,7 @@ sealed class WorkerAdmission(
                 _target = 1;
                 _hostReason = "host_memory_recovery";
                 _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
                 Dispatch();
                 return;
             }
@@ -161,16 +157,15 @@ sealed class WorkerAdmission(
                 _target = next;
                 _hostReason = hostReason;
                 _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
                 Dispatch();
                 AdmissionMetrics.Record("host_reduction");
                 return;
             }
 
             _hostPressureStreak = 0;
-            var now = clock.GetUtcNow();
 
-            if ((!_hostPressureActive && _target >= Maximum) || now < _hostRecoveryAt)
+            if ((!_hostPressureActive && _target >= Maximum) || Elapsed < _hostRecoveryAt)
                 return;
 
             _hostPressureActive = false;
@@ -179,12 +174,14 @@ sealed class WorkerAdmission(
                 _target++;
 
             _hostReason = "host_recovery";
-            _hostAdjustedAt = now;
-            _hostRecoveryAt = now.AddSeconds(1);
+            _hostAdjustedAt = clock.GetUtcNow();
+            _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
             Dispatch();
             AdmissionMetrics.Record("host_recovery");
         }
     }
+
+    TimeSpan Elapsed => clock.GetElapsedTime(_started);
 
     internal long PassStarted() => clock.GetTimestamp();
 
@@ -243,38 +240,6 @@ sealed class WorkerAdmission(
             return _budgets.ToDictionary(pair => pair.Key, pair => pair.Value.Target, StringComparer.Ordinal);
     }
 
-    internal void Align(Dictionary<string, PeerTarget> peers, bool joining)
-    {
-        lock (_sync)
-        {
-            foreach (var budget in _budgets.Values)
-            {
-                var found = peers.TryGetValue(budget.Name, out var peer);
-                var target = Math.Min(budget.MaximumTarget, found ? peer.Target : 4);
-                var lower = found && target < budget.Target;
-
-                if (joining || lower && budget.LowerPeer && peer.Observed > budget.Observed)
-                {
-                    var initial = budget.Generation == 0 ? target : Math.Min(budget.Target, target);
-                    budget.Target = joining ? initial : budget.Target - 1;
-                    budget.Adjusted = clock.GetUtcNow();
-                    budget.Reason = found ? "fleet" : "cold_start";
-                    budget.Resume = budget.Adjusted.AddSeconds(2);
-                }
-
-                if (joining)
-                    budget.Start = found ? target : null;
-
-                if (found && !joining && peer.Observed < budget.Observed)
-                    continue;
-
-                budget.Observed = found ? peer.Observed : null;
-                budget.LowerPeer = lower;
-                budget.Fallback = !found;
-            }
-        }
-    }
-
     internal async Task<Permit> EnterAsync(
         string[] dependencies,
         bool priority,
@@ -316,7 +281,7 @@ sealed class WorkerAdmission(
                 budget.Waiting++;
 
                 if (budget.Active >= budget.Target)
-                    budget.Saturated ??= clock.GetUtcNow();
+                    budget.Saturated ??= Elapsed;
             }
 
             Dispatch();
@@ -475,28 +440,28 @@ sealed class WorkerAdmission(
             if (budget.Generation != generation)
                 return;
 
-            var now = clock.GetUtcNow();
+            var now = Elapsed;
 
             if (pressure)
             {
                 budget.Generation++;
                 budget.Target = Math.Max(1, budget.Target / 2);
                 budget.Reason = "capacity";
-                budget.Resume = now.AddSeconds(2);
+                budget.Resume = now + TimeSpan.FromSeconds(2);
             }
             else if (budget.Target < budget.MaximumTarget && budget.Active >= budget.Target && budget.Waiting > 0 &&
                      budget.Saturated is { } since && now - since >= TimeSpan.FromSeconds(1) && now >= budget.Resume)
             {
                 budget.Target++;
                 budget.Reason = "recovery";
-                budget.Resume = now.AddSeconds(1);
+                budget.Resume = now + TimeSpan.FromSeconds(1);
             }
             else
             {
                 return;
             }
 
-            budget.Adjusted = now;
+            budget.Adjusted = clock.GetUtcNow();
             budget.Saturated = now;
         }
 
@@ -517,14 +482,10 @@ sealed class WorkerAdmission(
         internal int MaximumTarget { get; } = maximumTarget;
         internal int Active;
         internal int Waiting;
-        internal bool LowerPeer;
-        internal bool Fallback;
-        internal int? Start;
-        internal DateTimeOffset? Observed;
         internal long Generation;
         internal string Reason = reason;
-        internal DateTimeOffset? Saturated;
-        internal DateTimeOffset Resume;
+        internal TimeSpan? Saturated;
+        internal TimeSpan Resume;
         internal DateTimeOffset Adjusted = now;
     }
 

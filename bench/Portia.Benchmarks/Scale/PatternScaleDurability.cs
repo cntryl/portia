@@ -5,14 +5,12 @@ using Cntryl.Portia.Testing;
 namespace Cntryl.Portia;
 
 /// <summary>Verifies the broker's committed state independently of worker output.</summary>
-sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool operations, IEventStore events)
+sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, IEventStore events)
 {
     readonly List<KvGetBatchRequest> _effects = [];
     internal int EffectCount => _effects.Count;
     string? _takeoverTenant;
     ProjectionCheckpoint _before;
-    OperationalProcessorState? _priorOwner;
-    string OperationsRoute => $"kv://{shape.Run}/scale/operations";
 
     // Probes are serialized, so the source tail stays fixed until every matching processor has
     // reached it. A duplicate callback cannot stand in for another processor's checkpoint or data.
@@ -111,7 +109,7 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)), route));
         }
 
-        var checkpointRoute = operations ? OperationsRoute : shape.CheckpointRoute;
+        var checkpointRoute = shape.CheckpointRoute;
 
         for (var slot = 0; slot < shape.Reactors; slot++)
         {
@@ -188,15 +186,6 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             .First(tenant => shards.Contains(FitzWorkloadShards.Route(options,
                 new WorkloadIdentity("probe", new TenantId(tenant)))));
         _before = await AppendAsync(_takeoverTenant, timeout, ct);
-
-        if (operations && shape.Reactors > 0)
-        {
-            var pattern = EventStreamPattern.ForPattern(_takeoverTenant, shape.Area(0));
-            var target = new OperationalTarget("scale-reactor-0", pattern.ToString(), new OperationalScope(_takeoverTenant));
-            var store = new FitzOperationalStore(client.Kv, OperationsRoute);
-            _priorOwner = await store.ReadAsync(target, ct)
-                          ?? throw new InvalidOperationException("The original owner has no committed reactor journal.");
-        }
     }
 
     internal async Task VerifyTakeoverAsync(TimeSpan timeout, CancellationToken ct)
@@ -209,23 +198,7 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
 
         var pattern = EventStreamPattern.ForPattern(tenant, shape.Area(0));
 
-        if (_priorOwner is { } prior)
-        {
-            var store = new FitzOperationalStore(client.Kv, OperationsRoute);
-            var current = await store.ReadAsync(prior.Target, ct);
-
-            if (current is null || current.OwnerSession == prior.OwnerSession || current.Checkpoint != after.Cursor.Value)
-                throw new InvalidOperationException("The replacement owner did not commit the operational reactor checkpoint.");
-
-            var stale = prior with { Revision = checked(prior.Revision + 1) };
-
-            if (await store.CompareExchangeAsync(stale, prior.Revision, prior.OwnerSession, ct) ||
-                await store.LoadAsync(prior.Target.Identity, ct) != after)
-            {
-                throw new InvalidOperationException("The old journal owner changed committed state after takeover.");
-            }
-        }
-        else if (shape.Reactors > 0)
+        if (shape.Reactors > 0)
         {
             var identity = new CheckpointIdentity("scale-reactor-0", pattern);
             var store = new FitzKvCheckpointStore(client.Kv, shape.CheckpointRoute);

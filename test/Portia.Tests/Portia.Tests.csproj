@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <Compile Include="../Portia.Operations.TestWorker/RecordingTransport.cs" Link="Operations/RecordingTransport.cs"/>
     <Compile Include="../Portia.Operations.TestWorker/FleetObservation.cs" Link="Operations/FleetObservation.cs"/>
     <Compile Include="../Portia.Operations.TestWorker/FilteringFixture.cs" Link="Operations/FilteringFixture.cs"/>
     <Compile Include="../Portia.Operations.TestWorker/LargeApplication.cs" Link="Operations/LargeApplication.cs"/>
@@ -40,7 +41,6 @@
     <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
     <ProjectReference Include="../../src/Portia.Jwt/Portia.Jwt.csproj"/>
-    <ProjectReference Include="../../src/Portia.Operations.AspNetCore/Portia.Operations.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
     <ProjectReference Include="../../src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
   </ItemGroup>

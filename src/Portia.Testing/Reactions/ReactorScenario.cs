@@ -189,7 +189,7 @@ public sealed class ReactorScenario
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var pass = await runner.ExecutePassAsync(null, reactor, checkpoint, options ?? ProjectionRunOptions.Default,
+            var pass = await runner.ExecutePassAsync(reactor, checkpoint, options ?? ProjectionRunOptions.Default,
                     checkpoints, ct)
                 .ConfigureAwait(false);
             checkpoint = pass.Checkpoint;

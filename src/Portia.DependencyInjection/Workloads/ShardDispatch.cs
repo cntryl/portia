@@ -17,6 +17,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         CancellationToken ct
     )
     {
+        // Elapsed time, not the wall clock: setting that back must not hold up polling or reconciliation.
+        var started = clock.GetTimestamp();
         var wakeups = new ShardWakeups(WakeupCapacity);
         var entries = new Dictionary<WorkloadIdentity, Entry>();
         var delayed = new SortedSet<Entry>(Comparer<Entry>.Create(static (left, right) =>
@@ -27,7 +29,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         var pending = new Queue<WorkloadIdentity>();
         WorkloadPartition? membership = null;
         IEnumerator<WorkloadIdentity>? scan = null;
-        var reconcileAt = DateTimeOffset.MinValue;
+        var reconcileAt = TimeSpan.Zero;
         var priority = 0;
         var sweep = false;
         long order = 0;
@@ -40,7 +42,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             while (!ct.IsCancellationRequested)
             {
                 var changed = wakeups.ObserveChange();
-                var now = clock.GetUtcNow();
+                var now = clock.GetElapsedTime(started);
 
                 if (now >= reconcileAt)
                 {
@@ -302,14 +304,14 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             if (schedule.Delay == Timeout.InfiniteTimeSpan)
                 return;
 
-            entry.Due = clock.GetUtcNow() + schedule.Delay;
+            entry.Due = clock.GetElapsedTime(started) + schedule.Delay;
             entry.Order = ++order;
             _ = delayed.Add(entry);
         }
 
-        async ValueTask WaitUntilAsync(Task signal, DateTimeOffset deadline)
+        async ValueTask WaitUntilAsync(Task signal, TimeSpan deadline)
         {
-            var remaining = deadline - clock.GetUtcNow();
+            var remaining = deadline - clock.GetElapsedTime(started);
 
             if (remaining <= TimeSpan.Zero)
                 return;
@@ -362,7 +364,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
     {
         internal Assignment Assignment { get; } = assignment;
         internal WorkloadIdentity Identity { get; } = identity;
-        internal DateTimeOffset Due { get; set; }
+        internal TimeSpan Due { get; set; }
         internal long Order { get; set; }
         internal bool WakeOnCommit { get; set; }
         internal bool WokenDuringPass { get; set; }

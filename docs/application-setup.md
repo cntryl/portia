@@ -379,10 +379,13 @@ that ensures them. Every worker replica safely reapplies definitions through the
 route upsert. Declarations removed from setup remain durable until explicitly canceled.
 
 Each hosted projector/reactor pass retries failures with exponential backoff beginning at its
-`PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures fault
-the worker with `WorkloadFailureException` by default; configure `FailureAttemptLimit` when
-registering the workload. A successful pass resets the count. Portia does not skip the failing
-event or advance its checkpoint, because doing so would make a projection incomplete.
+`PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures stop the
+workload by default; configure `FailureAttemptLimit` when registering it. A successful pass resets
+the count, and so does a handler failure at a later event. In a Fitz fleet the stopped workload is
+suspended and its peers continue. With `UseSingleProcessWorkloads()` the worker faults with
+`WorkloadFailureException`. Portia does not skip the failing event or advance its checkpoint past it,
+because doing so would make a projection incomplete.
+[When a processor fails](operations.md#when-a-processor-fails)
 
 A worker reading a known event at a newer, unsupported schema version pauses the affected
 projector or reactor and reports `waiting_for_event_schema`. The checkpoint stays at the last
@@ -523,10 +526,9 @@ portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
 Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
 names. The built-in names are `events`, `projections`, and `operations`. For Fitz sends, declare
 `fitz.queue`, `fitz.notice`, or `fitz.schedule` to apply explicit full or busy responses to the
-corresponding dependency. Fitz uses the application
-client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
-access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
-for local control. [Worker admission](workload-execution-design.md#dependency-admission)
+corresponding dependency. Each worker adapts on its own. Fleet coordination uses only Fitz leases,
+so its connection needs no KV, queue, or stream access. [Worker
+admission](workload-execution-design.md#dependency-admission)
 
 Workload registration belongs in shared setup. Typed projectors and reactors take their scope
 from the source pattern:
@@ -566,9 +568,10 @@ distributed coordinator such as Fitz's instead of it before scaling workers past
 
 Fitz implements `IWorkloadPartitionCoordinator` and consumes these same declarations. A custom
 partition coordinator registers under the same interface. For each ownership grant, pass the
-worker a snapshot function for the partition's `WorkloadPartition` and the ownership token.
-Return a new snapshot when its membership changes. Cancel and await the driver before voluntarily
-releasing the partition. Portia schedules bounded passes using the snapshot and shared worker budget.
+worker a snapshot function for the partition's `WorkloadPartition` and a `WorkloadOwnership`.
+Return a new snapshot when its membership changes. Cancel `Stopping` and await the driver before
+voluntarily releasing the partition. Cancel `Lost` as well when ownership ends any other way, so work
+that is stopping does not save progress that another worker may already have moved past. Portia schedules bounded passes using the snapshot and shared worker budget.
 Component workloads require either
 `Fitz:ApplicationName` or an explicit `UseFleet(...)` only when the effective coordinator is Fitz;
 request-only listeners and workloads using an application-supplied coordinator do not. The
@@ -586,9 +589,18 @@ processor traffic: `AddFitz` opens a second client from the same settings, and a
 `AddFitz(client)` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
 shares the borrowed client.
 
-New membership settles for two reconciliation intervals by default. On a sustained join, each
-worker releases at most 16 shards per reconciliation. Peers give a missing worker two intervals
-to return before competing for its shards. The broker's lease still determines exclusive ownership.
+New membership settles for two reconciliation intervals by default. Each worker settles separately,
+so one that keeps restarting does not hold up placement or takeover for the others. A worker that
+leaves within 32 settle periods of arriving must stay up twice as long next time, up to that same
+limit, before it is given work. A supervisor can restart a failing worker under a new ID, so while one
+keeps failing, a worker with a new ID waits up to four settle periods. Set a stable `WorkerId` so the
+full wait applies to the worker that is failing.
+
+On a sustained join, each worker releases at most 16 shards per reconciliation. A released shard keeps
+its lease until its work stops, and one slow shard does not hold up the rest. A worker that is asked to
+stop leaves the fleet first, so peers take each shard as soon as it is released. Peers give a missing worker two
+intervals to return before competing for its shards, and wait for a replacement that arrives in that
+time to settle. The broker's lease still determines exclusive ownership.
 An unavailable inventory preserves valid leases and pauses new assignments. Confirmed ownership
 loss cancels work immediately.
 
@@ -672,8 +684,9 @@ Scoped repositories and dependencies can inject infrastructure-neutral `Workload
 the current `Identity` and `Tenant`. Fitz holds and renews the workload's shard lease around the
 complete projector or reactor run and cancels the shard's runs if the lease is lost.
 `FleetRunOptions.PartitionStopTimeout` defaults to 30 seconds;
-if revoked work ignores cancellation beyond it, Portia faults the runner and stops a hosted
-application instead of starting replacement work beside stale work. Checkpoints use workload name, canonical event pattern,
+if work ignores cancellation beyond it after a release, a stop, or a lost lease, Portia faults the
+runner and stops a hosted application instead of starting replacement work beside stale work. The
+limit covers work only. A release that the broker has not confirmed leaves the lease to expire. Checkpoints use workload name, canonical event pattern,
 and optional rebuild ID, keeping tenants and rebuild generations independent.
 Reactions retain their system principal and causal event context. External reaction
 effects remain at-least-once.

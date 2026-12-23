@@ -13,7 +13,6 @@ sealed class ProjectorRegistration(
     Func<IServiceProvider, Projector> resolve,
     Func<bool> acceptsPort) : IWorkloadDescriptor
 {
-    internal IReadOnlyList<string>? Subscriptions { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort;
@@ -93,9 +92,8 @@ sealed class ProjectorRegistration(
         WorkloadBinding.Apply(services, projector.BindWorkload);
         ValidateStore(projector);
         checkpoint ??= await ProcessorCheckpoints.LoadAsync(projector.Store, projector.Identity, ct).ConfigureAwait(false);
-        return await services.GetRequiredService<ProjectorRunner>().RunPassAsync(
-                services.GetService<OperationalExecution>()?.Session, projector, checkpoint.Value, options, ct)
-            .ConfigureAwait(false);
+        return await services.GetRequiredService<ProjectorRunner>()
+            .RunPassAsync(projector, checkpoint.Value, options, ct).ConfigureAwait(false);
     }
 
     internal Projector Resolve(IServiceProvider services) => resolve(services);

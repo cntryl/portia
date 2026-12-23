@@ -2,25 +2,25 @@
 
 The hosted worker owns scheduling, notification and status lifetimes, and readiness for each
 coordinator ownership callback. `WorkloadPass` binds the workload and runs scoped work through its
-registered descriptor. `WorkloadPassTransition` runs one pass or establishes a needed journal owner,
-then reports whether to continue, wait for the source, delay, or stop. The hosted worker owns the
+registered descriptor. `WorkloadPassTransition` runs one pass, then reports whether to continue, wait
+for the source, delay, or stop. The hosted worker owns the
 waits, deadlines, notifications, and coordinator callback.
 
 ## Ownership and execution
 
 The coordinator grants one ownership callback for a workload identity and signals revocation through
-its cancellation token. Each callback owns its bound event-stream pattern, retry state, optional
-operational session, notifications, and status registration. Bind the same concrete pattern in each
+its cancellation token. Each callback owns its bound event-stream pattern, retry state,
+notifications, and status registration. Bind the same concrete pattern in each
 fresh pass scope and reject a different pattern before invoking handlers. A broker lease controls
-placement. The native checkpoint comparison and the operational owner check fence durable writes.
+placement. The checkpoint comparison fences durable writes.
 
 The admission gate limits concurrent work in one worker. Each admitted pass creates one scope and
 disposes it before returning the permit, including when a handler or cleanup fails. The pass tells
-the worker to continue, wait for events, defer for retry or repair, acquire the journal, or handle
-a failure. Idle waits, retry delays between passes, and optional transport setup are outside the
-admission budget. Event wakeups and immediate continuations use the gate's priority lane. When
-peers are queued, a pass that has used its time slice yields after a confirmed batch and rejoins
-the ordinary lane. An in-progress batch keeps its transaction, checkpoint and exact replay bounds.
+the worker to continue, wait for events, defer admission, or handle a failure. Idle waits, retry
+delays between passes, and optional transport setup are outside the admission budget. Event wakeups
+and immediate continuations use the gate's priority lane. When peers are queued, a pass that has
+used its time slice yields after a confirmed batch and rejoins the ordinary lane. An in-progress
+batch keeps its transaction, checkpoint and exact replay bounds.
 
 ## Dependency admission
 
@@ -39,15 +39,12 @@ still apply. Cancellation, handler failures, unknown commits and generic timeout
 independently trigger reductions.
 
 A provider-declared connection-pool size caps its matching local dependency budget, including
-recovery and fleet-hint alignment. Cassie's `MaxPoolSize` therefore bounds concurrent projection
+recovery. Cassie's `MaxPoolSize` therefore bounds concurrent projection
 passes on each worker. Applications must still budget the aggregate connections across replicas
-against the shared server's capacity; fleet hints are advisory and do not reserve a global quota.
+against the shared server's capacity. Workers adapt independently and reserve no global quota.
 
-Fitz operational block notifications share the worker's operations budget. A worker's startup
-concurrency ceiling also caps how many notification targets it starts, up to the dispatcher's
-32-target maximum. The dispatcher pages through its target index according to available callback slots.
-Each read holds an admission permit and retries from the same cursor after a failure. Active callbacks
-hold a permit until their leased delivery settles.
+Reactor checkpoint saves and schedule firings share the worker's `operations` budget. Projector
+passes use `projections`.
 
 Application-owned dependencies can declare their own local ceiling and provider-specific pressure
 signal. Add the same name to `WorkloadOptions.Dependencies` and register the limit with the host:
@@ -79,35 +76,24 @@ retained history again and commits DDL with its fenced preparation receipt. Proc
 reacquires its permits before continuing. Prepared versions skip this lane.
 
 Inspect `Execution.Admission` locally or via Fitz for target, maximum, in-flight and waiting
-counts, adjustment time and reason, fleet starting value, peer observation time and fallback.
+counts, and adjustment time and reason.
 The meter records `portia.admission.decision` with `portia.reason` values `reduction`, `recovery`,
-`saturation` and `hint_failure`, plus queue time by dependency and gauges for the current target,
+and `saturation`, plus queue time by dependency and gauges for the current target,
 maximum and memory pause. [Instruments](observability.md#instruments)
 [Connection budgeting](application-setup.md#budget-connections)
 
 ## Durable progress
 
-A healthy idle workload can inspect its native checkpoint and journal without acquiring journal
-ownership. When a probe finds events or pending recovery, the worker retains the bound journal
-target after the probe scope and permit have been released. Each ownership acquisition attempt
-uses the gate's ordinary lane for the journal read and compare-and-exchange. The session reports
-`waiting_for_journal` and backs off with the permit returned. A retry that finds its own owner ID
-adopts the persisted row and keeps the recovery sources captured before the write. An attempt
-checks for revocation when admitted and again after reading the row.
+Each admitted pass opens a fresh scope, loads the stored checkpoint, and reads the next events. An
+idle workload stops there and commits nothing. A pass with events runs each batch and commits once.
 
-Once ownership is confirmed, the worker admits a fresh pass with the original wake priority. Its
-new scope reloads the authoritative native checkpoint, reconciles journal progress, checks any
-repair approval, persists the required attempt start, and runs the handler and receipt handling.
-Required journal failures keep that workload from advancing until authority is established.
-
-A projector commits its read-model updates with its native checkpoint. An operational reactor
-commits its checkpoint and completion receipt together. The journal may record diagnostic and repair
-state for a projector, while the projector's native checkpoint determines what it has processed.
-If a receipt is uncertain, retain that state until reconciliation establishes what committed. When a
-scope fails to dispose after a confirmed commit, preserve the committed progress and record cleanup
-separately. An expected business rejection is a domain outcome, and cross-aggregate assumptions still
-require the participants' authoritative outcomes. See [validation authority](validation-authority.md)
-and [operations](operations.md).
+A projector commits its read-model updates with its checkpoint. A reactor saves its checkpoint after
+the batch's effects succeed. The save compares the stored checkpoint with the one the pass loaded,
+so a revoked worker cannot move it. If a commit's outcome is unknown, the retry reloads the
+checkpoint before it runs a handler. When a scope fails to dispose after a confirmed commit,
+preserve the committed progress and record cleanup separately. An expected business rejection is a
+domain outcome, and cross-aggregate assumptions still require the participants' authoritative
+outcomes. See [validation authority](validation-authority.md) and [operations](operations.md).
 
 ## Notifications and shutdown
 
@@ -128,13 +114,15 @@ Preserve the original processing failure when cleanup also fails.
 The Fitz fleet keeps the lease scope open while a revoked partition stops. A grant that arrives
 during revocation is released without starting work. Owned partitions keep renewing through
 cleanup until it completes or reaches `PartitionStopTimeout`. An actual loss of ownership cancels
-work immediately. Worker shutdown also gives the membership lease the same bounded drain period,
-so it can stay renewable while partitions stop and the membership observer closes.
+work immediately, and that work has the same limit to stop. A worker that is shutting down gives up
+its membership before it waits for its partitions, so peers do not wait for its slowest one. A worker
+that lost its membership can rejoin while earlier partitions stop, and starts none of those again
+until they have.
 
 The `portia.workload.ready` metric records the first successful catch-up after the configured
 notification transport has attached, or after the first catch-up in polling mode. The metric
 remains recorded for the ownership callback. The [replica readiness probe](application-setup.md#worker-fleet-readiness)
-reports local admission conditions. Checkpoint and journal evidence govern durable progress.
+reports local admission conditions. The checkpoint governs durable progress.
 
 ## Acceptance checks
 
@@ -144,9 +132,8 @@ reports local admission conditions. Checkpoint and journal evidence govern durab
 | Admission and catch-up | The worker stays within its pass limit. Readiness follows catch-up, and a healthy idle subscription uses its backstop. | [Pass admission](../test/Portia.Tests/Workloads/WorkloadPassAdmissionTests.cs) and [backstop](../test/Portia.Tests/Workloads/WorkloadBackstopTests.cs) |
 | Retry and wakeup retention | With all 512 workloads retrying, 512 independent attempt counts survive with zero admission waiters or permits held by retries. A 256-entry wakeup queue defers overflow and admits an eligible cold pass after eight priority passes. | [Pass transitions](../test/Portia.Tests/Workloads/WorkloadPassTransitionTests.cs) |
 | Pass inputs and cleanup | A new scope cannot change the stream pattern. An already loaded checkpoint is used for that pass. A disposal error preserves the primary processing failure. | [Workload lifecycle](../test/Portia.Tests/Workloads/WorkloadLifecycleTests.cs) and [pass checkpoints](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs) |
-| Journal acquisition | The probe scope closes before acquisition. A peer can proceed during backoff. Revocation stops further attempts and a lost acknowledgement preserves one ownership write. A fresh scope reloads progress before processing. | [Journal acquisition](../test/Portia.Tests/Workloads/WorkloadJournalAcquisitionTests.cs) |
-| Durable start | A required journal outage pauses handler invocation. An idle healthy workload leaves the journal unowned. | [Operational execution](../test/Portia.Tests/Operations/OperationalExecutionTests.cs) and [journal acquisition](../test/Portia.Tests/Workloads/WorkloadJournalAcquisitionTests.cs) |
-| Durable completion | Lost confirmation or failed cleanup after a native commit preserves the checkpoint and prevents reapplying committed work. | [Operational projection](../test/Portia.Tests/Operations/OperationalProjectionTests.cs) |
+| Retry and suspension | A retry uses a fresh scope and the stored checkpoint. A permanently failed workload stays suspended through wakeups and rescans until it is assigned again, while its peers continue. Revocation stops further retries. | [Workload recovery](../test/Portia.Tests/Workloads/WorkloadRecoveryTests.cs) and [shard dispatch](../test/Portia.Tests/Workloads/ShardDispatchTests.cs) |
+| Durable completion | An idle pass commits nothing and a batch commits once. A lost reply or failed cleanup after a commit does not reapply the batch. A late writer is rejected after its successor advances. | [Projection recovery](../test/Portia.Tests/Projections/ProjectionRecoveryTests.cs) and [reactor runner](../test/Portia.Tests/Reactions/ReactorRunnerTests.cs) |
 | Failure and status | Permanent failures stop replay, transient failures retry within budget, and status registration failures leave processing available. | [Retry audit](../test/Portia.Tests/Workloads/RetryAuditTests.cs) and [status hosting](../test/Portia.Tests/Workloads/ProcessorStatusHostingTests.cs) |
 
 From the repository root, run these focused checks before extracting another part of the loop. The
@@ -156,11 +143,10 @@ to run the broker, Cassie, and crash integration tests for cross-process leases 
 ```sh
 dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release \
   --filter-class '*WorkloadLifecycleTests' --filter-class '*WorkloadPassAdmissionTests' \
-  --filter-class '*WorkloadPassCheckpointTests' --filter-class '*WorkloadJournalAcquisitionTests' \
+  --filter-class '*WorkloadPassCheckpointTests' --filter-class '*WorkloadRecoveryTests' \
   --filter-class '*WorkloadBackstopTests' --filter-class '*ProcessorStatusHostingTests' \
-  --filter-class '*PassGateTests' --filter-class '*OperationalRecoveryTests' \
-  --filter-class '*OperationalExecutionTests' --filter-class '*OperationalProjectionTests' \
-  --filter-class '*OperationalStartAcknowledgementTests' --filter-class '*OperationalValidationAuthorityTests' \
+  --filter-class '*PassGateTests' --filter-class '*ProjectionRecoveryTests' \
+  --filter-class '*ReactorRunnerTests' --filter-class '*OperationalValidationAuthorityTests' \
   --filter-class '*RetryAuditTests'
 ```
 
@@ -179,9 +165,7 @@ reconnect or overflow.
 
 Fitz supplies the driver with a membership snapshot function scoped to each owned shard. A
 snapshot indexes tenants and shares the registration names. It constructs a tenant workload
-identity when the driver enumerates it. Ownership acquisition performs one journal attempt per
-step. A retry reports its next due time and retains the same owner session so a lost reply can
-be reconciled by reading back the committed owner.
+identity when the driver enumerates it. A retry reports its next due time.
 
 Eligible passes from the same shard can use multiple worker slots. A shard queues at most one
 additional pass while the shared dispatch budget is full. Tenant removal cancels the active pass
@@ -223,7 +207,7 @@ Compare constrained cold starts separately from the large pattern gate.
 | --- | --- |
 | Fairness under skew | A repeatedly woken key cannot keep passing a key eligible for the same resource. In a deterministic clock test, measure admissions from the first pass slot with capacity for the cold key's required dependencies. Admit it within one ordinary scan plus the bounded priority burst, including after wakeup overflow. Include global work and tenant additions, and measure tail wait under skew in both qualification profiles. |
 | Failure isolation | One tenant's transient retries return the permit and retain the next due time. Permanent failure settles that workload's status. Verify another tenant progresses before the failed workload's next retry. Exercise a newer-schema wait when that policy lands, retaining its checkpoint and keeping peer progress observable. |
-| Fenced handoff and replay | Suspend a pass after it reads progress, revoke its shard, then let a successor advance the checkpoint. Reject a late old model write, journal write, or reactor checkpoint. Repeat with both old-to-new and new-to-old handoffs. If a pass committed before losing its reply, the successor reconciles the recorded progress before running handlers. Drop and duplicate wakeups during handoff and verify checkpoint, projection rows, and replay-safe effects. |
+| Fenced handoff and replay | Suspend a pass after it reads progress, revoke its shard, then let a successor advance the checkpoint. Reject a late old model write or reactor checkpoint. Repeat with both old-to-new and new-to-old handoffs. If a pass committed before losing its reply, the successor reconciles the recorded progress before running handlers. Drop and duplicate wakeups during handoff and verify checkpoint, projection rows, and replay-safe effects. |
 | Logical visibility | Replica readiness and processor status report catch-up, retry, blocked execution, and ownership for the same logical workload. An idle key and a failed key remain distinguishable outside a live pass. Exercise operator inspection after owner movement. |
 | Bounded work | Saturate the runnable set and provider pool, then release capacity. Scope counts remain at the admitted limit. Polling recovers coalesced signals, and the constrained fleet continues bootstrapping and making durable progress. |
 
@@ -235,15 +219,13 @@ unnecessary by the measured design. Keep resource limits in effect through the r
 [Shard dispatch](https://github.com/cntryl/portia/issues/610) ·
 [Admission cleanup](https://github.com/cntryl/portia/issues/611)
 
-Third-party implementations of `IWorkloadCoordinator` migrate from a lifetime callback per
-workload to owned partitions and bounded pass dispatch. Keep worker and provider ceilings and
-the current component and bootstrap identities. When measurement supports removal of fleet hint
-exchange, remove `FleetRunOptions.ShareAdmissionHints` and hint-specific status fields. Keep
-ordinary admission counts. Retire pressure-only callbacks on `WorkerDependencyCapacity` if tests
-show fixed ceilings and explicit provider refusal handling cover the same limits. Publish the
+Third-party implementations of `IWorkloadCoordinator` migrate from a lifetime callback per workload
+to owned partitions and bounded pass dispatch. Keep worker and provider ceilings and the current
+component and bootstrap identities. Retire pressure-only callbacks on `WorkerDependencyCapacity` if
+tests show fixed ceilings and explicit provider refusal handling cover the same limits. Publish the
 exact API and diagnostic changes with the migration, including Accounts and smoke consumers.
 
-Keep checkpoint names, canonical stream patterns, rebuild generations, shard placement, and
-operational journal keys. Reconstruct scheduling state from existing authority. Old and new
-hosts may own different shards during rollout, with the same lease revocation and durable write
-fences. Test a successor from either build resuming a checkpoint created by the other.
+Keep checkpoint names, canonical stream patterns, rebuild generations, and shard placement.
+Reconstruct scheduling state from existing authority. Old and new hosts may own different shards
+during rollout, with the same lease revocation and durable write fences. Test a successor from
+either build resuming a checkpoint created by the other.

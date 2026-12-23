@@ -237,10 +237,8 @@ jobs:
       - *ghcr_login
       - name: Test Cassie projections against Cassie and Fitz
         run: |
-          for project in Portia.Cassie.Tests Portia.Tests; do
-            dotnet test --project "test/$project/$project.csproj" --configuration Release \
-              --filter-trait "Category=CassieIntegration"
-          done
+          dotnet test --project test/Portia.Cassie.Tests/Portia.Cassie.Tests.csproj --configuration Release \
+            --filter-trait "Category=CassieIntegration"
 
   # These tests start and clean up their own isolated service containers.
   integration_durability:

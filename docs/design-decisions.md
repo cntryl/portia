@@ -11,9 +11,8 @@ correctness paths while retaining an explicit commit boundary. Generated dispatc
 enforce ordering and checkpoint behavior. Applications choose a batch size based on how many backend
 operations each event causes.
 
-The operations journal records one attempt per batch. When a single-event reactor fails inside a
-batch, the journal keeps that failed attempt and the reactor handles the batch's events one at a time.
-Events before the failure commit, and a block or repair plan names only the event that failed.
+The checkpoint is the only durable processing record, because it alone decides what runs next. Each
+batch therefore costs one commit. Failures are reported through live status, logs, and metrics.
 
 ## Projectors are pure; reactors cause effects
 
@@ -56,16 +55,15 @@ event. Send the command with its reaction context to preserve causation. Forward
 result when that outcome completes the reaction's required work. A recorded refusal can instead
 require a follow-up command to reject or compensate the parent operation. Return processing
 success after the required outcome is durable. Portia applies bounded retries to transient
-processing failures and faults immediately on permanent failures.
+processing failures and stops the workload immediately on permanent failures.
 
 Reactor processing is at least once by design. Effects run before the checkpoint commits, so a
-worker interruption in that window can replay effects that already completed. The operational
-completion receipt covers the checkpoint and journal. Portia supplies an effect ID helper and
-checkpoint recovery. The application owns deduplication, delivery tracking, and
+worker interruption in that window can replay effects that already completed. Portia supplies an
+effect ID helper and checkpoint recovery. The application owns deduplication, delivery tracking, and
 reconciliation of unknown outcomes at the participant that can confirm them. A review should verify
-that replay preserves the effect identity and that the receiving application or integration can resolve
-duplicate and ambiguous deliveries. See [reactions](projectors-and-reactors.md#reactions) and
-[processor operations](operations.md#failure-and-durability-semantics).
+that replay preserves the effect identity and that the receiving application or integration can
+resolve duplicate and ambiguous deliveries. See [reactions](projectors-and-reactors.md#reactions)
+and [processor operations](operations.md#what-commits-and-what-can-repeat).
 
 ## Fitz queues provide best-effort delivery across crashes
 
@@ -189,11 +187,11 @@ fixed set of `FleetRunOptions.ShardCount` shard leases (256 by default), so leas
 grow with tenants or processors. A shard runs all its workloads; one failing workload restarts on
 its own without releasing the shard. Portia does not reinterpret Fitz's broker-local lease token as
 a durable application fencing protocol: a revoked worker's late commit is rejected by the
-projector's checkpoint check inside its KV transaction, by the operational journal's owner check, or
-by the conditional reactor checkpoint. If revoked shard work ignores cancellation, Portia fails the
-runner and host after a bounded interval instead of knowingly allowing replacement work beside it.
-An unavailable lease inventory keeps owned shards running, since their leases keep them exclusive;
-an inventory that no longer lists the worker stops them.
+projector's checkpoint check inside its KV transaction or by the conditional reactor checkpoint. If
+revoked shard work ignores cancellation, Portia fails the runner and host after a bounded interval
+instead of knowingly allowing replacement work beside it. An unavailable lease inventory keeps owned
+shards running, since their leases keep them exclusive; an inventory that no longer lists the worker
+stops them.
 
 Fitz leases belong to live sessions. On confirmed session loss, Portia cancels the running callback
 and resumes work only after a fresh grant; it never treats a reconnect as proof that the previous

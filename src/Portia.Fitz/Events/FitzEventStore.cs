@@ -764,23 +764,6 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
             telemetryCount = events.Count;
             telemetryOutcome = "success";
-
-            if (ProcessingObservation.IsEnabled)
-            {
-                try
-                {
-                    foreach (var ev in events)
-                    {
-                        ProcessingObservation.Record("event", route, ev.Metadata.EventId.ToString(),
-                            ev.Metadata.ExecutionId?.ToString(), "committed");
-                    }
-                }
-                catch (Exception exception)
-                {
-                    PortiaTelemetry.RecordRunnerFault(nameof(FitzEventStore), RunnerFaultStage.Cleanup, exception,
-                        _logger);
-                }
-            }
         }
         catch (Exception exception)
         {

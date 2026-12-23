@@ -18,7 +18,7 @@ interface IWorkloadDescriptor
 
     CheckpointIdentity? ProjectionIdentity => null;
 
-    /// <summary>Gets the component's <see cref="ProcessorKinds" /> value, as operators and the journal name it.</summary>
+    /// <summary>Gets the component's <see cref="ProcessorKinds" /> value, as operators see it.</summary>
     string Kind { get; }
 
     void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName);
@@ -40,7 +40,7 @@ interface IWorkloadDescriptor
     );
 
     /// <summary>Runs one pass from <paramref name="checkpoint" />, or from a freshly loaded one when null.</summary>
-    /// <remarks>Hosting supplies the checkpoint it already loaded under the operational journal.</remarks>
+    /// <remarks>Hosting supplies the checkpoint it already loaded.</remarks>
     ValueTask<ProjectionPassResult> RunPass(
         IServiceProvider services,
         ProjectionRunOptions options,

@@ -24,7 +24,7 @@ public sealed class PatternScaleDurabilityTests(FitzBrokerFixture broker)
         await host.StartAsync(ct);
         await host.Events.AppendAsync(new EventStreamAddress(tenant, area, aggregate.ToString()), 0,
             [DomainEventSeed.Attach(new ScaleBenchmarkEvent(probe), aggregate, 1)], ct);
-        var durability = new PatternScaleDurability(client, shape, false, host.Events);
+        var durability = new PatternScaleDurability(client, shape, host.Events);
 
         // Act
         await durability.VerifyAsync(tenant, area, probe, TimeSpan.FromSeconds(30), ct);
@@ -54,7 +54,7 @@ public sealed class PatternScaleDurabilityTests(FitzBrokerFixture broker)
         var tail = await events.GetTailCursorAsync(pattern, ct);
         var checkpoints = new FitzKvCheckpointStore(client.Kv, shape.CheckpointRoute);
         await checkpoints.SaveAsync(new CheckpointIdentity("scale-reactor-0", pattern), new ProjectionCheckpoint(tail), ct);
-        var durability = new PatternScaleDurability(client, shape, false, events);
+        var durability = new PatternScaleDurability(client, shape, events);
 
         // Act
         var error = await Record.ExceptionAsync(() =>

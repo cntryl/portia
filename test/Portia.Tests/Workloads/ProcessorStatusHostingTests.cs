@@ -95,12 +95,12 @@ public sealed class ProcessorStatusHostingTests
         var status = new ProcessorRuntimeStatusRegistry().Start(identity, 3, clock, ownership: ct);
         var gate = new WorkerAdmission(1, clock);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
-            identity, null, null, status, null);
+            identity, null, status, null);
         status.Set("processing", "pass");
         using var held = await gate.EnterAsync([], false, ct);
 
         // Act
-        var run = pass.RunAsync(null, false, ct);
+        var run = pass.RunAsync(false, ct);
         var sampled = status.Observe();
         held.Dispose();
         var result = await run;
@@ -200,8 +200,8 @@ public sealed class ProcessorStatusHostingTests
         var notifier = new ColdNotifier();
         var notifications = new WorkloadNotifications(notifier, registration, TimeProvider.System, null, ct);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
-            new WorkloadIdentity("reactor"), null, notifications, null, null);
-        var processing = pass.RunAsync(null, false, ct).AsTask();
+            new WorkloadIdentity("reactor"), notifications, null, null);
+        var processing = pass.RunAsync(false, ct).AsTask();
         var aggregate = Uuid.CreateVersion4();
         var changed = new ValueChanged(1);
         changed.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, 1, DateTimeOffset.UtcNow));

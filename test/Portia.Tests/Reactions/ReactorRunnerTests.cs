@@ -21,7 +21,7 @@ public sealed class ReactorRunnerTests
         var options = new ProjectionRunOptions { MaxBatchSize = 2, ShouldYield = static () => true };
 
         // Act
-        var result = await runner.ExecutePassAsync(null, reactor, ProjectionCheckpoint.Start, options, ct: ct);
+        var result = await runner.ExecutePassAsync(reactor, ProjectionCheckpoint.Start, options, ct: ct);
 
         // Assert
         Assert.True(result.ContinueImmediately);
@@ -107,6 +107,43 @@ public sealed class ReactorRunnerTests
         // Assert
         Assert.IsType<ProjectionConcurrencyException>(exception);
         Assert.Equal(winner, await store.LoadAsync(identity, TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>A worker that finishes after its successor cannot move the checkpoint back.</summary>
+    [Fact]
+    public async Task ShouldRejectStaleSaveGivenSuccessorAdvancedDuringHandling()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await StoreValuesAsync(1, 2, 3);
+        var checkpoints = new RecordingCheckpointStore();
+        var successor = TestProcessors.Reactor(new RecordingSingleReactor(), checkpoints, Source, "handoff");
+        var advanced = ProjectionCheckpoint.Start;
+        var stale = TestProcessors.Reactor(new HandoffReactor(async () =>
+            advanced = await new ReactorRunner(events).RunAsync(successor, ProjectionCheckpoint.Start, ct: ct)),
+            checkpoints, Source, "handoff");
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(events)
+            .RunAsync(stale, ProjectionCheckpoint.Start, 1, ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.IsType<ProjectionConcurrencyException>(failure.InnerException);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.Equal(await events.CursorAfterAsync(Source, 3), advanced.Cursor);
+        Assert.Equal(advanced, await checkpoints.LoadAsync(new CheckpointIdentity("handoff", Source), ct));
+        Assert.Single(checkpoints.SavedCursors);
+    }
+
+    internal sealed class HandoffReactor(Func<Task> handOff) : IReactorHandler<ValueChanged>
+    {
+        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        {
+            await handOff();
+            return Result.Success;
+        }
     }
 
     /// <summary>An unsupported checkpoint store is rejected before reactor effects run.</summary>
@@ -262,7 +299,7 @@ public sealed class ReactorRunnerTests
         Assert.Equal([third.ToString(), fifth.ToString(), sixth.ToString()], checkpoints.SavedCursors);
     }
 
-    /// <summary>The last successful checkpoint bounds replay of ordered single-event effects.</summary>
+    /// <summary>Only the failed event repeats, with the same effect ID.</summary>
     [Fact]
     public async Task ShouldReplayWithSameEffectIdGivenFailureWithinSingleEventBatch()
     {
@@ -273,7 +310,7 @@ public sealed class ReactorRunnerTests
         var handler = new RecordingSingleReactor { FailOnVersion = 4 };
         var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-single");
         var runner = new ReactorRunner(store);
-        var second = await store.CursorAfterAsync(Source, 2);
+        var third = await store.CursorAfterAsync(Source, 3);
         var fifth = await store.CursorAfterAsync(Source, 5);
 
         // Act
@@ -286,11 +323,10 @@ public sealed class ReactorRunnerTests
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal(saved, failure.Checkpoint);
-        Assert.Equal(second, saved.Cursor);
+        Assert.Equal(third, saved.Cursor);
         Assert.Equal(fifth, completed.Cursor);
-        Assert.Equal([1UL, 2UL, 3UL, 4UL, 3UL, 4UL, 5UL], handler.AggregateVersions);
-        Assert.Equal(handler.EffectIds[2], handler.EffectIds[4]);
-        Assert.Equal(handler.EffectIds[3], handler.EffectIds[5]);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 4UL, 5UL], handler.AggregateVersions);
+        Assert.Equal(handler.EffectIds[3], handler.EffectIds[4]);
     }
 
     /// <summary>Actor snapshots exposed by one reaction cannot mutate another reaction in the same pass.</summary>
@@ -431,8 +467,64 @@ public sealed class ReactorRunnerTests
         return store;
     }
 
+    /// <summary>Startup, ordinary idle passes and takeover only read the stored cursor.</summary>
+    [Fact]
+    public async Task ShouldSaveOnceGivenOneSuccessfulBatchAndIdleSuccessor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var checkpoints = new RecordingCheckpointStore();
+        var identity = new CheckpointIdentity("standalone", Source);
+        var handler = new RecordingSingleReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, identity.ComponentName);
+        var events = await StoreValuesAsync(1, 2, 3, 4, 5);
+
+        // Act
+        var startup = await checkpoints.LoadAsync(identity, ct);
+        var committed = await new ReactorRunner(events).RunAsync(reactor, startup, ct: ct);
+        var progress = await checkpoints.LoadAsync(identity, ct);
+        var resumed = await new ReactorRunner(events).RunAsync(reactor, progress, ct: ct);
+
+        // Assert
+        Assert.Equal(ProjectionCheckpoint.Start, startup);
+        Assert.Equal(committed, resumed);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL], handler.AggregateVersions);
+        Assert.Equal(committed.Cursor.ToString(), Assert.Single(checkpoints.SavedCursors));
+    }
+
+    /// <summary>A lost reply requires reloading the saved cursor before another invocation.</summary>
+    [Fact]
+    public async Task ShouldResumeAtCommittedCursorGivenLostSaveResponse()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = await StoreValuesAsync(1, 2);
+        var checkpoints = new RecordingCheckpointStore { LoseReply = true };
+        var handler = new RecordingSingleReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "lost-reply");
+        var runner = new ReactorRunner(events);
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var saved = await checkpoints.LoadAsync(identity, ct);
+        var resumed = await runner.RunAsync(reactor, saved, ct: ct);
+
+        // Assert
+        var diagnostic = Assert.IsType<ProcessorFailureException>(failure);
+        Assert.Equal(ProcessorFailureStage.Committing, diagnostic.Stage);
+        Assert.IsType<IOException>(diagnostic.InnerException);
+        Assert.True(diagnostic.CommitOutcomeUnknown);
+        Assert.Equal(await events.CursorAfterAsync(Source, 2), saved.Cursor);
+        Assert.Equal(saved, resumed);
+        Assert.Equal([1UL, 2UL], handler.AggregateVersions);
+        Assert.Single(checkpoints.SavedCursors);
+    }
+
     sealed class RecordingCheckpointStore : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
     {
+        internal bool LoseReply { get; init; }
         ProjectionCheckpoint _checkpoint;
 
         public List<string> SavedCursors { get; } = [];
@@ -468,7 +560,9 @@ public sealed class ReactorRunnerTests
 
             _checkpoint = checkpoint;
             SavedCursors.Add(checkpoint.Cursor.ToString());
-            return ValueTask.CompletedTask;
+            return LoseReply
+                ? ValueTask.FromException(new IOException("reply lost"))
+                : ValueTask.CompletedTask;
         }
     }
 

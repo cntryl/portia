@@ -85,7 +85,7 @@ to 32.
 |---|---|
 | `portia.component.name`, `portia.runner.name` | The registered processor, and `projector` or `reactor` |
 | `portia.processor.event.count` | Events in the batch |
-| `portia.processor.batch.limit` | The batch limit in effect, after host pressure, recovery, or isolation of a failed batch |
+| `portia.processor.batch.limit` | The batch limit in effect, which host pressure can lower |
 | `portia.processor.batch.configured_limit` | The registered `MaxBatchSize` |
 | `portia.processor.link.omitted_count` | Source traces beyond the link limit, when there are any |
 | `portia.processor.lag` | Age in seconds of the batch's last event when the span ended |
@@ -98,15 +98,13 @@ so the last one present on a failed batch is where it failed.
 |---|---|
 | `portia.processor.admission.duration` | The pass's wait for a permit, on its first batch only. It ended before the span started. |
 | `portia.processor.source_read.duration` | Reading the batch's events. It ended before the span started. |
-| `portia.processor.journal_start.duration` | Recording the durable attempt, when operations are enabled |
 | `portia.processor.store_begin.duration` | Opening a projector's store batch, including any wait for a connection |
 | `portia.processor.handler.duration` | The application's handler |
-| `portia.processor.commit.duration` | Committing progress, and a projector's rows and journal confirmation |
+| `portia.processor.commit.duration` | Committing progress, and a projector's rows |
 
 A failed batch has error status but no exception event, because exception messages can contain
-application data. The runner's log has the exception. A reactor batch that fails on one event has a
-`fault` span, followed by one span for each event as it is retried alone. When a projector's rows
-commit but its journal confirmation fails, the span reports `fault` and the batch metric `success`.
+application data. The worker's failure log, event 2001, has the exception type and provider code.
+Each retry of the batch has its own span.
 
 ## Instruments
 
@@ -129,8 +127,6 @@ dimensions.
 | `portia.processor.batch.duration` | Histogram | `s` | `portia.component.name`, `portia.runner.name`, `portia.outcome` |
 | `portia.processor.event.count` | Counter | `{event}` | `portia.component.name`, `portia.runner.name` |
 | `portia.processor.lag` | Histogram | `s` | `portia.component.name`, `portia.runner.name` |
-| `portia.journal.write.duration` | Histogram | `s` | `portia.component.name`, `portia.transition`, `portia.outcome` |
-| `portia.journal.record.size` | Histogram | `By` | `portia.component.name`, `portia.transition` |
 | `portia.admission.queue.duration` | Histogram | `s` | `portia.dependency` |
 | `portia.admission.decision` | Counter | `{decision}` | `portia.reason` |
 | `portia.admission.target` | Gauge | `{pass}` | none |
@@ -154,12 +150,6 @@ An append confirmed by readback contributes to the successful duration and event
 An owned workload contributes to `portia.workload.ready` after its initial catch-up reaches idle
 and its wakeup subscription is established, when a notifier is configured. It leaves both workload
 counts when ownership ends.
-
-Journal transitions are `ownership-acquisition`, `attempt-start`, `reactor-completion`,
-`projector-confirmation`, `failure-recording`, and `journal-transition` for the rest. Each write
-attempt records its duration, with the outcome `conflict` when another owner or revision won. Record
-size counts the bytes a successful Fitz write stored, not the history it kept. It grows with the
-batch, so growth at a steady batch size means a record is carrying something it should not.
 
 Fleet lease events are `granted`, `released`, `unconfirmed` when a release could not be confirmed, or
 `lost`.

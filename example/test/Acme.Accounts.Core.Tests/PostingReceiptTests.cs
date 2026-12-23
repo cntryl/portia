@@ -108,7 +108,7 @@ public sealed class PostingReceiptTests
         Assert.False(failure.IsTransient);
         Assert.Equal(DomainEventPosition.FromRecord(posting), Assert.Single(store.Lookups));
         await EventAssert.StreamAsync(store, ReceiptStream(posting), [], ct);
-        Assert.Equal(ProjectionCheckpoint.Start, await ReadCheckpointAsync(app, ct));
+        Assert.Equal(await CheckpointBeforeAsync(store, posting, ct), await ReadCheckpointAsync(app, ct));
     }
 
     /// <summary>Replay resolves missing evidence and ambiguous receipt commits through the same command.</summary>
@@ -137,7 +137,7 @@ public sealed class PostingReceiptTests
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.True(failure.IsTransient);
-        Assert.Equal(ProjectionCheckpoint.Start, failedCheckpoint);
+        Assert.Equal(await CheckpointBeforeAsync(store, posting, ct), failedCheckpoint);
         Assert.Equal(expected, replayed);
         Assert.Equal(replayed, await ReadCheckpointAsync(app, ct));
         Assert.Equal([DomainEventPosition.FromRecord(posting), DomainEventPosition.FromRecord(posting)], store.Lookups);
@@ -185,6 +185,26 @@ public sealed class PostingReceiptTests
         }
 
         throw new InvalidOperationException("The deposit did not commit a posting.");
+    }
+
+    // Progress stops just before the posting whose reaction failed, so only that posting replays.
+    static async ValueTask<ProjectionCheckpoint> CheckpointBeforeAsync(
+        ReceiptTestStore store,
+        DomainEventRecord posting,
+        CancellationToken ct
+    )
+    {
+        var checkpoint = ProjectionCheckpoint.Start;
+
+        await foreach (var record in store.ReadAsync(Identity.Pattern, EventCursor.Start, ct))
+        {
+            if (record.Event.Metadata.EventId == posting.Event.Metadata.EventId)
+                return checkpoint;
+
+            checkpoint = new ProjectionCheckpoint(record.NextCursor);
+        }
+
+        throw new InvalidOperationException("The posting is missing from its source.");
     }
 
     static EventStreamAddress ReceiptStream(DomainEventRecord posting) =>

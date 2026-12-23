@@ -103,10 +103,6 @@ public sealed class PortiaProbeTests
         var observation = runtime.Start(new WorkloadIdentity("reference-data"), 1, TimeProvider.System,
             ownership.Token, bootstrap: true);
         observation.Set("pending", "prerequisite", "dependency_unavailable", "check_prerequisites");
-        var journal = runtime.Start(new WorkloadIdentity("projector"), 3, TimeProvider.System, ownership.Token);
-        var now = DateTimeOffset.UtcNow;
-        journal.SetJournalWait(new OperationalJournalWait("ownership-acquisition", "workload-lock-conflict",
-            now.AddSeconds(-35), now.AddSeconds(5), 3), TimeSpan.FromSeconds(30), now);
         await host.StartAsync(ct);
         var probes = host.Services.GetRequiredService<PortiaProbes>();
 
@@ -120,7 +116,7 @@ public sealed class PortiaProbeTests
         Assert.Equal(HealthStatus.Unhealthy, pending.Status);
         Assert.Equal(1, pending.Entries["portia_worker_runtime"].Data["bootstrap_incomplete"]);
         Assert.Equal(8, pending.Entries["portia_worker_runtime"].Data["worker_admission_target"]);
-        Assert.Equal(1, pending.Entries["portia_worker_runtime"].Data["handoff_overdue"]);
+        Assert.DoesNotContain("handoff_overdue", pending.Entries["portia_worker_runtime"].Data.Keys);
         Assert.Equal(1L, pending.Entries["portia_worker_runtime"].Data["schedule_skipped"]);
         Assert.Equal(HealthStatus.Healthy, completed.Status);
     }

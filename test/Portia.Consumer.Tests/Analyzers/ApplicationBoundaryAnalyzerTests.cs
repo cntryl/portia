@@ -171,8 +171,6 @@ public sealed class ApplicationBoundaryAnalyzerTests
     [InlineData("Shop.Common", "Cntryl.Portia.Fitz", true)]
     [InlineData("Shop.Common", "Portia.DependencyInjection", true)]
     [InlineData("Shop.Core", "Portia.Fitz", true)]
-    [InlineData("Shop.Core", "Portia.Operations.AspNetCore", true)]
-    [InlineData("Shop.Api", "Portia.Operations.AspNetCore", false)]
     [InlineData("Shop.Core", "Portia.Cassie", true)]
     [InlineData("Shop.Core", "Portia.Communications.Abstractions", false)]
     [InlineData("Shop.Common", "Portia.Communications.Abstractions", false)]

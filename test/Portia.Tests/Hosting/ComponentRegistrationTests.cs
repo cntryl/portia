@@ -30,6 +30,29 @@ public sealed class ComponentRegistrationTests
         Assert.NotNull(bus);
     }
 
+    /// <summary>A component the generator did not see is refused when it is registered, not when it first runs.</summary>
+    /// <param name="reactor">Whether to register a reactor instead of a projector.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldRejectRegistrationGivenComponentWithoutGeneratedDispatch(bool reactor)
+    {
+        // Arrange
+        var portia = new ServiceCollection().AddPortia();
+        var source = EventStreamPattern.ForPattern("test", "undispatched");
+
+        // Act
+        var error = Record.Exception(() => reactor
+            ? portia.AddReactor<Undispatched>("undispatched", source)
+            : portia.AddProjector<Undispatched, ITestProjectionRepository>(new CheckpointIdentity("undispatched", source)));
+
+        // Assert
+        Assert.StartsWith("Missing generated dispatch", Assert.IsType<InvalidOperationException>(error).Message,
+            StringComparison.Ordinal);
+    }
+
+    internal sealed class Undispatched : IProjector, IReactor;
+
     /// <summary>
     ///     Verifies that a concrete reactor is resolvable after explicit registration.
     /// </summary>

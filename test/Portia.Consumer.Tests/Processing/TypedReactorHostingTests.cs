@@ -73,20 +73,13 @@ public sealed class TypedReactorHostingTests
         var portia = services.AddPortia();
         _ = portia.AddReactor<RetryingDepositReactor>("record", EventStreamPattern.ForTenant("accounts"));
         _ = portia.AddReactor<RetryingDepositReactor>("record", EventStreamPattern.ForTenant("accounts"));
-        _ = portia.AddFitz(new Cntryl.Fitz.ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => fitz.UseOperations("kv://test/state/progress"));
-        using var provider = services.BuildServiceProvider();
 
         // Act
         var failure = Record.Exception(() => portia.AddReactor<RetryingDepositReactor>("record",
             EventStreamPattern.ForTenant("other")));
-        var topology = provider.GetRequiredService<IApplicationTopology>().Describe();
 
         // Assert
         Assert.Contains("record", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
-        var processor = Assert.Single(topology.Processors);
-        Assert.Equal("record", processor.Name);
-        Assert.Equal(typeof(RetryingDepositReactor).FullName, processor.Component);
-        Assert.Contains(typeof(Deposited).FullName!, Assert.Single(processor.Subscriptions), StringComparison.Ordinal);
+        _ = Assert.Single(services, service => service.ServiceType == typeof(RetryingDepositReactor));
     }
 }

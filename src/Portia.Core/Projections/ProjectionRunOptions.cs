@@ -29,6 +29,9 @@ public sealed record ProjectionRunOptions
     // How long the pass waited for admission, reported on its first batch's span.
     internal TimeSpan? AdmissionWait { get; init; }
 
+    // Cancelled when another worker can already own this processor, so a stopping pass must not save for it.
+    internal CancellationToken OwnershipLost { get; init; }
+
     // A bounded fixture can still complete version activation on an empty source after spending its event budget.
     internal bool CheckIdle { get; init; }
 

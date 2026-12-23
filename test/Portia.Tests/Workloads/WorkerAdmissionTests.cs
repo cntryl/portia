@@ -75,6 +75,30 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(0, flapped.Target);
     }
 
+    /// <summary>Setting the wall clock back must not hold a recovered worker at reduced concurrency.</summary>
+    [Fact]
+    public void ShouldRecoverGivenClockSetBackAfterHostPressure()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock);
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16L * 1024 * 1024, 512L * 1024 * 1024, true, false));
+        var healthy = new WorkerHostPressureSample(1, 256L * 1024 * 1024, 512L * 1024 * 1024, false, false);
+        gate.ObserveHostPressure(healthy);
+
+        // Act
+        clock.SetBack(TimeSpan.FromMinutes(1));
+
+        for (var sample = 0; sample < 4; sample++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            gate.ObserveHostPressure(healthy);
+        }
+
+        // Assert
+        Assert.Equal(4, gate.ObserveWorker().Target);
+    }
+
     /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
     [Fact]
     public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()
@@ -238,29 +262,6 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(2, target);
     }
 
-    /// <summary>A larger peer target cannot raise a projection budget above the local Cassie pool.</summary>
-    [Fact]
-    public void ShouldKeepProjectionPoolLimitGivenLargerFleetHint()
-    {
-        // Arrange
-        var clock = new ManualTestClock();
-        var classifier = new CapacityClassifier(static (_, _) => WorkerAdmission.Projections,
-            PoolSize: 1, Dependency: WorkerAdmission.Projections);
-        var gate = new WorkerAdmission(8, clock, [classifier]);
-        gate.Register([WorkerAdmission.Projections]);
-        var peers = new Dictionary<string, PeerTarget>
-        {
-            [WorkerAdmission.Projections] = new(8, clock.GetUtcNow())
-        };
-
-        // Act
-        gate.Align(peers, joining: true);
-        var target = gate.Observe([WorkerAdmission.Projections]).Single().Target;
-
-        // Assert
-        Assert.Equal(1, target);
-    }
-
     /// <summary>An application-owned pool caps its matching dependency budget.</summary>
     [Fact]
     public void ShouldBoundApplicationDependencyGivenSmallPool()
@@ -278,31 +279,6 @@ public sealed class WorkerAdmissionTests
         // Assert
         Assert.Equal(2, budget.Target);
         Assert.Equal("dependency_capacity", budget.Reason);
-    }
-
-    /// <summary>Fleet hints cannot raise an application dependency above its local pool.</summary>
-    [Fact]
-    public void ShouldKeepApplicationDependencyLimitGivenLargerFleetHint()
-    {
-        // Arrange
-        var clock = new ManualTestClock();
-        var services = new ServiceCollection();
-        _ = services.AddSingleton(new PortiaWorkerOptions { MaxConcurrentPasses = 8 });
-        _ = services.AddSingleton(new WorkerDependencyCapacity("catalog.pool", 2));
-        _ = services.AddSingleton<TimeProvider>(clock);
-        using var provider = services.BuildServiceProvider();
-        var gate = WorkerAdmission.Create(provider);
-        var peers = new Dictionary<string, PeerTarget>
-        {
-            ["catalog.pool"] = new(8, clock.GetUtcNow())
-        };
-
-        // Act
-        gate.Align(peers, joining: true);
-        var budget = gate.Observe(["catalog.pool"]).Single();
-
-        // Assert
-        Assert.Equal(2, budget.Target);
     }
 
     /// <summary>An application-owned pool signal reduces only its named dependency.</summary>
@@ -692,29 +668,6 @@ public sealed class WorkerAdmissionTests
 
         // Assert
         Assert.Equal([4, 4, 2], gate.Observe(dependencies).Select(budget => budget.Target));
-    }
-
-    /// <summary>Re-reading the same peer sample cannot establish sustained pressure.</summary>
-    [Fact]
-    public void ShouldRequireNewerEvidenceGivenRepeatedLowHint()
-    {
-        // Arrange
-        var clock = new ManualTestClock();
-        var gate = new WorkerAdmission(64, clock);
-        gate.Register(["events"]);
-        var hint = new Dictionary<string, PeerTarget> { ["events"] = new(1, clock.GetUtcNow()) };
-
-        // Act
-        gate.Align(hint, false);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        gate.Align(hint, false);
-        var repeated = gate.Targets()["events"];
-        hint["events"] = new PeerTarget(1, clock.GetUtcNow());
-        gate.Align(hint, false);
-
-        // Assert
-        Assert.Equal(4, repeated);
-        Assert.Equal(3, gate.Targets()["events"]);
     }
 
     /// <summary>Unknown outcomes and generic handler failures do not signal capacity pressure.</summary>
