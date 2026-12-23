@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -23,82 +22,8 @@ public sealed class PortiaFitzBuilder
     string? _tenantSnapshotRoute;
     KvDurability _tenantSnapshotDurability;
     bool _workerSelectionExplicit;
-    bool _operations;
     string? _processorStatusNamespace;
     ServiceDescriptor? _coordinatorRegistration;
-
-    /// <summary>
-    /// Enables durable diagnosis and worker-owned recovery with synchronous completion receipts.
-    /// Operations owns the reactor checkpoint registration for this host.
-    /// </summary>
-    public PortiaFitzBuilder UseOperations(string checkpointBaseRoute, Action<OperationalOptions>? configure = null)
-    {
-        var route = FitzKvCheckpoints.Route(checkpointBaseRoute, nameof(checkpointBaseRoute));
-
-        if (_checkpointRoute is not null || _operations
-                                         || _application.Services.Any(s =>
-                                             s.ServiceType == typeof(IProjectionCheckpointStore)
-                                             || s.ServiceType == typeof(IOperationalStore)))
-        {
-            throw new InvalidOperationException(
-                "Operations conflicts with an existing checkpoint or operational registration.");
-        }
-
-        var options = new OperationalOptions();
-        configure?.Invoke(options);
-        options.Validate();
-        var notificationScopes = options.BlockNotificationScopes.Distinct().ToArray();
-        options.BlockNotificationScopes = Array.AsReadOnly(notificationScopes);
-        _operations = true;
-        _checkpointRoute = route;
-        _checkpointDurability = KvDurability.Sync;
-        var services = _application.Services;
-        _ = services.AddSingleton(options);
-        _ = services.AddSingleton(provider =>
-        {
-            var client = provider.GetRequiredService<IFitzClientAccessor>().Client;
-            return new FitzOperationalStore(client.Kv, route, notificationScopes, provider.GetService<TimeProvider>(),
-                client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize);
-        });
-        _ = services.AddSingleton<IOperationalStore>(p => p.GetRequiredService<FitzOperationalStore>());
-        _ = services.AddSingleton<IOperationalReactionCheckpointStore>(p =>
-            p.GetRequiredService<FitzOperationalStore>());
-        _ = services.AddSingleton<IProjectionCheckpointStore>(p => p.GetRequiredService<FitzOperationalStore>());
-        services.TryAddSingleton<IApplicationTopology, GeneratedApplicationTopology>();
-        services.TryAddSingleton<IPortiaOperations>(provider => PortiaOperations.Create(
-            provider.GetService<IConfiguration>(), provider.GetRequiredService<IOperationalStore>(),
-            provider.GetRequiredService<OperationalOptions>(), provider.GetRequiredService<IApplicationTopology>(),
-            provider.GetService<IOperationalAuthorizer>(), provider.GetService<TimeProvider>()));
-        services.TryAddScoped<OperationalExecution>();
-
-        if (notificationScopes.Length > 0)
-        {
-            _ = _application.ConfigureWorker("Portia.Fitz.BlockNotifications", workers =>
-                workers.AddHostedService(CreateBlockDispatcher));
-
-            FitzBlockNotificationDispatcher CreateBlockDispatcher(IServiceProvider provider)
-            {
-                var observers = services.Where(static s =>
-                    s.ServiceType == typeof(IOperationalBlockObserver) && !s.IsKeyedService).ToArray();
-
-                if (observers is not [{ Lifetime: ServiceLifetime.Scoped }])
-                {
-                    throw new InvalidOperationException(
-                        "Operational block notifications require exactly one scoped IOperationalBlockObserver.");
-                }
-
-                return new FitzBlockNotificationDispatcher(provider.GetRequiredService<FitzOperationalStore>(),
-                    new FitzPartitionLeaseCompetitor(provider.GetRequiredService<IFitzClientAccessor>().Client.Lease),
-                    provider.GetRequiredService<IServiceScopeFactory>(), notificationScopes,
-                    provider.GetService<TimeProvider>() ?? TimeProvider.System,
-                    provider.GetRequiredService<PortiaDependencyStartup>(),
-                    provider.GetService<ILogger<FitzBlockNotificationDispatcher>>(),
-                    provider.GetRequiredService<WorkerAdmission>());
-            }
-        }
-
-        return this;
-    }
 
     internal PortiaFitzBuilder(PortiaBuilder application)
     {
@@ -357,9 +282,6 @@ public sealed class PortiaFitzBuilder
     /// <exception cref="InvalidOperationException">The application selected conflicting checkpoint settings.</exception>
     public PortiaFitzBuilder UseKvCheckpoints(string route, KvDurability durability)
     {
-        if (_operations)
-            throw new InvalidOperationException("Independent checkpoint registrations cannot coexist with operations.");
-
         var validated = FitzKvCheckpoints.Route(route, nameof(route));
         _ = FitzKvCheckpoints.RequireDurability(durability);
 

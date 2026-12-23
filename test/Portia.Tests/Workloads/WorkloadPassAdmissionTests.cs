@@ -59,13 +59,13 @@ public sealed class WorkloadPassAdmissionTests
             options => options.Processing = new ProjectionRunOptions { MaxBatchSize = 64, MaxEventsPerPass = 256 });
         var gate = new WorkerAdmission(4, TimeProvider.System);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
-            new WorkloadIdentity("processor"), null, null, null, null);
+            new WorkloadIdentity("processor"), null, null, null);
         var pressure = new WorkerHostPressureSample(2, 50, 512, true, false);
         gate.ObserveHostPressure(pressure);
         gate.ObserveHostPressure(pressure);
 
         // Act
-        var result = await pass.RunAsync(null, false, ct);
+        var result = await pass.RunAsync(false, ct);
 
         // Assert
         Assert.Null(result.Failure);

@@ -48,7 +48,6 @@ sealed class ProcessorPassTrace
 // One batch's span. Entering a stage ends the one before it, so a stage that fails still reports its time.
 sealed class ProcessorBatchTrace(ProcessorPassTrace pass, Activity activity, DateTimeOffset lastOccurrence) : IDisposable
 {
-    internal const string JournalStart = "portia.processor.journal_start.duration";
     internal const string StoreBegin = "portia.processor.store_begin.duration";
     internal const string Handler = "portia.processor.handler.duration";
     internal const string Commit = "portia.processor.commit.duration";

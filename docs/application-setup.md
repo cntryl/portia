@@ -379,10 +379,12 @@ that ensures them. Every worker replica safely reapplies definitions through the
 route upsert. Declarations removed from setup remain durable until explicitly canceled.
 
 Each hosted projector/reactor pass retries failures with exponential backoff beginning at its
-`PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures fault
-the worker with `WorkloadFailureException` by default; configure `FailureAttemptLimit` when
-registering the workload. A successful pass resets the count. Portia does not skip the failing
-event or advance its checkpoint, because doing so would make a projection incomplete.
+`PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures stop the
+workload by default; configure `FailureAttemptLimit` when registering it. A successful pass resets
+the count. In a Fitz fleet the stopped workload is suspended and its peers continue. With
+`UseSingleProcessWorkloads()` the worker faults with `WorkloadFailureException`. Portia does not skip
+the failing event or advance its checkpoint, because doing so would make a projection incomplete.
+[When a processor fails](operations.md#when-a-processor-fails)
 
 A worker reading a known event at a newer, unsupported schema version pauses the affected
 projector or reactor and reports `waiting_for_event_schema`. The checkpoint stays at the last
@@ -523,10 +525,9 @@ portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
 Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
 names. The built-in names are `events`, `projections`, and `operations`. For Fitz sends, declare
 `fitz.queue`, `fitz.notice`, or `fitz.schedule` to apply explicit full or busy responses to the
-corresponding dependency. Fitz uses the application
-client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
-access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
-for local control. [Worker admission](workload-execution-design.md#dependency-admission)
+corresponding dependency. Each worker adapts on its own. Fleet coordination uses only Fitz leases,
+so its connection needs no KV, queue, or stream access. [Worker
+admission](workload-execution-design.md#dependency-admission)
 
 Workload registration belongs in shared setup. Typed projectors and reactors take their scope
 from the source pattern:

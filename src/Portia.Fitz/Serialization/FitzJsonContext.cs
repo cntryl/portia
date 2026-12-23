@@ -9,8 +9,5 @@ namespace Cntryl.Portia;
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(FitzScheduledRequestEnvelope))]
 [JsonSerializable(typeof(FitzTenantDirectorySnapshotManifest))]
-[JsonSerializable(typeof(OperationalProcessorState))]
-[JsonSerializable(typeof(OperationalTarget))]
-[JsonSerializable(typeof(FitzBlockDelivery))]
 [JsonSerializable(typeof(FitzFilteredCheckpointReceipt))]
 sealed partial class FitzJsonContext : JsonSerializerContext;

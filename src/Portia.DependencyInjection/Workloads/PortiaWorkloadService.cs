@@ -16,24 +16,17 @@ sealed partial class PortiaWorkloadService(
     ILogger<PortiaWorkloadService>? logger = null,
     ILogger<MultiTenantRunner>? tenantLogger = null,
     PortiaDependencyStartup? startup = null,
-    IOperationalStore? operationalStore = null,
-    OperationalOptions? operationalOptions = null,
     IProcessorStatusRpcRegistrar? statusRpc = null,
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
     PortiaWorkerOptions? workerOptions = null,
     IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null,
     IEnumerable<CapacityClassifier>? classifiers = null,
-    IOperationalFailureRedactor? failureRedactor = null,
     IWorkerHostPressureSampler? hostPressureSampler = null,
     WorkerAdmission? workerAdmission = null,
     IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null,
     IEnumerable<IWorkloadPartitionCoordinator>? partitionCoordinators = null,
     PortiaWorkerDrain? drain = null) : BackgroundService, IHostedLifecycleService
 {
-    [LoggerMessage(Level = LogLevel.Error,
-        Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
-    static partial void LogJournalConfigurationFailure(ILogger logger, string component, Exception exception);
-
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Worker host pressure sampling failed; admission remains at its current target")]
     static partial void LogPressureSamplingFailure(ILogger logger, Exception exception);
@@ -54,7 +47,7 @@ sealed partial class PortiaWorkloadService(
     readonly ITransientExceptionClassifier[] _transientExceptionClassifiers = [.. transientExceptionClassifiers ?? []];
     readonly Lock _startingGate = new();
 
-    // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
+    // Bounds concurrent passes and bootstrap attempts; waits hold no permit.
     readonly WorkerAdmission _passes = workerAdmission ?? WorkerAdmission.Create(workerOptions, hostPressureSampler,
         timeProvider ?? TimeProvider.System, classifiers);
     IWorkloadCoordinator? _coordinator;
@@ -121,31 +114,8 @@ sealed partial class PortiaWorkloadService(
 
         _passes.Register(_registrations.SelectMany(item => item.Dependencies));
 
-        if (operationalStore is not null)
-            _passes.Register([WorkerAdmission.Operations]);
-
         if (((object?)_partitionCoordinator ?? _coordinator) is IAdmissionCoordinator fleet)
             fleet.Admission = _passes;
-
-        if (_registrations.Length != 0 && operationalStore is not null)
-        {
-            if (operationalOptions is null || !available.IsService(typeof(OperationalExecution)))
-            {
-                throw new InvalidOperationException(
-                    "Operational workers require the complete operations registration from their infrastructure builder.");
-            }
-
-            operationalOptions.Validate();
-            await using var operationalScope = scopes.CreateAsyncScope();
-            var checkpoints = operationalScope.ServiceProvider.GetServices<IProjectionCheckpointStore>().ToArray();
-
-            if (checkpoints.Length != 1 || !ReferenceEquals(checkpoints[0],
-                    operationalScope.ServiceProvider.GetService<IOperationalReactionCheckpointStore>()))
-            {
-                throw new InvalidOperationException(
-                    "Operational workers require exactly one operational checkpoint registration.");
-            }
-        }
 
         foreach (var registration in _registrations)
         {
@@ -710,19 +680,12 @@ sealed partial class PortiaWorkloadService(
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         ValueTask<IAsyncDisposable> statusTask = default;
-        var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
-            observation, _logger, operationalOptions is null ? null : state =>
-                !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
-
-        var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
-            operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
-                _clock, null, failureRedactor),
-            (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
+        var pass = new WorkloadPass(scopes, _passes, registration, identity, notifications, observation, _logger);
+        var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger);
 
         pass.ConfigureObservation();
 
         var ready = false;
-        OperationalJournalConfigurationException? blocked = null;
 
         if (statusLifetime is not null)
         {
@@ -734,23 +697,7 @@ sealed partial class PortiaWorkloadService(
 
         async ValueTask<WorkloadPassTransition.Decision> StepAsync(bool woken, CancellationToken token)
         {
-            WorkloadPassTransition.Decision decision;
-
-            try
-            {
-                decision = await transition.StepAsync(woken, token).ConfigureAwait(false);
-            }
-            catch (OperationalJournalConfigurationException configuration)
-            {
-                blocked = configuration;
-                observation?.Set("blocked", "journal", OperationalJournalSizeException.Reason,
-                    "check_fitz_frame_configuration");
-
-                if (_logger is not null)
-                    LogJournalConfigurationFailure(_logger, registration.Name, configuration);
-
-                return new WorkloadPassTransition.Decision(WorkloadPassTransition.Action.Delay, Timeout.InfiniteTimeSpan);
-            }
+            var decision = await transition.StepAsync(woken, token).ConfigureAwait(false);
 
             if (decision.Next == WorkloadPassTransition.Action.WaitForEvents)
             {
@@ -768,12 +715,8 @@ sealed partial class PortiaWorkloadService(
 
         async ValueTask EndAsync(Exception? failure)
         {
-            failure = blocked ?? failure;
-
             try
             {
-                transition.EndOwnership();
-
                 if (statusLifetime is not null)
                 {
                     try
@@ -818,38 +761,6 @@ sealed partial class PortiaWorkloadService(
                     PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, false, _logger);
                 }
             }
-        }
-    }
-
-    async ValueTask<bool> RunAcquisitionAttemptAsync(
-        Func<ValueTask<bool>> attempt,
-        ProcessorRuntimeStatus? observation,
-        CancellationToken ct
-    )
-    {
-        observation?.Set("waiting_for_admission", "journal_acquisition", next: "wait_for_capacity");
-        using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        observation?.SetPermit(true);
-        observation?.Set("loading", "journal_acquisition", next: "acquire_journal");
-
-        try
-        {
-            var acquired = await attempt().ConfigureAwait(false);
-
-            if (acquired)
-                permit.Succeed();
-
-            return acquired;
-        }
-        catch (Exception failure)
-        {
-            permit.Fail(failure);
-            throw;
-        }
-        finally
-        {
-            observation?.SetPermit(false);
         }
     }
 }

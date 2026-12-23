@@ -234,7 +234,7 @@ static partial class Program
             }
 
             return Result.Success;
-        }, "portia.durability.changed");
+        });
         var model = "model" + index.ToString(CultureInfo.InvariantCulture);
         _ = application.AddProjector<FleetProjector<T>, IFleetProjection>(CheckpointIdentity.ForVersion(model, FleetSource, 1));
         AddFleetReactor<(T, bool)>(application, index);
@@ -255,7 +255,7 @@ static partial class Program
             }
 
             return Result.Success;
-        }, false, "portia.durability.changed");
+        }, false);
         _ = application.AddReactor<FleetReactor<T>>("reaction" + index.ToString(CultureInfo.InvariantCulture), FleetSource);
     }
 

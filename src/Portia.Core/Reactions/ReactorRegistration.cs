@@ -28,7 +28,6 @@ sealed class ReactorRegistration : IWorkloadDescriptor
 
     Type IWorkloadDescriptor.ComponentType => ReactorType;
 
-    internal IReadOnlyList<string>? Subscriptions { get; private init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ReactorRegistration registration && _source == registration._source;
@@ -49,22 +48,11 @@ sealed class ReactorRegistration : IWorkloadDescriptor
     // A reactor's checkpoint store serves every reactor, so there is no per-component binding to check.
     void IWorkloadDescriptor.Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing)
     {
-        var checkpoints = _resolve(services).Checkpoints;
-
-        if (checkpoints is not IConditionalProjectionCheckpointStore
-            && services.GetService<IOperationalStore>() is null)
+        if (_resolve(services).Checkpoints is not IConditionalProjectionCheckpointStore)
         {
             throw new InvalidOperationException(
                 $"Reactor '{componentName}' requires a checkpoint store implementing " +
                 $"{nameof(IConditionalProjectionCheckpointStore)} for conditional compare-and-advance saves.");
-        }
-
-        if (services.GetService<IOperationalStore>() is not null
-            && !ReferenceEquals(checkpoints,
-                services.GetService<IOperationalReactionCheckpointStore>()))
-        {
-            throw new InvalidOperationException(
-                "Operational reactors must use the registered operational checkpoint store.");
         }
     }
 
@@ -91,9 +79,8 @@ sealed class ReactorRegistration : IWorkloadDescriptor
         WorkloadBinding.Apply(services, reactor.BindWorkload);
         checkpoint ??= await ProcessorCheckpoints.LoadAsync(reactor.Checkpoints,
             new CheckpointIdentity(reactor.Name, reactor.Pattern), ct).ConfigureAwait(false);
-        return await services.GetRequiredService<ReactorRunner>().ExecutePassAsync(
-                services.GetService<OperationalExecution>()?.Session, reactor, checkpoint.Value, options, ct: ct)
-            .ConfigureAwait(false);
+        return await services.GetRequiredService<ReactorRunner>()
+            .ExecutePassAsync(reactor, checkpoint.Value, options, ct: ct).ConfigureAwait(false);
     }
 
     /// <summary>Resolves the reactor in the supplied application scope.</summary>
@@ -102,13 +89,14 @@ sealed class ReactorRegistration : IWorkloadDescriptor
     internal Reactor Resolve(IServiceProvider services) => _resolve(services);
 
     internal static ReactorRegistration Create<TReactor>(string name, EventStreamPattern source)
-        where TReactor : class, IReactor =>
-        new(typeof(TReactor), static services => services.GetRequiredService<ScopedReactor<TReactor>>().Reactor, source,
+        where TReactor : class, IReactor
+    {
+        ReactorDispatch<TReactor>.EnsureInstalled();
+        return new ReactorRegistration(typeof(TReactor),
+            static services => services.GetRequiredService<ScopedReactor<TReactor>>().Reactor, source,
             services => services.AddScoped(provider => new ScopedReactor<TReactor>(ReactorDispatch<TReactor>.Create(
-                provider.GetRequiredService<TReactor>(), provider.GetRequiredService<IProjectionCheckpointStore>(), name, source))))
-        {
-            Subscriptions = ReactorDispatch<TReactor>.Subscriptions
-        };
+                provider.GetRequiredService<TReactor>(), provider.GetRequiredService<IProjectionCheckpointStore>(), name, source))));
+    }
 
     sealed record ScopedReactor<T>(Reactor Reactor);
 }

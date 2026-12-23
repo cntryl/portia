@@ -125,7 +125,7 @@ public sealed class WorkloadPassTransitionTests
         });
         var identity = new WorkloadIdentity(name);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), admission, registration,
-            identity, null, null, null, null);
+            identity, null, null, null);
         return new WorkloadPassTransition(pass, registration, identity, clock, null, null);
     }
 }

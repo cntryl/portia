@@ -103,12 +103,6 @@ public static partial class PortiaTelemetry
     static readonly Histogram<double> ProcessorLag =
         Meter.CreateHistogram("portia.processor.lag", "s", null, null, LagBuckets);
 
-    static readonly Histogram<double> JournalWriteDuration =
-        Meter.CreateHistogram("portia.journal.write.duration", "s", null, null, LatencyBuckets);
-
-    static readonly Histogram<long> JournalRecordSize =
-        Meter.CreateHistogram("portia.journal.record.size", "By", null, null, SizeBuckets);
-
     static readonly Counter<long> ReadCacheOperations = Meter.CreateCounter<long>("portia.read_cache.operation", "{operation}");
 
     internal static void ReadCacheOperation(string name, string operation) =>
@@ -571,33 +565,6 @@ public static partial class PortiaTelemetry
             ProcessorLag.Record(Lag(occurrence),
                 new KeyValuePair<string, object?>("portia.component.name", component),
                 new KeyValuePair<string, object?>("portia.runner.name", runner));
-        }
-    }
-
-    /// <summary>Records one write of a processor's operational journal.</summary>
-    /// <param name="started">The value returned by <see cref="StartTimestamp" />.</param>
-    /// <param name="component">The startup-bounded registered processor name.</param>
-    /// <param name="transition">The stable journal transition the write commits.</param>
-    /// <param name="outcome">The stable write outcome.</param>
-    /// <param name="bytes">The journal bytes written, or <see langword="null" /> when the store does not report them.</param>
-    internal static void JournalWriteFinished(
-        long started,
-        string component,
-        string transition,
-        string outcome,
-        long? bytes
-    )
-    {
-        JournalWriteDuration.Record(Seconds(started),
-            new KeyValuePair<string, object?>("portia.component.name", component),
-            new KeyValuePair<string, object?>("portia.transition", transition),
-            new KeyValuePair<string, object?>("portia.outcome", outcome));
-
-        if (bytes is { } size)
-        {
-            JournalRecordSize.Record(size,
-                new KeyValuePair<string, object?>("portia.component.name", component),
-                new KeyValuePair<string, object?>("portia.transition", transition));
         }
     }
 

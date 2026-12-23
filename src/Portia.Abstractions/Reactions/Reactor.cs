@@ -43,7 +43,7 @@ abstract class Reactor
     internal IProjectionCheckpointStore Checkpoints { get; }
 
     /// <summary>
-    ///     Whether the reactor explicitly accepts bounded batches, including with the operations journal.
+    ///     Whether the reactor explicitly accepts bounded batches.
     /// </summary>
     internal abstract bool IsBatch { get; }
 

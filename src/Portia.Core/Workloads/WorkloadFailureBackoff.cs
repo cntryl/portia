@@ -1,8 +1,7 @@
 namespace Cntryl.Portia;
 
 // The one retry-delay rule for a failing workload: the poll interval doubled per consecutive failure, up to
-// the configured ceiling. Hosting waits on it and the operational journal gates the next attempt on it, so
-// both read it from here.
+// the configured ceiling.
 static class WorkloadFailureBackoff
 {
     internal static TimeSpan Delay(TimeSpan pollInterval, TimeSpan maximumFailureDelay, int consecutiveFailures)

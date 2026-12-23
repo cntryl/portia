@@ -98,7 +98,7 @@ static class LargeApplication
                 await handler.ApplyAsync(item, ct);
 
             return Result.Success;
-        }, "portia.durability.changed");
+        });
         _ = application.AddProjector<LargeProjector<TFirst, TSecond, TThird>, ILargeProjection>(Projection(ModelName(index)));
     }
 
@@ -106,7 +106,7 @@ static class LargeApplication
     {
         // The generator's registration, which batches single-event reactors, cannot see closed generic types.
         ReactorDispatch<LargeReactor<TFirst, TSecond, TThird>>.RegisterGenerated(
-            static (_, _, _) => ValueTask.FromResult(Result.Success), false, (source, "portia.durability.changed"));
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false, source);
         _ = application.AddReactor<LargeReactor<TFirst, TSecond, TThird>>(ReactorName(index), Area(index));
     }
 
@@ -116,7 +116,7 @@ static class LargeApplication
     static void AddReactor<TFirst, TSecond>(PortiaBuilder application, EventStreamPattern source, string name)
     {
         ReactorDispatch<IdleReactor<TFirst, TSecond>>.Register(
-            static (_, _, _) => ValueTask.FromResult(Result.Success), false, "portia.large.idle");
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false);
         _ = application.AddReactor<IdleReactor<TFirst, TSecond>>(name, source);
     }
 }

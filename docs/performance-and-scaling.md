@@ -35,8 +35,8 @@ For analyzer, code-fix, and source-generator qualification, see the proposed
 ## Measured hot paths
 
 Measure a representative business path in its deployment environment and record the workload,
-latency, throughput, and projection lag. Use the [journal and worker recovery benchmark](operational-worker-benchmark.md)
-when evaluating journal cost, backlog catch-up, or recovery time.
+latency, throughput, and projection lag. Use the [worker qualification](#qualify-worker-memory) when
+evaluating backlog catch-up or recovery time.
 
 Request dispatch now reuses one typed request context and a cached pipeline plan while enforcing
 single-use continuations. The same-session comparison was:
@@ -172,16 +172,15 @@ that product:
 - Fitz's optional verified-position cache retains at most 256 routes, each at most 512 characters.
   Least-recently-used eviction and longer routes fall back to a bounded progress probe, trading a
   broker read for bounded retained route state.
-- A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes,
-  journal acquisition, and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
+- A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes
+  and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
   adapt below the ceiling. Woken passes get priority for up to eight consecutive admissions
   when ordinary work is eligible.
 - Status RPC endpoints are registered per shard. The endpoint tracks active owners in a set,
   checks ownership before dispatch, and releases the set's backing storage when the last owner
   leaves. The worker also withdraws the shard's native endpoint.
-- With the operational journal, an idle healthy workload does not acquire its journal document;
-  it acquires before its first batch, or at once when the journal records failures, a block, an
-  interrupted attempt or a repair.
+- An idle workload reads its checkpoint and source and commits nothing. A batch with events makes one
+  checkpoint commit.
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
 worker can own a workload before that pass finishes. An event awaiting the first pass stays in
@@ -308,9 +307,8 @@ The full qualification allows 15 minutes for each startup and 100 minutes for th
 Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
 upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
 worker 1 runs the current build. Run with `--victim 0` and `--victim 1` to exercise both directions.
-Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads. With `--operations`, the
-verifier reads the successor's operational reactor checkpoint and attempts a stale journal write
-using the prior session. The regular run checks stale standalone reactor checkpoint writes.
+Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads and
+checks that the successor rejects a stale reactor checkpoint write.
 
 ```sh
 dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
@@ -343,10 +341,6 @@ Tenant workloads that throw restart with runner- and tenant-specific jittered ex
 This spreads a large cohort of failing tenant scopes across the retry window and slows persistent
 failures; directory reconnects keep the configured interval. A workload that completes normally
 still restarts after the base interval with tenant-specific jitter.
-
-Fleet admission reads at most 128 sampled peer hints per exchange. Connections with smaller Fitz
-frames read single records to limit reply sizes. Large fleets exchange bounded hint batches and
-converge through successive peer refreshes. Lease ownership and checkpoint fencing stay authoritative.
 
 `EventSourcedTenantDirectory` reports each bounded read pass through
 `portia.tenant_directory.operation.duration`, `portia.tenant_directory.event.count`, and

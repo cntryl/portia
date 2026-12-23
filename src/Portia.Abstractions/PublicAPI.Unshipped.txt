@@ -1,6 +1,4 @@
 #nullable enable
-static Cntryl.Portia.ProjectorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
-static Cntryl.Portia.ReactorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void
@@ -38,8 +36,6 @@ Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -
 *REMOVED*virtual Cntryl.Portia.Reactor.ReactToEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
-static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params string![]! subscriptions) -> void
-static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params string![]! subscriptions) -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior, TResult>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddStreamBehavior<TRequest, TBehavior, TResult>() -> void
@@ -161,3 +157,7 @@ Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<Syste
 *REMOVED*~override Cntryl.Portia.RequestDispatchOutcome.ToString() -> string
 *REMOVED*~override Cntryl.Portia.RequestDispatchOutcome<TOut>.Equals(object obj) -> bool
 *REMOVED*~override Cntryl.Portia.RequestDispatchOutcome<TOut>.ToString() -> string
+static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch) -> void
+static Cntryl.Portia.ProjectorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params System.Type![]! eventTypes) -> void
+static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch) -> void
+static Cntryl.Portia.ReactorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params System.Type![]! eventTypes) -> void

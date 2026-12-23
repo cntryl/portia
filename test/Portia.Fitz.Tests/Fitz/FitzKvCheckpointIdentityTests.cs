@@ -53,6 +53,20 @@ public sealed class FitzKvCheckpointIdentityTests
         _ = Assert.IsType<ArgumentException>(registration);
     }
 
+    /// <summary>The derived workload route is stored data: changing it would restart every reactor from the beginning.</summary>
+    [Fact]
+    public void ShouldPreserveWorkloadRouteGivenReactorIdentity()
+    {
+        // Arrange
+        var identity = new CheckpointIdentity("reactor", EventStreamPattern.ForPattern("tenant", "events"));
+
+        // Act
+        var route = FitzKvCheckpoints.WorkloadRoute("kv://application/portia/checkpoints", identity);
+
+        // Assert
+        Assert.Equal("kv://application/portia/checkpoints-bdbf27db2faf5fd4", route);
+    }
+
     /// <summary>Tenant assignment and parsing reject the same invalid realm before routing or key derivation.</summary>
     [Fact]
     public void ShouldRejectNulGivenTenantIdentity()

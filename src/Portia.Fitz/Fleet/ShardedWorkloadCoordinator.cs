@@ -11,7 +11,7 @@ namespace Cntryl.Portia;
 /// </summary>
 /// <remarks>
 ///     A lease places and cancels work; it does not fence data. Durable writes stay fenced per workload by
-///     checkpoint and journal compare-exchange. Losing a shard cancels every workload in it, and the shard
+///     checkpoint compare-and-advance. Losing a shard cancels every workload in it, and the shard
 ///     callback returns only after they stop, within <see cref="FleetRunOptions.PartitionStopTimeout" />.
 /// </remarks>
 sealed class ShardedWorkloadCoordinator(

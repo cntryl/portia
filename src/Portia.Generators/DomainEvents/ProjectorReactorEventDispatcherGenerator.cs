@@ -57,8 +57,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
             .OrderByDescending(i => GetInheritanceDepth(i.TypeArguments[0]))
             .ThenBy(i => i.TypeArguments[0].ToDisplayString(), StringComparer.Ordinal)
             .Select(i => new Handler(i.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                i.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
-                i.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), i.Name == batchName)).ToArray();
+                i.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), i.Name == batchName)).ToArray();
         return handlers.Length == 0
             ? null
             : new Processor(symbol.Name, symbol.ToDisplayString(),
@@ -102,12 +101,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         var target = "global::" + processor.DisplayName;
         var adapter = processor.HintName + "_PortiaDispatch";
         var role = processor.Projector ? "Projector" : "Reactor";
-        var subscriptions = string.Join(", ", processor.Handlers.Select(handler =>
-        {
-            var description = SymbolDisplay.FormatLiteral(
-                handler.DisplayType + (handler.Batch ? " [batch]" : " [single]"), true);
-            return $"(typeof({handler.Type}), {description})";
-        }));
+        var eventTypes = string.Join(", ", processor.Handlers.Select(handler => $"typeof({handler.Type})"));
         var batchRegistration = processor.Projector
             ? ""
             : (processor.Handlers.Any(handler => handler.Batch) ? "true" : "false") + ", ";
@@ -115,7 +109,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         Line(source, 0, "{");
         Line(source, 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
         Line(source, 1,
-            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.RegisterGenerated(Dispatch, {batchRegistration}{subscriptions});");
+            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.RegisterGenerated(Dispatch, {batchRegistration}{eventTypes});");
         _ = source.Append('\n');
         AppendDispatch(source, processor, target, context.CancellationToken);
         _ = source.Append('\n');
@@ -284,12 +278,10 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
     )
     {
         _ = source.Append(' ', depth * 4).Append(prefix)
-            .Append("global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
-            .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))
-            .Append(", ((global::Cntryl.Portia.I")
+            .Append("((global::Cntryl.Portia.I")
             .Append(handler.Batch ? "Batch" : "")
             .Append(processor.Projector ? "Projector" : "Reactor")
-            .Append("Handler<").Append(handler.Type).Append(">)target), ")
+            .Append("Handler<").Append(handler.Type).Append(">)target).HandleAsync(")
             .Append(context).Append(", ct)").Append(suffix).Append('\n');
     }
 
@@ -315,7 +307,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         return depth;
     }
 
-    sealed record Handler(string Type, string DisplayType, string InterfaceType, bool Batch);
+    sealed record Handler(string Type, string DisplayType, bool Batch);
 
     sealed class Processor(
         string name,

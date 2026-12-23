@@ -6,9 +6,9 @@ public sealed class PortiaWorkerOptions
     int _maxConcurrentPasses = 64;
     bool _configured;
     /// <summary>
-    ///     Gets or sets the concurrent worker limit for bootstrap attempts, processor passes, and journal acquisition
-    ///     attempts. Unless configured, a worker derives its ceiling from host resources, up to 64.
-    ///     Waiting for a wakeup, retry, or repair holds no permit.
+    ///     Gets or sets the concurrent worker limit for bootstrap attempts and processor passes.
+    ///     Unless configured, a worker derives its ceiling from host resources, up to 64.
+    ///     Waiting for a wakeup or retry holds no permit.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is less than one.</exception>
     public int MaxConcurrentPasses

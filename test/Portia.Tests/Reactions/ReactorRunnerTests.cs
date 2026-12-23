@@ -21,7 +21,7 @@ public sealed class ReactorRunnerTests
         var options = new ProjectionRunOptions { MaxBatchSize = 2, ShouldYield = static () => true };
 
         // Act
-        var result = await runner.ExecutePassAsync(null, reactor, ProjectionCheckpoint.Start, options, ct: ct);
+        var result = await runner.ExecutePassAsync(reactor, ProjectionCheckpoint.Start, options, ct: ct);
 
         // Assert
         Assert.True(result.ContinueImmediately);

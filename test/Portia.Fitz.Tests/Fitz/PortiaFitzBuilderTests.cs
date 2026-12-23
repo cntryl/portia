@@ -585,4 +585,49 @@ public sealed class PortiaFitzBuilderTests
         ) =>
             Task.CompletedTask;
     }
+
+    /// <summary>Service providers borrow domain clients when the application owns the Fitz connection.</summary>
+    [Fact]
+    public async Task ShouldKeepClientOutsideProviderDisposalGivenBorrowedFitzClient()
+    {
+        // Arrange
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+        var services = new ServiceCollection();
+
+        services.AddPortia().AddFitz(client);
+        var provider = services.BuildServiceProvider();
+        var managed = provider.GetRequiredService<IFitzClientAccessor>().Client;
+        var state = client.State;
+
+        // Act
+        await provider.DisposeAsync();
+
+        // Assert
+        Assert.Same(client, managed);
+        Assert.Equal(state, client.State);
+    }
+
+    /// <summary>Both Fitz startup modes retain an application's event store and other transport defaults.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldKeepOtherCapabilitiesGivenOneEventStoreReplacement(bool borrow)
+    {
+        // Arrange
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+        var services = new ServiceCollection();
+        var replacement = new InMemoryEventStore(TimeProvider.System);
+        _ = services.AddSingleton<IEventStore>(replacement);
+        var app = services.AddPortia();
+
+        // Act
+        _ = borrow ? app.AddFitz(client) : app.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+
+        // Assert
+        Assert.Same(replacement, Assert.Single(services, service => service.ServiceType == typeof(IEventStore)).ImplementationInstance);
+        _ = Assert.Single(services, service => service.ServiceType == typeof(IRequestQueuePublisher));
+        _ = Assert.Single(services, service => service.ServiceType == typeof(INoticeRequestSender));
+        _ = Assert.Single(services, service => service.ServiceType == typeof(IRemoteRequestSender));
+        _ = Assert.Single(services, service => service.ServiceType == typeof(IRequestScheduler));
+    }
 }

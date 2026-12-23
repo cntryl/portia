@@ -9,7 +9,6 @@ public static class ProjectorDispatch<T> where T : class, IProjector
 {
     sealed record Dispatch(
         Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> Invoke,
-        IReadOnlyList<string> Subscriptions,
         IReadOnlyList<Type> EventTypes);
 
     static Dispatch? Registered;
@@ -17,27 +16,24 @@ public static class ProjectorDispatch<T> where T : class, IProjector
     static Dispatch Required => Volatile.Read(ref Registered) ?? throw new InvalidOperationException(
         $"Missing generated dispatch for {typeof(T)}. Implement a typed projector handler and reference the Portia generator.");
 
-    internal static IReadOnlyList<string> Subscriptions => Required.Subscriptions;
+    // Registration calls this so that a component without generated dispatch fails before the host starts.
+    internal static void EnsureInstalled() => _ = Required;
 
     /// <summary>Installs the dispatch emitted by the Portia generator.</summary>
     /// <param name="dispatch">Applies one ordered unit of events to the projector.</param>
-    /// <param name="subscriptions">The event types selected by the dispatch.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed projector type.")]
     public static void Register(
-        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
-        params string[] subscriptions
-    ) => Install(new Dispatch(dispatch, Array.AsReadOnly(subscriptions), []));
+        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch
+    ) => Install(new Dispatch(dispatch, []));
 
     /// <summary>Installs generated dispatch and its event selection.</summary>
     /// <param name="dispatch">Applies an ordered batch.</param>
-    /// <param name="subscriptions">The event types selected by the dispatch.</param>
+    /// <param name="eventTypes">The event types selected by the dispatch.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed projector type.")]
     public static void RegisterGenerated(
         Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
-        params (Type EventType, string Description)[] subscriptions
-    ) => Install(new Dispatch(dispatch,
-        Array.AsReadOnly(subscriptions.Select(static item => item.Description).ToArray()),
-        Array.AsReadOnly(subscriptions.Select(static item => item.EventType).ToArray())));
+        params Type[] eventTypes
+    ) => Install(new Dispatch(dispatch, Array.AsReadOnly(eventTypes)));
 
     static void Install(Dispatch registration)
     {

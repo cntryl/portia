@@ -17,7 +17,7 @@ as a no-op when the owner can establish that no required work remains.
 | Accepted or already applied | The participant's committed outcome for the same identity and intent | Complete after the parent records any state transition that depends on the outcome. |
 | Declined | The participant's committed refusal | Complete after recording the parent rejection, compensation, or intervention required by this workflow. |
 | Temporarily unavailable | No confirmed business outcome | Keep progress unchanged and let Portia's bounded retry policy run. |
-| Authorization, contract, or indeterminate failure | The decision remains unresolved | Keep progress unchanged. Use the existing operator diagnosis and repair path where intervention is required. |
+| Authorization, contract, or indeterminate failure | The decision remains unresolved | Keep progress unchanged. The workload stops where it is. [Diagnose the cause and restart it](operations.md#diagnose-and-recover). |
 
 A generic error kind cannot determine this table. A conflict may mean that a previous attempt
 already succeeded, that a competing owner made a different decision, or that the operation
@@ -56,8 +56,7 @@ outcomes. Their completion rules belong to the workflows. Typed dispatch and ret
 command result cover the shared mechanics observed here.
 
 The [retry and recovery contract](projectors-and-reactors.md#results-and-failure-recovery) and
-[operational journal](operations.md#failure-and-durability-semantics) already cover unresolved
-processing.
+[processor operations](operations.md#when-a-processor-fails) already cover unresolved processing.
 
 ## Evaluate durable parking separately
 

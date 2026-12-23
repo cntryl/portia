@@ -10,14 +10,11 @@ sealed class WorkloadPass(
     WorkerAdmission gate,
     WorkloadRegistration registration,
     WorkloadIdentity identity,
-    IOperationalStore? journal,
     WorkloadNotifications? notifications,
     ProcessorRuntimeStatus? observation,
-    ILogger? logger,
-    Func<OperationalProcessorState, bool>? retentionDue = null)
+    ILogger? logger)
 {
-    readonly string[] _dependencies = journal is null ? registration.Dependencies
-        : registration.Dependencies.Append(WorkerAdmission.Operations).Distinct(StringComparer.Ordinal).ToArray();
+    readonly string[] _dependencies = registration.Dependencies;
     bool _initial = true;
     EventStreamPattern? _boundPattern;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
@@ -25,7 +22,7 @@ sealed class WorkloadPass(
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
-    internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
+    internal async ValueTask<Result> RunAsync(bool woken, CancellationToken ct)
     {
         observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
         var waiting = PortiaTelemetry.StartTimestamp();
@@ -62,7 +59,7 @@ sealed class WorkloadPass(
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, session, admissionWait, ct).ConfigureAwait(false);
+            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -126,21 +123,6 @@ sealed class WorkloadPass(
             };
         }
 
-        // Finalize a successful pass only once its scope has disposed successfully. Native commits and
-        // their receipts were already handled in the scope, so this transition needs no pass permit.
-        if (session is not null && result.Next is Disposition.Continue or Disposition.WaitForEvents)
-        {
-            try
-            {
-                observation?.Set("finalizing", "journal", next: "finish_pass");
-                await session.PassSucceededAsync(ct).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                return new Result(Disposition.Failed, Failure: exception);
-            }
-        }
-
         return result;
     }
 
@@ -177,7 +159,6 @@ sealed class WorkloadPass(
 
     async ValueTask<Result> RunScopedAsync(
         IServiceProvider provider,
-        OperationalSession? session,
         TimeSpan admissionWait,
         CancellationToken ct
     )
@@ -213,45 +194,8 @@ sealed class WorkloadPass(
         if (_versionOwner is not null)
             processing = processing with { VersionOwner = _versionOwner };
 
-        if (journal is not null && session is null)
-        {
-            var target = new OperationalTarget(registration.Name, pattern.ToString(),
-                new OperationalScope(identity.Tenant?.Value), registration.ProjectionIdentity?.RebuildId);
-            observation?.Set("loading", "journal", next: "check_journal");
-            var recorded = await journal.ReadAsync(target, ct).ConfigureAwait(false);
-            observation?.Set("loading", "checkpoint", next: "load_progress");
-            var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
-
-            observation?.Set("loading", "source_probe", next: "check_source");
-
-            try
-            {
-                var needsJournal = _versionOwner is not null
-                                   || recorded is not null && (!IsQuiet(recorded, probe) || retentionDue?.Invoke(recorded) == true)
-                                   || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
-                return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
-            }
-            catch (NewerEventSchemaVersionException schema)
-            {
-                throw new ProcessorFailureException(target.Identity, probe, ProcessorFailureStage.Reading, innerException: schema);
-            }
-        }
-
-        session?.BeginPass();
         observation?.Set("loading", "checkpoint", next: "load_progress");
         var checkpoint = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
-
-        if (session is not null)
-        {
-            observation?.Set("loading", "journal", next: "prepare_pass");
-
-            if (!await session.PrepareAsync(checkpoint, ct).ConfigureAwait(false))
-                return new Result(Disposition.Deferred);
-
-            provider.GetRequiredService<OperationalExecution>().Session = session;
-            // Interrupted work and approved repairs must replay their recorded source set exactly.
-            processing = session.BoundOptions(processing);
-        }
 
         ct.ThrowIfCancellationRequested();
         observation?.Set("processing", "pass", next: "continue_processing");
@@ -261,42 +205,16 @@ sealed class WorkloadPass(
             Yielded: yielded);
     }
 
-    static bool IsQuiet(OperationalProcessorState state, ProjectionCheckpoint checkpoint) =>
-        state.Block is null && state.ConsecutiveFailures == 0 && state.Plans.Count == 0
-        && state.Checkpoint == checkpoint.Cursor.Value
-        && !state.Repairs.Any(repair => repair.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
-        && !state.Attempts.Any(attempt =>
-            attempt.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted);
-
-    static async ValueTask<bool> HasEventsAsync(
-        IServiceProvider provider,
-        EventStreamPattern pattern,
-        ProjectionCheckpoint checkpoint,
-        CancellationToken ct
-    )
-    {
-        await foreach (var _ in provider.GetRequiredService<IDomainEventReader>()
-                           .ReadAsync(pattern, checkpoint.Cursor, ct).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
     internal enum Disposition
     {
         WaitForEvents,
         Continue,
-        Deferred,
         AdmissionDeferred,
-        AcquireJournal,
         Failed
     }
 
     internal readonly record struct Result(
         Disposition Next,
-        OperationalTarget? JournalTarget = null,
         Exception? Failure = null,
         ProjectionCheckpoint? ConfirmedCheckpoint = null,
         bool Yielded = false);

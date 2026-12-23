@@ -204,7 +204,7 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     where TSlot : IScaleSlot
 {
     internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.RegisterGenerated(
-        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
+        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), typeof(ScaleBenchmarkEvent));
 
     async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, IProjectorContext batch, CancellationToken ct)
     {
@@ -228,7 +228,7 @@ sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters c
     static readonly ReadOnlyMemory<byte> Applied = "applied"u8.ToArray();
 
     internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.RegisterGenerated(
-        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), true, (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [batch]"));
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), true, typeof(ScaleBenchmarkEvent));
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {

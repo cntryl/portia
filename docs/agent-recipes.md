@@ -375,10 +375,11 @@ Business refusals and unknown commits return for application resolution.
 
 ## Diagnose a failed processor
 
-Read its current checkpoint and failure evidence before deciding where to retry. A successful read
-from a projection describes observed progress. For an unconfirmed commit, reload the authoritative
-checkpoint before replaying. Keep the failed source set and effect identities through repair.
-Verify the original failure and the outcome after a bounded retry or an operator-approved repair.
+Read its status and committed checkpoint before changing anything. A successful read from a
+projection describes observed progress. For an unconfirmed commit, reload the authoritative
+checkpoint before replaying. Keep the workload name, source pattern, and effect names unchanged, so
+that replayed effects keep their identities. Fix the cause, restart the worker, then verify that the
+checkpoint passes the event that failed and that the business outcome is recorded.
 [Processor operations](operations.md) · [Workload execution design](workload-execution-design.md)
 
 When handing back a change, state the business promise, its decision owner, the proof from tests,
