@@ -28,7 +28,7 @@ An admitted pass binds the workload in a fresh scope, loads authoritative progre
 | --- | --- |
 | Empty pass | No journal or checkpoint write. Preserve native version preparation and activation where required. |
 | Successful batch | One logical progress commit, including any required source evidence. A filtered page containing only unrelated events may advance verified source progress without invoking a handler. |
-| Handler returns a failure or throws before commit | Stop dispatch, dispose the uncommitted projection transaction, and leave the failed batch’s checkpoint unchanged. Earlier commits stand. A recorded business refusal can count as successful processing once the required resolution is durable. |
+| Handler returns a failure or throws before commit | Stop dispatch and dispose the uncommitted projection transaction. A reactor that handles one event at a time saves progress up to the failed event. Otherwise the failed batch’s checkpoint stays unchanged. Earlier commits stand. A recorded business refusal can count as successful processing once the required resolution is durable. |
 | Transient failure | Return capacity before backoff. Retain the failure count in the assignment, reload progress in a new scope, and reset the count on a successful pass. |
 | Permanent failure or exhausted budget | Preserve standalone behavior. Fitz shard dispatch suspends the affected assignment and reports the failure while peers continue. Single-process execution propagates the terminal workload failure. Keep fatal exceptions, bootstrap failures, and newer-schema waits distinct. |
 | Worker stops or loses ownership | Cancel work and drain within the existing bound. The next owner may retry a previously suspended workload automatically. A confirmed lease loss requires a fresh grant. Local failure state disappears. |
@@ -36,7 +36,7 @@ An admitted pass binds the workload in a fresh scope, loads authoritative progre
 | Reactor effects happened before a failed or interrupted commit | Replay from the durable cursor can repeat effects, including earlier effects after later ones. Keep stable effect IDs. Reconcile unknown outcomes with the participant. |
 | Broker restarts | Rebuild membership. Resume from surviving progress. Buffered commits can rewind. Even a synchronous reactor checkpoint cannot make an external call atomic with progress. |
 
-**Batching decision.** Retain current standalone batch semantics. Remove journal-driven isolation and exact replay of a recorded batch. For order-sensitive single-event handlers, use `MaxBatchSize = 1` when replay of a successful prefix would be unsafe. A batch handler keeps a whole batch as its unit. Saving a successful prefix on failure is a separate contract change, tracked in [#791](https://github.com/cntryl/portia/issues/791).
+**Batching decision.** Retain current standalone batch semantics. Remove journal-driven isolation and exact replay of a recorded batch. When a single-event handler fails, save the events handled before it in the same pass, so only the failed event repeats ([#791](https://github.com/cntryl/portia/issues/791)). A stopped worker can still replay the batch. Use `MaxBatchSize = 1` when that replay would be unsafe. A batch handler keeps a whole batch as its unit.
 
 ## Implementation sequence
 

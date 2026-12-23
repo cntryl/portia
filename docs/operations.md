@@ -12,13 +12,15 @@ succeeded. Applications own participant outcomes, compensation, and reconciliati
 | Processor | One successful batch commits | If the batch fails or the worker stops |
 | --- | --- | --- |
 | Projector | Its rows and checkpoint, in one transaction | Nothing from the batch is kept. It runs again from the previous checkpoint. |
-| Reactor | Its checkpoint, after every effect in the batch succeeds | The checkpoint does not move. Effects that already ran can run again with the same effect IDs. |
+| Reactor | Its checkpoint, after every effect in the batch succeeds | If a handler fails, the checkpoint moves up to the failed event, which runs again. If the worker stops first, the checkpoint does not move and the whole batch can run again with the same effect IDs. |
+
+A batch handler is one unit: if it fails, its whole batch runs again.
 
 An idle processor reads its checkpoint and commits nothing.
 
 A reactor's effects happen outside the checkpoint commit, so make each effect safe to repeat. Pass
 `context.CreateEffectId(...)` to the receiver and let the receiver recognize a duplicate. If a
-receiver cannot do that, set `MaxBatchSize = 1` so that a failure repeats at most one event's effects.
+receiver cannot do that, set `MaxBatchSize = 1` so that a worker stop repeats at most one event's effects.
 [Reactions](projectors-and-reactors.md#reactions)
 
 Every write compares the stored checkpoint with the one the pass started from. A worker that

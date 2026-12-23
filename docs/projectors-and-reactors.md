@@ -471,12 +471,14 @@ Effect names must contain well-formed UTF-16. The helper derives only a key; the
 any deduplication, tracking, and resolution of pending or unknown external effects.
 
 Use the same single-event handler shape for a direct integration call. Generated dispatch
-invokes those handlers in source order. Portia saves progress after all reactions in a batch of
-up to `MaxBatchSize` events succeed. A failed batch can replay earlier effects from that batch with
-the same effect IDs.
+invokes those handlers in source order. Portia saves progress once for a batch of up to
+`MaxBatchSize` events. If a handler fails, Portia saves progress up to the failed event and retries
+from there, so events that already succeeded are not handled again. A worker that stops before progress
+is saved still replays the batch, with the same effect IDs.
 
 Implement a batch handler when you need a bounded group of events for bulk I/O. Portia
-dispatches contiguous handler groups in source order.
+dispatches contiguous handler groups in source order. A batch handler succeeds or fails as a whole, so
+its retry replays the whole batch.
 
 ```csharp
 public interface IAccountReactions

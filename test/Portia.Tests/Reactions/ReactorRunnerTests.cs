@@ -299,7 +299,7 @@ public sealed class ReactorRunnerTests
         Assert.Equal([third.ToString(), fifth.ToString(), sixth.ToString()], checkpoints.SavedCursors);
     }
 
-    /// <summary>The last successful checkpoint bounds replay of ordered single-event effects.</summary>
+    /// <summary>Only the failed event repeats, with the same effect ID.</summary>
     [Fact]
     public async Task ShouldReplayWithSameEffectIdGivenFailureWithinSingleEventBatch()
     {
@@ -310,7 +310,7 @@ public sealed class ReactorRunnerTests
         var handler = new RecordingSingleReactor { FailOnVersion = 4 };
         var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-single");
         var runner = new ReactorRunner(store);
-        var second = await store.CursorAfterAsync(Source, 2);
+        var third = await store.CursorAfterAsync(Source, 3);
         var fifth = await store.CursorAfterAsync(Source, 5);
 
         // Act
@@ -323,11 +323,10 @@ public sealed class ReactorRunnerTests
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal(saved, failure.Checkpoint);
-        Assert.Equal(second, saved.Cursor);
+        Assert.Equal(third, saved.Cursor);
         Assert.Equal(fifth, completed.Cursor);
-        Assert.Equal([1UL, 2UL, 3UL, 4UL, 3UL, 4UL, 5UL], handler.AggregateVersions);
-        Assert.Equal(handler.EffectIds[2], handler.EffectIds[4]);
-        Assert.Equal(handler.EffectIds[3], handler.EffectIds[5]);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 4UL, 5UL], handler.AggregateVersions);
+        Assert.Equal(handler.EffectIds[3], handler.EffectIds[4]);
     }
 
     /// <summary>Actor snapshots exposed by one reaction cannot mutate another reaction in the same pass.</summary>
