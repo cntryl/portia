@@ -28,3 +28,4 @@ Cntryl.Portia.LocalReadCacheCapacityException.CacheName.get -> string!
 Cntryl.Portia.PortiaBuilder.AddProjectionStore<TStore>(System.Func<System.IServiceProvider!, TStore!>! factory, params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.ExposeProjectionStore<TStore>(params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.HasPort<TPort>() -> bool
+Cntryl.Portia.PortiaBuilder.UseReactorProcessing(Cntryl.Portia.ProjectionRunOptions! processing) -> Cntryl.Portia.PortiaBuilder!

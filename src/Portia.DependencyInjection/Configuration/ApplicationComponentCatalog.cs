@@ -13,6 +13,7 @@ sealed class ApplicationComponentCatalog
     internal Dictionary<(Type ScopeType, Type AuthorizerType), AuthorizationStage> Authorizers { get; } = [];
     internal Dictionary<(Type ScopeType, Type BehaviorType), int> Behaviors { get; } = [];
     internal HashSet<(Type ScopeType, Type GuardType)> Guards { get; } = [];
+    internal ProjectionRunOptions? ReactorProcessing { get; set; }
     internal bool WorkersActivated { get; set; }
     internal bool SingleProcessWorkloads { get; set; }
     internal bool AuthorizationRequired { get; set; }

@@ -4,6 +4,11 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## Unreleased
+
+- `UseReactorProcessing` sets the batch and pass limits for every reactor that does not choose its own.
+  Call it before registering reactors. [Reactions](docs/projectors-and-reactors.md#reactions)
+
 ## 0.26.2
 
 - **Change any partition coordinator you wrote yourself.** `IWorkloadPartitionCoordinator.RunPartitionsAsync`
