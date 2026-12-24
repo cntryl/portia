@@ -186,6 +186,7 @@ that product:
 - Status RPC endpoints are registered per shard. The endpoint tracks active owners in a set,
   checks ownership before dispatch, and releases the set's backing storage when the last owner
   leaves. The worker also withdraws the shard's native endpoint.
+- One commit wakes each matching processor once. Another commit during its pass starts one more pass.
 - An idle workload reads its checkpoint and source and commits nothing. A projector batch with a
   matching event commits its model changes and checkpoint together. A pass that finds only unrelated
   events normally opens no write transaction. The worker keeps the scanned position and its source
@@ -194,7 +195,8 @@ that product:
   checkpoint and scans the source. A later matching batch includes the skipped progress in its commit.
   The worker also saves progress at the first batch boundary after 4,096 consecutive skips, on a
   cooperative handoff, or when a new version needs the checkpoint for activation. The handoff
-  allows two seconds for admission and the write together. A timeout, crash, or lost lease can
+  allows two seconds for admission and the write together. The projectors of a stopping shard save
+  at the same time, so those limits do not add up. A timeout, crash, or lost lease can
   leave uncommitted skips for the next worker to replay. [Transaction count and restart tests](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs)
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
