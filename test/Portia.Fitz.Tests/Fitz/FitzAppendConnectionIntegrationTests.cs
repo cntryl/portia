@@ -24,12 +24,29 @@ public sealed class FitzAppendConnectionIntegrationTests(FitzBrokerFixture broke
         // Act
         await store.AppendAsync(stream, 0, [Event(1)], ct);
         var opened = await OpenedAsync(connection, ct);
-        await store.AppendAsync(stream, 1, [Event(2)], ct);
-        await provider.DisposeAsync();
 
         // Assert
         Assert.Null(afterRead);
         Assert.NotSame(connection.Client, opened);
+    }
+
+    /// <summary>The host closes the connection it opened, so a stopped process holds nothing at the broker.</summary>
+    [Fact]
+    public async Task ShouldCloseTheAppendConnectionGivenDisposedHost()
+    {
+        // Arrange
+        using var deadline = Deadline();
+        var ct = deadline.Token;
+        await using var client = await broker.CreateClientAsync();
+        await using var provider = Build(client.Config);
+        await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(ct);
+        await provider.GetRequiredService<IEventStore>().AppendAsync(Stream(), 0, [Event(1)], ct);
+        var opened = await OpenedAsync(provider.GetRequiredService<FitzApplicationConnection>(), ct);
+
+        // Act
+        await provider.DisposeAsync();
+
+        // Assert
         Assert.Equal(ConnectionState.Closed, opened.State);
     }
 
