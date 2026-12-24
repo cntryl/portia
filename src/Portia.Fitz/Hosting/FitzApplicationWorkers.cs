@@ -151,7 +151,7 @@ sealed class FitzApplicationWorkers(
         {
             if (_workers.OfType<FitzRpcWorkerDefinition>().Any())
             {
-                _rpc = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
+                _rpc = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog, configuration.RpcConcurrency)
                     .RegisterRequestsAsync(cancellationToken).ConfigureAwait(false);
             }
 

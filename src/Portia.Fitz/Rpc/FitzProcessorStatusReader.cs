@@ -25,7 +25,7 @@ sealed class FitzProcessorStatusReader(
     async Task ServeAsync(CancellationToken ct)
     {
         var route = FitzProcessorStatusRoutes.ReaderRoute(application());
-        await using var reader = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
+        await using var reader = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog, maxConcurrency: 1)
             .RegisterAsync<GetProcessorStatus, ProcessorStatus>(route,
                 (_, received) => !ct.IsCancellationRequested && received == route
                     ? null

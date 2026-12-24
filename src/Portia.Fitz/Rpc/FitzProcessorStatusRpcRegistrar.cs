@@ -65,7 +65,7 @@ sealed class FitzProcessorStatusRpcRegistrar(
                     _ = _withdrawals.TryRemove(new KeyValuePair<string, RpcWorkerRegistration>(route, pending));
                 }
 
-                endpoint.Native = await new FitzRpcRequestServer(rpc, scopes, catalog)
+                endpoint.Native = await new FitzRpcRequestServer(rpc, scopes, catalog, maxConcurrency: 1)
                     .RegisterAsync<GetProcessorStatus, ProcessorStatus>(route, endpoint.Reject, ct).ConfigureAwait(false);
             }
 

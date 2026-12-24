@@ -72,6 +72,26 @@ progress after the effects succeed.
 A filtered range separates reactor handler calls. If a group fails, the page can replay with
 the same effect IDs.
 
+## RPC concurrency
+
+Each worker process runs up to 32 calls of one request type together. Every callable request type has
+its own limit, and more processes add more capacity. Change the limit for all of them with
+`UseRpcConcurrency`, from 1 to 1,024:
+
+```csharp
+builder.Services.AddPortia()
+    .AddFitz(configuration, fitz => fitz.AddRpcWorkers().UseRpcConcurrency(64));
+```
+
+Each call has its own service scope, so handlers can overlap in the same way as HTTP requests. Shared
+singletons must be safe to use from several calls. Calls to one request type can finish out of order.
+Use `UseRpcConcurrency(1)` if a handler must not overlap itself within a process. Other processes still
+serve the same request type, so protect a business rule with an aggregate, not with this limit.
+
+If you set `AsyncHandlerOptions.MaxConcurrency` on the Fitz client, that total applies across every RPC
+worker on the connection. A handler that calls another RPC on the same connection can then wait for a
+slot that it holds itself. Leave that option unset, or keep it above the calls you expect to nest.
+
 ## Queue publication options
 
 Use `EnqueueWithOptionsAsync` when a request needs an initial delay or per-message lifetime:

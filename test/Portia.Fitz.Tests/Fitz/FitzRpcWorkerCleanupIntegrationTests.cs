@@ -15,6 +15,7 @@ public sealed class FitzRpcWorkerCleanupIntegrationTests(FitzBrokerFixture broke
     [InlineData(false, 1U)]
     [InlineData(false, 2U)]
     [InlineData(true, 1U)]
+    [InlineData(true, 2U)]
     public async Task ShouldHoldCallUntilCapacityFreesGivenWorkerCleanupInProgress(bool portia, uint maxConcurrency)
     {
         // Arrange
@@ -46,7 +47,7 @@ public sealed class FitzRpcWorkerCleanupIntegrationTests(FitzBrokerFixture broke
                 var catalog = new RequestTransportCatalog([descriptor]);
                 var serializer = new JsonRequestSerializer([descriptor], TestJson.Options());
                 var server = new FitzRpcRequestServer(workerClient.Rpc,
-                    new GatedScopeFactory(bus.ScopeFactory, cleanup), catalog);
+                    new GatedScopeFactory(bus.ScopeFactory, cleanup), catalog, (int)maxConcurrency);
                 registration = await server.RegisterAsync<RpcGetValue, int>(route, null, deadline.Token);
                 var sender = new FitzRemoteRequestSender(callerClient.Rpc, serializer, serializer, catalog);
                 call = async () =>
@@ -91,7 +92,7 @@ public sealed class FitzRpcWorkerCleanupIntegrationTests(FitzBrokerFixture broke
             }
             else
             {
-                Assert.Equal(42, await second.WaitAsync(deadline.Token));
+                Assert.Equal(expected, await second.WaitAsync(deadline.Token));
                 Assert.Equal(2, cleanup.Invocations);
                 Assert.False(cleanup.Release.Task.IsCompleted);
             }

@@ -21,6 +21,7 @@ public sealed class PortiaFitzBuilder
     KvDurability _checkpointDurability;
     string? _tenantSnapshotRoute;
     KvDurability _tenantSnapshotDurability;
+    int? _rpcConcurrency;
     bool _workerSelectionExplicit;
     string? _processorStatusNamespace;
     ServiceDescriptor? _coordinatorRegistration;
@@ -39,6 +40,7 @@ public sealed class PortiaFitzBuilder
 
     internal IReadOnlyList<FitzWorkerDefinition> Workers => _workers.Value;
     internal string ScheduleQueueDependency { get; private set; } = FitzRequestQueuePublisher.Dependency;
+    internal int RpcConcurrency => _rpcConcurrency ?? FitzRpcRequestServer.DefaultMaxConcurrency;
     internal FleetRunOptions? Fleet { get; private set; }
 
     internal FitzClient? CoordinationClient { get; private set; }
@@ -148,6 +150,29 @@ public sealed class PortiaFitzBuilder
     /// <summary>Activates RPC serving when at least one selected handler accepts a callable request.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddRpcWorkers() => EnableWorkers([RequestTransportId.Callable], true);
+
+    /// <summary>Sets how many calls of one request type each worker process runs together.</summary>
+    /// <param name="maxConcurrency">
+    ///     The limit for each callable request type, from 1 to 1,024. The default is
+    ///     <see cref="FitzRpcRequestServer.DefaultMaxConcurrency" />. Use 1 when a handler must not overlap itself
+    ///     within a process; other processes still serve the same request type.
+    /// </param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The limit is outside the range Fitz accepts.</exception>
+    /// <exception cref="InvalidOperationException">The application already selected a different limit.</exception>
+    public PortiaFitzBuilder UseRpcConcurrency(int maxConcurrency)
+    {
+        _ = FitzRpcRequestServer.RequireConcurrency(maxConcurrency);
+
+        if (_rpcConcurrency is { } selected && selected != maxConcurrency)
+        {
+            throw new InvalidOperationException(
+                $"This application has conflicting RPC concurrency limits ('{selected}' and '{maxConcurrency}').");
+        }
+
+        _rpcConcurrency = maxConcurrency;
+        return this;
+    }
 
     /// <summary>Activates queue listeners for all selected handlers accepting queuable requests.</summary>
     /// <returns>This builder, for chaining.</returns>

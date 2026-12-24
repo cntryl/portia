@@ -4,6 +4,15 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.5
+
+- **RPC handlers of the same request type can now overlap.** A worker process runs up to 32 calls of each
+  callable request type together. Before, it ran one, so a slow call held up every other caller of that
+  type. Check that singletons used by these handlers are safe to share between calls. To keep one call at
+  a time, use `UseRpcConcurrency(1)`. [RPC concurrency](docs/fitz.md#rpc-concurrency)
+- `UseRpcConcurrency` sets the limit for an application, and the `FitzRpcRequestServer` constructor accepts
+  `maxConcurrency`.
+
 ## 0.26.4
 
 - **A projector can reach the source tail before its durable checkpoint does.** A pass that finds

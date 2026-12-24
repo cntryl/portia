@@ -7,6 +7,7 @@ namespace Cntryl.Portia;
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(TeamCreated))]
 [JsonSerializable(typeof(TeamRenamed))]
+[JsonSerializable(typeof(FitzRpcConcurrencyIntegrationTests.HoldRpcCall))]
 [JsonSerializable(typeof(FitzOutboundCallableRequest))]
 [JsonSerializable(typeof(FitzOutboundOnlyRequest))]
 [JsonSerializable(typeof(FitzSchemaRolloutTests.RollingValueChanged))]
