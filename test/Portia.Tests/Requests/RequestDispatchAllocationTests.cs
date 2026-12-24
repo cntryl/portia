@@ -22,6 +22,41 @@ public sealed class RequestDispatchAllocationTests
     // state machine that stays on the stack while dispatch completes synchronously.
     const int BudgetBytes = 80;
 
+    /// <summary>A guard without behaviors needs only the typed context shared with the handler.</summary>
+    [OptimizedBuildFact]
+    public void ShouldStayWithinAllocationBudgetsGivenGuardOnlyDispatch()
+    {
+        // Arrange
+        using var provider = new ServiceCollection()
+            .AddSingleton<AllocationProbeActionHandler>()
+            .AddSingleton<AllocationProbeQueryHandler>()
+            .AddSingleton<PassGuard>()
+            .BuildServiceProvider();
+        var registry = new RequestRegistry(
+            [
+                new RequestRegistration<AllocationProbeAction, AllocationProbeActionHandler>(),
+                new RequestRegistration<AllocationProbeQuery, AllocationProbeQueryHandler, string>()
+            ], [], [], [new RequestGuardRegistration<IRequestBase, PassGuard>()], []);
+        var bus = new RequestBus(provider, registry);
+        var context = bus.CreateContext(new ClaimsPrincipal(new ClaimsIdentity()));
+        var action = new AllocationProbeAction();
+        var query = new AllocationProbeQuery();
+
+        // Act
+        var actionBytes = Measure(() => bus.DispatchAsync(action, context));
+        var queryBytes = Measure(() => bus.DispatchAsync(query, context));
+
+        // Assert
+        Assert.True(actionBytes <= BudgetBytes, $"Guarded action allocated {actionBytes} B/call.");
+        Assert.True(queryBytes <= BudgetBytes, $"Guarded query allocated {queryBytes} B/call.");
+    }
+
+    internal sealed class PassGuard : IRequestGuard<IRequestBase>
+    {
+        public ValueTask<Result> GuardAsync(IRequestContext<IRequestBase> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
     /// <summary>
     ///     Both dispatch shapes stay inside the steady-state budget measured on an optimized build.
     /// </summary>

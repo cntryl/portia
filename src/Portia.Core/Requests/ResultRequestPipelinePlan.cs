@@ -2,7 +2,6 @@ namespace Cntryl.Portia;
 
 sealed class ResultRequestPipelinePlan<TOut>
 {
-    static readonly AsyncLocal<RequestPipelineFrame<IRequest<TOut>>?> Current = new();
     readonly (IRequestBehaviorInvocation<TOut> Invocation, Type Owner)[] _behaviors;
     readonly RequestGuardRegistration[] _guards;
 
@@ -28,10 +27,13 @@ sealed class ResultRequestPipelinePlan<TOut>
         CancellationToken ct
     )
     {
+        if (_behaviors.Length == 0)
+            return InvokeGuardedHandlerAsync(services, registration, request, context, ct);
+
         var frame = new RequestPipelineFrame<IRequest<TOut>>(this, services, registration, request, context,
             _behaviors.Length);
-        var prior = Current.Value;
-        Current.Value = frame;
+        var prior = PipelineContinuationContract.Current.Value;
+        PipelineContinuationContract.Current.Value = frame;
 
         try
         {
@@ -54,14 +56,14 @@ sealed class ResultRequestPipelinePlan<TOut>
         }
         finally
         {
-            Current.Value = prior;
+            PipelineContinuationContract.Current.Value = prior;
         }
     }
 
     static async ValueTask<Result<TOut>> AwaitInvocationAsync(
         ValueTask<Result<TOut>> pending,
         RequestPipelineFrame<IRequest<TOut>> frame,
-        RequestPipelineFrame<IRequest<TOut>>? prior
+        object? prior
     )
     {
         try
@@ -71,7 +73,7 @@ sealed class ResultRequestPipelinePlan<TOut>
         finally
         {
             frame.Complete();
-            Current.Value = prior;
+            PipelineContinuationContract.Current.Value = prior;
         }
     }
 
@@ -80,7 +82,7 @@ sealed class ResultRequestPipelinePlan<TOut>
 
     ValueTask<Result<TOut>> Continue(RequestPipelineFrame<IRequest<TOut>> frame, int position, CancellationToken ct)
     {
-        if (!ReferenceEquals(Current.Value, frame))
+        if (!ReferenceEquals(PipelineContinuationContract.Current.Value, frame))
             throw new InvalidOperationException(PipelineContinuationContract.SingleUseMessage);
 
         frame.Use(position);
@@ -99,25 +101,28 @@ sealed class ResultRequestPipelinePlan<TOut>
                 ? ValidateAsync(((IRequestInvocation<TOut>)frame.Registration)
                     .InvokeAsync(frame.Services, frame.Request, frame.Context, ct), frame.Registration.HandlerType,
                     "request handler")
-                : InvokeGuardedHandlerAsync(frame, ct);
+                : InvokeGuardedHandlerAsync(frame.Services, frame.Registration, frame.Request, frame.Context, ct);
         }
 
         return InvokeBehaviorAsync(frame, position, ct);
     }
 
     async ValueTask<Result<TOut>> InvokeGuardedHandlerAsync(
-        RequestPipelineFrame<IRequest<TOut>> frame,
+        IServiceProvider services,
+        RequestHandlerRegistration registration,
+        IRequest<TOut> request,
+        IRequestContext context,
         CancellationToken ct
     )
     {
-        var guarded = await RequestCheckRunner.RunAsync(frame.Services, _guards, frame.Request, frame.Context, ct)
+        var guarded = await RequestCheckRunner.RunAsync(services, _guards, request, context, ct)
             .ConfigureAwait(false);
 
         if (!guarded.IsSuccess)
             return Result<TOut>.Failure(guarded.Error);
 
-        return await ValidateAsync(((IRequestInvocation<TOut>)frame.Registration)
-            .InvokeAsync(frame.Services, frame.Request, frame.Context, ct), frame.Registration.HandlerType,
+        return await ValidateAsync(((IRequestInvocation<TOut>)registration)
+            .InvokeAsync(services, request, context, ct), registration.HandlerType,
             "request handler").ConfigureAwait(false);
     }
 

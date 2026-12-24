@@ -25,6 +25,7 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         CancellationToken ct = default
     )
     {
+        PipelineContinuationContract.BeginDispatch();
         Validate(request, context, ct);
         var binding = context.BindRequest(request);
 
@@ -57,6 +58,7 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         CancellationToken ct = default
     )
     {
+        PipelineContinuationContract.BeginDispatch();
         Validate(request, context, ct);
         var binding = context.BindRequest(request);
 
@@ -119,6 +121,7 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         CancellationToken ct = default
     )
     {
+        PipelineContinuationContract.BeginDispatch();
         Validate(request, context, ct);
         var binding = context.BindRequest(request);
 
@@ -194,6 +197,7 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         [EnumeratorCancellation] CancellationToken ct
     )
     {
+        PipelineContinuationContract.BeginDispatch();
         ct.ThrowIfCancellationRequested();
         var binding = context.BindRequest(request);
 

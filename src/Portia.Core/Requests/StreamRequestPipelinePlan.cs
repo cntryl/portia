@@ -4,7 +4,6 @@ namespace Cntryl.Portia;
 
 sealed class StreamRequestPipelinePlan<TOut>
 {
-    static readonly AsyncLocal<RequestPipelineFrame<IStreamRequest<TOut>>?> Current = new();
     readonly IStreamRequestBehaviorInvocation<TOut>[] _behaviors;
     readonly RequestGuardRegistration[] _guards;
 
@@ -32,17 +31,17 @@ sealed class StreamRequestPipelinePlan<TOut>
         CreateContinuation(RequestPipelineFrame<IStreamRequest<TOut>> frame, int position) =>
         token => Continue(frame, position, token);
 
-    IAsyncEnumerable<TOut> Continue(
+    ContinuationStream Continue(
         RequestPipelineFrame<IStreamRequest<TOut>> frame,
         int position,
         CancellationToken ct
     )
     {
-        if (!ReferenceEquals(Current.Value, frame))
+        if (!ReferenceEquals(PipelineContinuationContract.Current.Value, frame))
             throw new InvalidOperationException(PipelineContinuationContract.SingleUseMessage);
 
         frame.Use(position);
-        return InvokeAt(frame, position + 1, ct);
+        return new ContinuationStream(frame, position, InvokeAt(frame, position + 1, ct));
     }
 
     IAsyncEnumerable<TOut> InvokeAt(
@@ -119,6 +118,41 @@ sealed class StreamRequestPipelinePlan<TOut>
         }
     }
 
+    // A cold iterator can otherwise run the handler again without invoking the delegate twice.
+    sealed class ContinuationStream(
+        RequestPipelineFrame<IStreamRequest<TOut>> frame,
+        int position,
+        IAsyncEnumerable<TOut> source) : IAsyncEnumerable<TOut>
+    {
+        int _started;
+
+        public IAsyncEnumerator<TOut> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            frame.EnsureActive(position);
+
+            if (Interlocked.Exchange(ref _started, 1) != 0)
+                throw new InvalidOperationException(PipelineContinuationContract.SingleUseMessage);
+
+            return new ContinuationEnumerator(frame, position, source.GetAsyncEnumerator(cancellationToken));
+        }
+    }
+
+    sealed class ContinuationEnumerator(
+        RequestPipelineFrame<IStreamRequest<TOut>> frame,
+        int position,
+        IAsyncEnumerator<TOut> inner) : IAsyncEnumerator<TOut>
+    {
+        public TOut Current => inner.Current;
+
+        public ValueTask<bool> MoveNextAsync()
+        {
+            frame.EnsureActive(position);
+            return inner.MoveNextAsync();
+        }
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
     sealed class FrameBoundEnumerable(
         StreamRequestPipelinePlan<TOut> plan,
         RequestPipelineFrame<IStreamRequest<TOut>> frame,
@@ -135,22 +169,22 @@ sealed class StreamRequestPipelinePlan<TOut>
     {
         public TOut Current => inner.Current;
 
-        public ValueTask<bool> MoveNextAsync() => InvokeWithFrame(inner.MoveNextAsync);
+        public ValueTask<bool> MoveNextAsync() => InvokeWithFrame(static iterator => iterator.MoveNextAsync());
 
-        public ValueTask DisposeAsync() => InvokeWithFrame(inner.DisposeAsync);
+        public ValueTask DisposeAsync() => InvokeWithFrame(static iterator => iterator.DisposeAsync());
 
-        TValue InvokeWithFrame<TValue>(Func<TValue> action)
+        TValue InvokeWithFrame<TValue>(Func<IAsyncEnumerator<TOut>, TValue> action)
         {
-            var prior = StreamRequestPipelinePlan<TOut>.Current.Value;
-            StreamRequestPipelinePlan<TOut>.Current.Value = frame;
+            var prior = PipelineContinuationContract.Current.Value;
+            PipelineContinuationContract.Current.Value = frame;
 
             try
             {
-                return action();
+                return action(inner);
             }
             finally
             {
-                StreamRequestPipelinePlan<TOut>.Current.Value = prior;
+                PipelineContinuationContract.Current.Value = prior;
             }
         }
     }
