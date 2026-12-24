@@ -15,6 +15,7 @@ sealed class WorkloadPass(
     ILogger? logger,
     CancellationToken ownershipLost = default)
 {
+    static readonly TimeSpan SaveLimit = TimeSpan.FromSeconds(2);
     readonly string[] _dependencies = registration.Dependencies;
     bool _initial = true;
     EventStreamPattern? _boundPattern;
@@ -25,14 +26,17 @@ sealed class WorkloadPass(
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
-    internal async ValueTask FlushSkippedAsync(TimeProvider clock)
+    internal async ValueTask FlushSkippedAsync(TimeProvider clock, TimeSpan? available = null)
     {
-        if (_scan?.Source is null || ownershipLost.IsCancellationRequested)
+        var time = available < SaveLimit ? available.Value : SaveLimit;
+
+        // Unsaved skips cost only a replay.
+        if (time <= TimeSpan.Zero || _scan?.Source is null || ownershipLost.IsCancellationRequested)
             return;
 
         // The work token is already cancelled. Bound admission and the final write together,
         // even when a single-process worker has no ownership-loss token.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
+        using var timeout = new CancellationTokenSource(time, clock);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, ownershipLost);
 
         try

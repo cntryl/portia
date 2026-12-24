@@ -71,8 +71,10 @@ anyone has fixed the cause. It then fails and is suspended again, with its check
    count, and the next action `inspect_and_restart_worker`. The worker logs event 2001 for every
    failure with the component, stage, attempt, decision, exception type, and provider code such as a
    SQLSTATE. Neither includes the exception message, because it can contain application data.
-2. **Check progress.** `Progress` compares the committed checkpoint with the source. An unchanged
-   checkpoint with pending events means that processing is not advancing.
+2. **Check progress.** `Progress` compares the committed checkpoint with the source. For a reactor, an
+   unchanged checkpoint with pending events means that processing is not advancing. A projector can also
+   be idle in that state, because it [passes unrelated events](projectors-and-reactors.md#bulk-handling)
+   without saving a checkpoint. Check its phase before you act.
 3. **Fix the cause.** Restore the dependency, correct the data it depends on, or deploy a fixed
    handler. For a reactor, find out which effects of the failed batch already reached their receivers.
 4. **Restart the worker.** Processing resumes after the last committed batch. There is no repair or

@@ -195,8 +195,12 @@ public sealed class WorkloadPassCheckpointTests
     }
 
     /// <summary>A stopped worker must release its admission request even if memory pressure never clears.</summary>
-    [Fact]
-    public async Task ShouldBoundHandoffGivenPausedAdmissionAndNoOwnershipLossToken()
+    /// <param name="left">The save time left for the shard, in seconds.</param>
+    /// <param name="limit">The time this projector may use, in seconds.</param>
+    [Theory]
+    [InlineData(10, 2)]
+    [InlineData(1, 1)]
+    public async Task ShouldBoundHandoffGivenPausedAdmissionAndNoOwnershipLossToken(int left, int limit)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -218,8 +222,8 @@ public sealed class WorkloadPassCheckpointTests
         await stopping.CancelAsync();
 
         // Act
-        var end = owner.EndAsync(null).AsTask();
-        clock.Advance(TimeSpan.FromSeconds(2));
+        var end = owner.EndAsync(null, TimeSpan.FromSeconds(left)).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(limit));
         var completed = await Task.WhenAny(end, Task.Delay(TimeSpan.FromSeconds(1), ct));
         gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256, 512, false, false));
         await end.WaitAsync(TimeSpan.FromSeconds(2), ct);
@@ -228,6 +232,62 @@ public sealed class WorkloadPassCheckpointTests
         Assert.Equal(WorkloadPassTransition.Action.WaitForEvents, first.Next);
         Assert.Same(end, completed);
         Assert.Empty(target.Contexts);
+        Assert.Empty(target.CommittedCursors);
+    }
+
+    /// <summary>A stopping shard that has used up its save time leaves the remaining skips for replay.</summary>
+    [Fact]
+    public async Task ShouldEndWithoutSavingGivenNoSaveTimeLeft()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("test", "projectors", id.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueAudited("skip"), id, 1)], ct);
+        var owner = Pass(provider);
+        var skipped = await owner.RunAsync(true, ct);
+
+        // Act
+        await owner.FlushSkippedAsync(TimeProvider.System, TimeSpan.Zero);
+
+        // Assert
+        Assert.Null(skipped.Failure);
+        Assert.Empty(target.CommittedCursors);
+    }
+
+    /// <summary>The time that the dispatcher offers has to reach the projector's save.</summary>
+    [Fact]
+    public async Task ShouldLimitTheSaveToTheTimeLeftGivenAnAssignedProjector()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("test", "projectors", id.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueAudited("skip"), id, 1)], ct);
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var gate = new WorkerAdmission(1, clock);
+        var runtime = new WorkerRuntime(provider.GetRequiredService<IServiceScopeFactory>(), gate, clock, null, null, null, null);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var assignment = new WorkloadRunner(runtime, null).Declare(registration).Assign!(
+            new WorkloadIdentity(registration.Name), static () => { }, new WorkloadOwnership(stopping.Token));
+        _ = await assignment.Step(false, ct);
+        using var held = await gate.EnterAsync(registration.Dependencies, true, ct);
+        await stopping.CancelAsync();
+
+        // Act
+        var end = assignment.End(TimeSpan.FromSeconds(1)).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var error = await Record.ExceptionAsync(() => end.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.Null(error);
         Assert.Empty(target.CommittedCursors);
     }
 

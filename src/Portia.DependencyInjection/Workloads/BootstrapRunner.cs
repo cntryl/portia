@@ -29,7 +29,7 @@ sealed class BootstrapRunner(WorkerRuntime worker, ITransientExceptionClassifier
         }
         finally
         {
-            await assignment.End().ConfigureAwait(false);
+            await assignment.End(TimeSpan.Zero).ConfigureAwait(false);
         }
     }
 
@@ -45,7 +45,7 @@ sealed class BootstrapRunner(WorkerRuntime worker, ITransientExceptionClassifier
                 statusLifetime.Token);
 
         var attempt = 0;
-        return new ShardDispatch.Assignment(StepAsync, EndAsync);
+        return new ShardDispatch.Assignment(StepAsync, _ => EndAsync());
 
         async ValueTask<ShardDispatch.Schedule> StepAsync(bool _, CancellationToken ct)
         {

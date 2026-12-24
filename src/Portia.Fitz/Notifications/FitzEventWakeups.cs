@@ -468,17 +468,21 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         bool TryWatch(Signal signal, Action wake, ref long version)
         {
             TaskCompletionSource? start = null;
-            bool alreadyChanged;
+            bool missed;
 
             lock (_gate)
             {
                 if (_closed || signal.Closed || _failure is not null)
                     return false;
 
-                if ((signal.Callbacks ??= []).Add(wake))
+                // The callback stays registered between passes and runs for every later commit. Only the first
+                // watch can have missed one.
+                var first = (signal.Callbacks ??= []).Add(wake);
+
+                if (first)
                     _passiveSubscribers++;
 
-                alreadyChanged = version < signal.Version;
+                missed = first && version < signal.Version;
                 version = signal.Version;
 
                 if (_pump is null)
@@ -488,7 +492,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             if (start is not null)
                 _ = PumpAsync(start);
 
-            if (alreadyChanged)
+            if (missed)
                 wake();
 
             return true;

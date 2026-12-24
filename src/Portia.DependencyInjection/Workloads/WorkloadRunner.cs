@@ -125,7 +125,7 @@ sealed class WorkloadRunner(WorkerRuntime worker, IDomainEventNotifier? notifier
         var execution = new OwnedWorkload(worker, notifier, registration, identity, ownership);
         var continuation = false;
         Exception? failure = null;
-        return new ShardDispatch.Assignment(StepAsync, () => execution.EndAsync(failure));
+        return new ShardDispatch.Assignment(StepAsync, saveTime => execution.EndAsync(failure, saveTime));
 
         async ValueTask<ShardDispatch.Schedule> StepAsync(bool woken, CancellationToken ct)
         {

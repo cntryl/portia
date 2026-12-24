@@ -66,7 +66,9 @@ sealed class OwnedWorkload
         return decision;
     }
 
-    internal async ValueTask EndAsync(Exception? failure)
+    /// <param name="failure">The failure that ended the workload, if any.</param>
+    /// <param name="saveTime">The time left for a last save, or null when nothing else shares it.</param>
+    internal async ValueTask EndAsync(Exception? failure, TimeSpan? saveTime = null)
     {
         try
         {
@@ -90,7 +92,7 @@ sealed class OwnedWorkload
             }
 
             if (failure is null)
-                await _pass.FlushSkippedAsync(_worker.Clock).ConfigureAwait(false);
+                await _pass.FlushSkippedAsync(_worker.Clock, saveTime).ConfigureAwait(false);
         }
         catch (Exception exception) when (failure is not null)
         {

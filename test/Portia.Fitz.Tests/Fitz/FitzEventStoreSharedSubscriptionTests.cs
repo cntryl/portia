@@ -32,6 +32,61 @@ public sealed class FitzEventStoreSharedSubscriptionTests
         Assert.Equal(1, client.Subscriptions);
     }
 
+    /// <summary>
+    ///     A processor watches again after every pass. A commit that already woke it must not wake it a second
+    ///     time, because that pass finds nothing and still costs Fitz its checkpoint and source reads.
+    /// </summary>
+    [Fact]
+    public async Task ShouldNotWakeAgainGivenACommitAlreadyDelivered()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        await using var subscription = await wakeups.SubscribeAsync(Pattern, ct);
+        var signals = Channel.CreateUnbounded<bool>();
+        var listener = Assert.IsAssignableFrom<IWorkloadWakeSubscription>(subscription);
+        Action wake = () => signals.Writer.TryWrite(true);
+        _ = listener.TryWatch(wake);
+        client.Commit(Pattern.ToString());
+        _ = await signals.Reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        var watching = listener.TryWatch(wake);
+        var repeated = signals.Reader.Count;
+        client.Commit(Pattern.ToString());
+        _ = await signals.Reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.True(watching);
+        Assert.Equal(0, repeated);
+        Assert.Equal(0, signals.Reader.Count);
+    }
+
+    /// <summary>A commit between subscribing and the first watch had nobody to wake, so the watch reports it.</summary>
+    [Fact]
+    public async Task ShouldWakeGivenACommitBeforeTheFirstWatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        await using var subscription = await wakeups.SubscribeAsync(Pattern, ct);
+        await using var other = await wakeups.SubscribeAsync(Pattern, ct);
+        var delivered = other.WaitAsync(ct).AsTask();
+        client.Commit(Pattern.ToString());
+        await delivered.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var listener = Assert.IsAssignableFrom<IWorkloadWakeSubscription>(subscription);
+        var woken = 0;
+
+        // Act
+        var watching = listener.TryWatch(() => Interlocked.Increment(ref woken));
+
+        // Assert
+        Assert.True(watching);
+        Assert.Equal(1, Volatile.Read(ref woken));
+    }
+
     /// <summary>Logical subscribers waiting on one quiet pattern share a single race with the broker reader.</summary>
     [Fact]
     public async Task ShouldBoundWaitAllocationGivenManySubscribersOnOneIdlePattern()

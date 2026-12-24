@@ -8,7 +8,12 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
     const int PriorityBurst = 8;
     const int WakeupCapacity = 256;
 
-    internal sealed record Assignment(Func<bool, CancellationToken, ValueTask<Schedule>> Step, Func<ValueTask> End);
+    // Ending a projector can wait for a last save. The ends run one at a time, so their waits add up. They share
+    // this much for each membership change and again for the stop, which keeps the total below the time a shard has.
+    // A stop during a change leaves the projectors that have not ended yet to the stop, so it never waits for both.
+    static readonly TimeSpan SaveTime = TimeSpan.FromSeconds(10);
+
+    internal sealed record Assignment(Func<bool, CancellationToken, ValueTask<Schedule>> Step, Func<TimeSpan, ValueTask> End);
     internal readonly record struct Schedule(TimeSpan Delay, bool WakeOnCommit = false);
 
     internal async Task RunAsync(
@@ -38,6 +43,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         Exception? failure = null;
         var active = new Dictionary<Entry, ActivePass>();
         ActivePass? queued = null;
+        var saveTime = SaveTime;
 
         try
         {
@@ -54,6 +60,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (!ReferenceEquals(membership, next))
                     {
                         membership = next;
+                        saveTime = SaveTime;
                         StartScan();
                         recent?.Observe(next);
 
@@ -68,9 +75,12 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                                 continue;
                             }
 
+                            if (ct.IsCancellationRequested)
+                                break;
+
                             _ = delayed.Remove(entry);
                             _ = entries.Remove(identity);
-                            await entry.Assignment.End().ConfigureAwait(false);
+                            await EndAsync(entry).ConfigureAwait(false);
                         }
                     }
                 }
@@ -78,6 +88,10 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 foreach (var running in active.Values)
                 {
                     if (!running.Result.IsCompleted)
+                        continue;
+
+                    // The stop ends this one. A failure is still collected here, so that it is reported as it is.
+                    if (ct.IsCancellationRequested && !running.Result.IsFaulted)
                         continue;
 
                     _ = active.Remove(running.Entry);
@@ -99,6 +113,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                         }
                     }
                 }
+
+                ct.ThrowIfCancellationRequested();
 
                 // Offer at most one extra pass per shard while the worker-wide budget is full.
                 if (queued is { Admission.IsCompleted: false })
@@ -207,6 +223,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         finally
         {
             scan?.Dispose();
+            saveTime = SaveTime;
             var cleanup = new List<Exception>();
 
             foreach (var running in active.Values)
@@ -230,7 +247,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             {
                 try
                 {
-                    await entry.Assignment.End().ConfigureAwait(false);
+                    await EndAsync(entry).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -363,7 +380,22 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             }
         }
 
-        static async ValueTask EndRevokedPassAsync(ActivePass running)
+        async ValueTask EndAsync(Entry entry)
+        {
+            var from = clock.GetTimestamp();
+
+            try
+            {
+                await entry.Assignment.End(saveTime).ConfigureAwait(false);
+            }
+            finally
+            {
+                var left = saveTime - clock.GetElapsedTime(from);
+                saveTime = left > TimeSpan.Zero ? left : TimeSpan.Zero;
+            }
+        }
+
+        async ValueTask EndRevokedPassAsync(ActivePass running)
         {
             using var lifetime = running.Lifetime;
             Exception? failure = null;
@@ -384,7 +416,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             {
                 try
                 {
-                    await running.Entry.Assignment.End().ConfigureAwait(false);
+                    await EndAsync(running.Entry).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (failure is not null)
                 {

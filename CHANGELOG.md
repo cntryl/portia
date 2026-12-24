@@ -24,6 +24,17 @@ alerts are as breaking to change as an API.
   connection in any process that does not coordinate a fleet. A fleet worker keeps the two connections it
   has, and an application that supplies its own `FitzClient` keeps that one. If the broker refuses the extra
   connection, writes continue on the first one. [Connections](docs/fitz.md#connections)
+- **Each event starts one processor pass instead of two.** A worker woke every processor a second time for
+  a commit that it had just handled, and that pass found nothing. For 16 reactors and events that none of
+  them handles, broker requests fell from 14 to 10 for each reactor and event, and broker CPU by about a
+  quarter. A chart that counts passes or checkpoint reads will drop.
+- **The projectors of a stopping shard share ten seconds for their last saves.** Each one can wait up to two
+  seconds to save its place past unrelated events. They wait one after another, so a shard with many
+  projectors on a busy worker could exceed `PartitionStopTimeout`, which stops the whole worker. When the
+  ten seconds are used up, the remaining projectors stop without saving, and the next owner reads those
+  events again. Projectors that a shard drops while it keeps running, such as those of a removed tenant,
+  share ten seconds in the same way. If you lower `PartitionStopTimeout`, keep it well above twelve seconds:
+  a save that is already running when the stop arrives can add two.
 
 ## 0.26.4
 
