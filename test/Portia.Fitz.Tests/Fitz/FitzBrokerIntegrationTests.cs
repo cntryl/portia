@@ -680,6 +680,56 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal(new DomainEventPosition(stream, 2, excludedTail.Metadata.EventId), evidence);
     }
 
+    /// <summary>Empty filtered pages advance the owner's scan, leaving the next write fenced by the durable checkpoint.</summary>
+    [Fact]
+    public async Task ShouldDeferFilteredCheckpointGivenOnlyUnrelatedEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var streams = new ObservedFilterReads(client.Stream);
+        var events = new FitzEventStore(streams, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"skip-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var identity = new CheckpointIdentity("filter-projection", pattern);
+        var repository = new FilteredProjectionStore(client.Kv, "kv://portia/state/filter-projection", identity.ComponentName);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddScoped<IFilteredProjectionWriter>(_ => repository);
+        _ = services.AddPortia().AddProjector<FilteredProjector, IFilteredProjectionWriter>(identity,
+            configure: options => options.Processing = new ProjectionRunOptions { MaxBatchSize = 1 });
+        await using var provider = services.BuildServiceProvider();
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), new WorkerAdmission(4, TimeProvider.System),
+            provider.GetRequiredService<WorkloadRegistration>(), new WorkloadIdentity(identity.ComponentName), null, null, null);
+        await events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new WidgetNamed("first"), id, 1),
+            DomainEventSeed.Attach(new WidgetNamed("second"), id, 2)
+        ], ct);
+        var match = DomainEventSeed.Attach(new ValueChanged(42), id, 3);
+
+        // Act
+        var skipped = await pass.RunAsync(true, ct);
+        var durable = await repository.LoadCheckpointAsync(identity, ct);
+        await events.AppendAsync(stream, 2, [match], ct);
+        var handled = await pass.RunAsync(true, ct);
+
+        // Assert
+        Assert.Null(skipped.Failure);
+        Assert.Null(handled.Failure);
+        Assert.Equal(ProjectionCheckpoint.Start, durable);
+        Assert.Equal(3, streams.FilteredReads);
+        var last = await repository.LoadCheckpointAsync(identity, ct);
+        Assert.Equal(handled.ConfirmedCheckpoint, last);
+        Assert.Equal(await events.GetTailCursorAsync(pattern, ct), last.Cursor);
+        var evidence = await ((IFilteredProjectionCheckpointStore)repository)
+            .ReadFilteredCheckpointAsync(new ProjectionBatchContext(identity, last), ct);
+        Assert.Equal(new DomainEventPosition(stream, 2, match.Metadata.EventId), evidence);
+        Assert.Equal(new byte[] { 1 }, await repository.ReadAsync(pattern.Realm, 42, ct));
+    }
+
     /// <summary>Filtered projectors resume across cursor-only writers and retain atomic progress.</summary>
     [Fact]
     public async Task ShouldResumeFilteredProjectionGivenCursorOnlyWriterBetweenPasses()

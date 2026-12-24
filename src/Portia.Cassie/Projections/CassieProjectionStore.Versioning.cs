@@ -460,6 +460,9 @@ public abstract partial class CassieProjectionStore
     InvalidOperationException IncompleteHistory() =>
         new($"Projection '{_componentName}' cannot rebuild because its recorded source history is incomplete.");
 
+    bool IVersionedProjectionStore.ActivationPending =>
+        _versionState is { } state && state.Row.Active != state.Row.Requested;
+
     async ValueTask IVersionedProjectionStore.ActivateVersionAsync(
         ProjectionCheckpoint checkpoint,
         bool sourceDrained,

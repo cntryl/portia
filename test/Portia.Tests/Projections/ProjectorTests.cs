@@ -7,6 +7,40 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ProjectorTests
 {
+    /// <summary>A reused offset cannot turn an in-memory skip into evidence that the replacement was handled.</summary>
+    [Fact]
+    public async Task ShouldRejectResumeGivenChangedSkippedSourceRecord()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        var original = new InMemoryEventStore();
+        var replacement = new InMemoryEventStore();
+        await original.AppendAsync(stream, 0, [Committed(new ValueAudited("original"), id, 1)], ct);
+        await replacement.AppendAsync(stream, 0, [
+            Committed(new ValueChanged(42), id, 1),
+            Committed(new ValueIncremented(1), id, 2)
+        ], ct);
+        var target = new RecordingProjectionTarget();
+        var projector = TestProcessors.CreateTestProjector(target);
+        var options = new ProjectionRunOptions { Scan = new ProjectionScan() };
+        var skipped = await new ProjectorRunner(original).RunPassAsync(projector, ProjectionCheckpoint.Start, options, ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ProjectorRunner(replacement)
+            .RunPassAsync(projector, skipped.Checkpoint, options, ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Equal(ProjectionCheckpoint.Start, failure.Checkpoint);
+        Assert.Contains("skipped source record", Assert.IsType<InvalidOperationException>(failure.InnerException).Message,
+            StringComparison.Ordinal);
+        Assert.Empty(target.Contexts);
+        Assert.Equal(0, target.Projection.HandlerCount);
+    }
+
     /// <summary>
     ///     Verifies that multiple async handlers share one batch-scoped projection.
     /// </summary>

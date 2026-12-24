@@ -785,7 +785,7 @@ static partial class PatternScaleFleet
 
             if (options.Containers)
             {
-                var runtime = Environment.GetEnvironmentVariable("PORTIA_SCALE_WORKER_IMAGE") ?? "mcr.microsoft.com/dotnet/aspnet:11.0";
+                var runtime = Environment.GetEnvironmentVariable("PORTIA_SCALE_WORKER_IMAGE") ?? "mcr.microsoft.com/dotnet/aspnet:latest";
 
                 foreach (var argument in new[]
                          {

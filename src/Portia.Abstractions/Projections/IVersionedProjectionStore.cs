@@ -6,6 +6,9 @@ interface IVersionedProjectionStore
 {
     void ValidateVersion(long? version);
 
+    // A rebuilding version needs durable progress through its captured target before activation.
+    bool ActivationPending { get; }
+
     ValueTask PrepareVersionAsync(
         CheckpointIdentity identity,
         long version,

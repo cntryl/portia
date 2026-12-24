@@ -43,7 +43,7 @@ jobs:
           -p:PackageVersion="${{ steps.version.outputs.package-version }}"
 
       - name: Upload release packages
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: release-packages-${{ github.run_attempt }}
           path: |

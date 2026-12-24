@@ -18,6 +18,14 @@ public sealed record ProjectionRunOptions
     /// <summary>Gets the maximum number of records enumerated during one processing pass.</summary>
     public int MaxEventsPerPass { get; init; } = 4_096;
 
+    /// <summary>
+    ///     Saves trailing unhandled events at the end of every projector pass. Enable this when
+    ///     readers require a durable checkpoint at the physical source tail even without model changes.
+    /// </summary>
+    public bool CheckpointSkippedEvents { get; init; }
+
+    internal ProjectionScan? Scan { get; init; }
+    internal bool FlushSkipped { get; init; }
     internal ProjectionVersionOwner? VersionOwner { get; init; }
     internal Func<bool>? ShouldYield { get; init; }
     internal Action<string>? ObserveStage { get; init; }

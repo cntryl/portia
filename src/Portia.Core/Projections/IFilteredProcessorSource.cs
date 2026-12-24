@@ -17,5 +17,7 @@ sealed record FilteredProcessorPage(
     EventCursor NextCursor,
     DomainEventPosition? Source,
     int Scanned,
-    bool CaughtUp
+    bool CaughtUp,
+    // Indices into Events where a new contiguous run starts after a filtered range.
+    IReadOnlyList<int>? GroupStarts = null
 );

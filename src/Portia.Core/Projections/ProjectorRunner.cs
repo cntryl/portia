@@ -44,7 +44,6 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         options ??= ProjectionRunOptions.Default;
         options.Validate();
 
-        var startingCheckpoint = checkpoint;
         var batchSize = options.MaxBatchSize;
         projector.ValidateStore();
         var identity = projector.Identity;
@@ -59,163 +58,229 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         }
 
         options.ObserveStage?.Invoke("verify_resume");
-        await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
+        var scan = options.Scan ?? new ProjectionScan();
+        scan.Resume(identity, checkpoint);
+        await VerifyResumeAsync(projector.Store, identity, checkpoint, scan.Source, ct).ConfigureAwait(false);
+        var startingPosition = scan.Position;
         var trace = ProcessorPassTrace.Start(projector.Name, "projector", options);
-
-        if (versioned is null && !options.CheckIdle && projector.EventTypes.Count > 0 &&
-            projector.Store is IProjectionSourceStore or IFilteredProjectionCheckpointStore && _reader is IFilteredProcessorSource filtered)
-        {
-            var result = await TryRunFilteredPassAsync(filtered, projector, checkpoint, options, trace, ct).ConfigureAwait(false);
-
-            if (result is { } filteredResult)
-                return filteredResult;
-        }
-
-        var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
-        var budgetExhausted = false;
-        await using var source = new ProcessorEventStream(_reader, identity, checkpoint, ct);
+        var more = false;
+        var filtered = scan.Filtered;
 
         try
         {
-            while (await ReadNextAsync().ConfigureAwait(false))
+            if (options.FlushSkipped)
             {
-                if (options.CheckIdle)
-                    return new ProjectionPassResult(checkpoint, ContinueImmediately: true);
+                if (scan.Source is not null)
+                    await SaveAsync([], scan.Position, scan.Source).ConfigureAwait(false);
 
-                var record = source.Current;
-                records.Add(record);
-                processed++;
-
-                if (records.Count == batchSize)
-                {
-                    options.ObserveStage?.Invoke("projection_batch");
-                    checkpoint = await CommitAsync(projector, records, checkpoint, identity, trace, batchSize, ct)
-                        .ConfigureAwait(false);
-                    source.Checkpoint = checkpoint;
-                    options.RecordProgress?.Invoke();
-                }
-
-                if (processed >= options.MaxEventsPerPass ||
-                    records.Count == 0 && options.ShouldYield?.Invoke() == true)
-                {
-                    budgetExhausted = true;
-                    break;
-                }
+                return new ProjectionPassResult(checkpoint, ContinueImmediately: false);
             }
 
-            if (records.Count != 0)
+            if (options.CheckIdle || projector.EventTypes.Count == 0 ||
+                projector.Store is not (IProjectionSourceStore or IFilteredProjectionCheckpointStore) ||
+                _reader is not IFilteredProcessorSource source || !await ReadFilteredAsync(source).ConfigureAwait(false))
             {
-                options.ObserveStage?.Invoke("projection_batch");
-                checkpoint = await CommitAsync(projector, records, checkpoint, identity, trace, batchSize, ct)
-                    .ConfigureAwait(false);
-                options.RecordProgress?.Invoke();
+                filtered = false;
+                await ReadFullAsync().ConfigureAwait(false);
             }
 
-            source.Checkpoint = checkpoint;
+            // A manual pass has no owner to retain the scan. Rebuilds must also reach their
+            // captured target durably before the new model can serve reads.
+            if (scan.Source is not null && (options.Scan is null || versioned?.ActivationPending == true))
+                await SaveAsync([], scan.Position, scan.Source).ConfigureAwait(false);
 
-            if (versioned is not null)
+            if (versioned is not null && (!options.CheckIdle || !more))
             {
                 options.ObserveStage?.Invoke("activate_version");
-                await versioned.ActivateVersionAsync(checkpoint, !budgetExhausted, ct).ConfigureAwait(false);
+                await versioned.ActivateVersionAsync(checkpoint, !more, ct).ConfigureAwait(false);
             }
 
-            return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint, processed);
-        }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
-        {
-            source.Failure = ex;
-            throw;
-        }
-        catch (ProcessorFailureException ex)
-        {
-            source.Failure = ex;
-            throw;
-        }
-        catch (Exception ex)
-        {
-            var failure = new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading,
-                innerException: ex);
-            source.Failure = failure;
-            throw failure;
-        }
-
-        ValueTask<bool> ReadNextAsync()
-        {
-            options.ObserveStage?.Invoke("source_read");
-            return source.MoveNextAsync();
-        }
-    }
-
-    static async ValueTask<ProjectionPassResult?> TryRunFilteredPassAsync(
-        IFilteredProcessorSource filtered,
-        Projector projector,
-        ProjectionCheckpoint checkpoint,
-        ProjectionRunOptions options,
-        ProcessorPassTrace? trace,
-        CancellationToken ct
-    )
-    {
-        var identity = projector.Identity;
-        var scanned = 0;
-
-        try
-        {
-            while (true)
-            {
-                ct.ThrowIfCancellationRequested();
-                options.ObserveStage?.Invoke("source_read");
-                var remaining = Math.Min(options.MaxBatchSize, options.MaxEventsPerPass - scanned);
-                var page = await filtered.ReadProcessorPageAsync(identity.Pattern, checkpoint.Cursor,
-                    projector.EventTypes, remaining, ct).ConfigureAwait(false);
-
-                if (page is null)
-                    return scanned == 0 ? null : new ProjectionPassResult(checkpoint, ContinueImmediately: true, scanned);
-
-                if (page.Scanned == 0)
-                    return new ProjectionPassResult(checkpoint, ContinueImmediately: false, scanned);
-
-                options.ObserveStage?.Invoke("projection_batch");
-                checkpoint = await CommitAsync(projector, page.Events.ToList(), checkpoint, identity, trace,
-                    options.MaxBatchSize, ct, page).ConfigureAwait(false);
-                scanned += page.Scanned;
-                options.RecordProgress?.Invoke();
-
-                if (page.CaughtUp || scanned >= options.MaxEventsPerPass || options.ShouldYield?.Invoke() == true)
-                    return new ProjectionPassResult(checkpoint, ContinueImmediately: !page.CaughtUp, scanned);
-            }
+            return new ProjectionPassResult(checkpoint, more && (options.CheckIdle || scan.Position != startingPosition), processed);
         }
         catch (Exception ex) when (ex is not ProcessorFailureException &&
                                    (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: ex);
         }
+
+        async ValueTask<bool> ReadFilteredAsync(IFilteredProcessorSource reader)
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                options.ObserveStage?.Invoke("source_read");
+                var remaining = Math.Min(batchSize, options.MaxEventsPerPass - processed);
+                var page = await reader.ReadProcessorPageAsync(identity.Pattern, scan.Position.Cursor,
+                    projector.EventTypes, remaining, ct).ConfigureAwait(false);
+
+                if (page is null)
+                {
+                    more = processed != 0;
+                    return more;
+                }
+
+                if (page.Scanned == 0)
+                    return true;
+
+                if (page.Source is null || page.Scanned < 0 || page.Scanned > remaining || page.NextCursor == scan.Position.Cursor)
+                    throw new InvalidEventCursorException();
+
+                filtered = true;
+                await ProcessAsync(page.Events, new ProjectionCheckpoint(page.NextCursor), page.Source, page.Scanned, page.GroupStarts)
+                    .ConfigureAwait(false);
+                processed += page.Scanned;
+
+                if (page.CaughtUp || processed >= options.MaxEventsPerPass || options.ShouldYield?.Invoke() == true)
+                {
+                    more = !page.CaughtUp;
+                    return true;
+                }
+            }
+        }
+
+        async ValueTask ReadFullAsync()
+        {
+            var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
+            await using var source = new ProcessorEventStream(_reader, identity, scan.Position, ct);
+            source.Checkpoint = checkpoint;
+
+            try
+            {
+                while (await ReadNextAsync().ConfigureAwait(false))
+                {
+                    if (options.CheckIdle)
+                    {
+                        more = true;
+                        return;
+                    }
+
+                    records.Add(source.Current);
+                    processed++;
+
+                    if (records.Count == batchSize)
+                        await ProcessRecordsAsync().ConfigureAwait(false);
+
+                    if (processed >= options.MaxEventsPerPass ||
+                        records.Count == 0 && options.ShouldYield?.Invoke() == true)
+                    {
+                        more = true;
+                        break;
+                    }
+                }
+
+                if (records.Count != 0)
+                    await ProcessRecordsAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                source.Failure = ex;
+                throw;
+            }
+
+            ValueTask<bool> ReadNextAsync()
+            {
+                options.ObserveStage?.Invoke("source_read");
+                return source.MoveNextAsync();
+            }
+
+            async ValueTask ProcessRecordsAsync()
+            {
+                var last = records[^1];
+                await ProcessAsync(records, new ProjectionCheckpoint(last.NextCursor),
+                    DomainEventPosition.FromRecord(last), records.Count).ConfigureAwait(false);
+                source.Checkpoint = checkpoint;
+                records.Clear();
+            }
+        }
+
+        async ValueTask ProcessAsync(
+            IReadOnlyList<DomainEventRecord> records,
+            ProjectionCheckpoint next,
+            DomainEventPosition source,
+            int scanned,
+            IReadOnlyList<int>? groupStarts = null
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (HasHandler(projector, records))
+            {
+                await SaveAsync(records, next, source, groupStarts).ConfigureAwait(false);
+                return;
+            }
+
+            // Keep the last page retryable until its checkpoint is confirmed.
+            if (scan.ReachesLimit(scanned))
+                await SaveAsync([], next, source).ConfigureAwait(false);
+            else
+                scan.Skip(next, source, scanned, filtered);
+        }
+
+        async ValueTask SaveAsync(
+            IReadOnlyList<DomainEventRecord> records,
+            ProjectionCheckpoint next,
+            DomainEventPosition source,
+            IReadOnlyList<int>? groupStarts = null
+        )
+        {
+            options.ObserveStage?.Invoke("projection_batch");
+            checkpoint = await CommitAsync(projector, records, groupStarts, checkpoint, next, source, filtered, trace, batchSize, ct)
+                .ConfigureAwait(false);
+            scan.Committed(checkpoint);
+            options.RecordProgress?.Invoke();
+        }
+    }
+
+    static bool HasHandler(Projector projector, IReadOnlyList<DomainEventRecord> records)
+    {
+        // Dispatch registered without selection metadata must see every event.
+        if (projector.EventTypes.Count == 0)
+            return records.Count != 0;
+
+        foreach (var record in records)
+        {
+            foreach (var type in projector.EventTypes)
+            {
+                if (type.IsInstanceOfType(record.Event))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     async ValueTask VerifyResumeAsync(
         IProjectionStore store,
         CheckpointIdentity identity,
         ProjectionCheckpoint checkpoint,
+        DomainEventPosition? skipped,
         CancellationToken ct
     )
     {
         ct.ThrowIfCancellationRequested();
 
-        if (checkpoint == ProjectionCheckpoint.Start)
+        if (checkpoint == ProjectionCheckpoint.Start && skipped is null)
             return;
 
         try
         {
             var context = new ProjectionBatchContext(identity, checkpoint);
-            var source = store switch
+            var source = checkpoint == ProjectionCheckpoint.Start ? null : store switch
             {
                 IProjectionSourceStore required => await required.ReadCheckpointSourceAsync(context, ct).ConfigureAwait(false),
                 IFilteredProjectionCheckpointStore filtered => await filtered.ReadFilteredCheckpointAsync(context, ct).ConfigureAwait(false),
                 _ => null
             };
 
-            if (source is null ? store is IProjectionSourceStore : !await source.MatchesAsync(_reader, ct).ConfigureAwait(false))
+            if (source is null ? checkpoint != ProjectionCheckpoint.Start && store is IProjectionSourceStore
+                : !await source.MatchesAsync(_reader, ct).ConfigureAwait(false))
+            {
                 throw new InvalidOperationException("The projection checkpoint's source record is missing or has changed. Rebuild from retained history.");
+            }
+
+            if (skipped is not null && !await skipped.MatchesAsync(_reader, ct).ConfigureAwait(false))
+                throw new InvalidOperationException("The skipped source record is missing or has changed. Rebuild from retained history.");
         }
         catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -225,20 +290,22 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
     static async ValueTask<ProjectionCheckpoint> CommitAsync(
         Projector projector,
-        List<DomainEventRecord> records,
+        IReadOnlyList<DomainEventRecord> records,
+        IReadOnlyList<int>? groupStarts,
         ProjectionCheckpoint checkpoint,
-        CheckpointIdentity identity,
+        ProjectionCheckpoint nextCheckpoint,
+        DomainEventPosition source,
+        bool filtered,
         ProcessorPassTrace? trace,
         int limit,
-        CancellationToken ct,
-        FilteredProcessorPage? page = null
+        CancellationToken ct
     )
     {
         var started = PortiaTelemetry.StartTimestamp();
         var count = records.Count;
         var first = count == 0 ? null : records[0];
         var last = count == 0 ? null : records[^1];
-        var nextCheckpoint = new ProjectionCheckpoint(page?.NextCursor ?? last!.NextCursor);
+        var identity = projector.Identity;
         var outcome = "success";
         var stage = ProcessorFailureStage.Beginning;
         var confirmed = checkpoint;
@@ -258,7 +325,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
             if (count > 0)
             {
-                var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct).ConfigureAwait(false);
+                var result = await DispatchAsync(projector, records, groupStarts, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
 
                 if (!result.IsSuccess)
@@ -266,16 +333,15 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             }
 
             if (projector.Store is IProjectionSourceStore sourceStore)
-                await sourceStore.StageCheckpointSourceAsync(page?.Source ?? DomainEventPosition.FromRecord(last!), ct).ConfigureAwait(false);
-            else if (page?.Source is { } position && projector.Store is IFilteredProjectionCheckpointStore filteredStore)
-                await filteredStore.StageFilteredCheckpointAsync(nextCheckpoint, position, ct).ConfigureAwait(false);
+                await sourceStore.StageCheckpointSourceAsync(source, ct).ConfigureAwait(false);
+            else if (filtered && projector.Store is IFilteredProjectionCheckpointStore filteredStore)
+                await filteredStore.StageFilteredCheckpointAsync(nextCheckpoint, source, ct).ConfigureAwait(false);
 
             stage = ProcessorFailureStage.Committing;
             span?.Enter(ProcessorBatchTrace.Commit);
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);
             committed = true;
             confirmed = nextCheckpoint;
-            records.Clear();
         }
         catch (Exception ex)
         {
@@ -338,5 +404,37 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             ExceptionDispatchInfo.Capture(failure).Throw();
 
         return confirmed;
+    }
+
+    static async ValueTask<Result> DispatchAsync(
+        Projector projector,
+        IReadOnlyList<DomainEventRecord> records,
+        IReadOnlyList<int>? groupStarts,
+        CancellationToken ct
+    )
+    {
+        var context = new ProjectorContext(projector.Identity);
+
+        if (groupStarts is null)
+            return await projector.ProjectAsync(records, context, ct).ConfigureAwait(false);
+
+        // Each run has its own dispatch boundary, but the entire page shares one write batch.
+        var events = records.ToArray();
+        var start = 0;
+
+        foreach (var next in groupStarts)
+        {
+            var group = new ArraySegment<DomainEventRecord>(events, start, next - start);
+            var result = await projector.ProjectAsync(group, context, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            if (!result.IsSuccess)
+                return result;
+
+            start = next;
+        }
+
+        return await projector.ProjectAsync(new ArraySegment<DomainEventRecord>(events, start, events.Length - start),
+            context, ct).ConfigureAwait(false);
     }
 }

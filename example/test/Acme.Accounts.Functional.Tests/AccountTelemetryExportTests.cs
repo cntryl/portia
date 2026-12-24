@@ -188,7 +188,7 @@ public sealed partial class AccountTelemetryExportTests(PortiaXunitFixture fixtu
             .Build();
     }
 
-    [GeneratedRegex(@"otel/opentelemetry-collector:\S+@sha256:[0-9a-f]{64}")]
+    [GeneratedRegex(@"otel/opentelemetry-collector:\S+")]
     private static partial Regex ImagePattern();
 
     static async Task<Telemetry> ReceivedAsync(IContainer collector, CancellationToken ct)

@@ -131,6 +131,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         }
 
         var events = new List<DomainEventRecord>();
+        List<int>? groupStarts = null;
         DomainEventPosition? source = null;
         string? filteredTailRoute = null;
 
@@ -139,6 +140,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             if (item.Kind == StreamReadItemKind.Event)
             {
                 var record = MapPatternRecord(item, pattern, offset, next, binding);
+
+                if (filteredTailRoute is not null && events.Count != 0)
+                    (groupStarts ??= []).Add(events.Count);
+
                 events.Add(record);
                 source = DomainEventPosition.FromRecord(record);
                 filteredTailRoute = null;
@@ -205,7 +210,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             VerifyPosition(route, offset);
         }
 
-        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next), source, (int)(next - offset), page.CaughtUp);
+        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next), source,
+            (int)(next - offset), page.CaughtUp, groupStarts);
     }
 
     static string EncodeDiscriminator((string Name, int Version) discriminator) =>

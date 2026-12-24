@@ -186,8 +186,16 @@ that product:
 - Status RPC endpoints are registered per shard. The endpoint tracks active owners in a set,
   checks ownership before dispatch, and releases the set's backing storage when the last owner
   leaves. The worker also withdraws the shard's native endpoint.
-- An idle workload reads its checkpoint and source and commits nothing. A batch with events makes one
-  checkpoint commit.
+- An idle workload reads its checkpoint and source and commits nothing. A projector batch with a
+  matching event commits its model changes and checkpoint together. A pass that finds only unrelated
+  events normally opens no write transaction. The worker keeps the scanned position and its source
+  evidence for the current assignment. Fitz can filter the stream for versioned projectors too.
+- One unrelated append can wake 16 projectors and cost zero projection writes. Each still reads its
+  checkpoint and scans the source. A later matching batch includes the skipped progress in its commit.
+  The worker also saves progress at the first batch boundary after 4,096 consecutive skips, on a
+  cooperative handoff, or when a new version needs the checkpoint for activation. The handoff
+  allows two seconds for admission and the write together. A timeout, crash, or lost lease can
+  leave uncommitted skips for the next worker to replay. [Transaction count and restart tests](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs)
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
 worker can own a workload before that pass finishes. An event awaiting the first pass stays in
@@ -424,8 +432,8 @@ an outage of about 5 seconds.
 ### Measure Accounts requests and projection catch-up
 
 Dispatch the standalone `Accounts performance` workflow on the candidate branch with the `accounts_baseline` commit input.
-Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
-the provider image digests, and starts fresh providers for every independent process run. The app
+Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pulls
+the latest provider images, records their digests, and starts fresh providers for every independent process run. The app
 and providers have separate CPU cores. A warmup and six same-build observations precede
 six paired comparisons, with the two run orders used equally.
 Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
@@ -442,9 +450,9 @@ to report throughput. This interval includes worker startup and balance probes. 
 reads and postings together, then probes verified visibility after the request burst.
 
 For a local run, provide `FITZ_TEST_ENDPOINT`, `PORTIA_ACCOUNTS_FITZ_METRICS` with the broker's
-`/metrics` URL, `PORTIA_ACCOUNTS_FITZ_IMAGE` with its digest, and `PORTIA_ACCOUNTS_REVISION`.
+`/metrics` URL, `PORTIA_ACCOUNTS_FITZ_IMAGE` with the image name, and `PORTIA_ACCOUNTS_REVISION`.
 For PostgreSQL, also set `PORTIA_ACCOUNTS_POSTGRES` to the connection string and
-`PORTIA_ACCOUNTS_POSTGRES_IMAGE` to the image digest. Use `Fitz` or `Postgres` as the provider.
+`PORTIA_ACCOUNTS_POSTGRES_IMAGE` to `postgres:latest`. Use `Fitz` or `Postgres` as the provider.
 
 ```sh
 dotnet run -c Release --project bench/Portia.Benchmarks -- accounts Fitz artifacts/accounts-fitz.json
@@ -584,7 +592,8 @@ implement a projection contract, are not reported; `IAggregateReader` and `IDoma
 
 Projector and reactor workers enumerate at most `ProjectionRunOptions.MaxEventsPerPass` records per
 dependency-injection scope (4,096 by default). A budget-exhausted backlog continues immediately in a
-fresh scope only when the durable checkpoint advanced; a non-progressing pass falls back to the
+fresh scope when the processor advanced its checkpoint or the projector advanced its in-memory scan.
+A non-progressing pass falls back to the
 normal notification or polling wait. Caught-up workloads retain notification and polling waits.
 `MaxBatchSize` continues to control transactional batch size independently.
 

@@ -18,16 +18,43 @@ sealed class WorkloadPass(
     readonly string[] _dependencies = registration.Dependencies;
     bool _initial = true;
     EventStreamPattern? _boundPattern;
+    readonly ProjectionScan? _scan = registration.Descriptor.Kind == ProcessorKinds.Projector &&
+        !registration.Processing.CheckpointSkippedEvents ? new ProjectionScan() : null;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
-    internal async ValueTask<Result> RunAsync(bool woken, CancellationToken ct)
+    internal async ValueTask FlushSkippedAsync(TimeProvider clock)
+    {
+        if (_scan?.Source is null || ownershipLost.IsCancellationRequested)
+            return;
+
+        // The work token is already cancelled. Bound admission and the final write together,
+        // even when a single-process worker has no ownership-loss token.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, ownershipLost);
+
+        try
+        {
+            var result = await RunAsync(true, limit.Token, flushSkipped: true).ConfigureAwait(false);
+
+            if (result.Failure is { } failure)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested)
+        {
+            // The next owner resumes from the durable checkpoint.
+        }
+    }
+
+    internal async ValueTask<Result> RunAsync(bool woken, CancellationToken ct, bool flushSkipped = false)
     {
         observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
         var waiting = PortiaTelemetry.StartTimestamp();
-        var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
+        var permit = flushSkipped
+            ? await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false)
+            : await AdmitAsync(woken, ct).ConfigureAwait(false);
 
         if (permit is null)
             return new Result(Disposition.AdmissionDeferred);
@@ -60,7 +87,7 @@ sealed class WorkloadPass(
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, ct).ConfigureAwait(false);
+            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -161,6 +188,7 @@ sealed class WorkloadPass(
     async ValueTask<Result> RunScopedAsync(
         IServiceProvider provider,
         TimeSpan admissionWait,
+        bool flushSkipped,
         CancellationToken ct
     )
     {
@@ -177,7 +205,7 @@ sealed class WorkloadPass(
 
         _boundPattern = pattern;
 
-        if (notifications is not null)
+        if (!flushSkipped && notifications is not null)
             await notifications.RefreshAsync(pattern).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
@@ -188,6 +216,8 @@ sealed class WorkloadPass(
             ConfiguredBatchSize = registration.Processing.MaxBatchSize,
             AdmissionWait = admissionWait,
             OwnershipLost = ownershipLost,
+            Scan = _scan,
+            FlushSkipped = flushSkipped,
             ShouldYield = () => yielded = gate.ShouldYield(started),
             ObserveStage = observation is null ? null : observation.ObserveProcessing,
             RecordProgress = observation is null ? null : observation.RecordProgress

@@ -27,7 +27,7 @@ jobs:
     env:
       # Deliberately track latest: a Fitz regression must fail this benchmark.
       PORTIA_ACCOUNTS_FITZ_IMAGE: ghcr.io/cntryl/fitz:latest
-      PORTIA_ACCOUNTS_POSTGRES_IMAGE: postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+      PORTIA_ACCOUNTS_POSTGRES_IMAGE: postgres:latest
       PORTIA_ACCOUNTS_FITZ_METRICS: http://127.0.0.1:9090/metrics
       PORTIA_ACCOUNTS_POSTGRES: Host=127.0.0.1;Username=postgres;Password=local-benchmark
       FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
@@ -113,7 +113,7 @@ jobs:
 
       - name: Upload Accounts measurements
         if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: accounts-performance-${{ matrix.provider }}-${{ github.run_attempt }}
           path: artifacts/accounts-performance

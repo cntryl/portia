@@ -9,7 +9,7 @@ namespace Cntryl.Portia;
 
 // Fitz 4.7 only forwards connection spans to IFitzTracer. Inspect the Wire 3 message type
 // before dispatch so denied and swallowed requests count, including on owned transports.
-sealed class RecordingTransport(ITransport inner, Action<int> record) : ITransport
+sealed class RecordingTransport(ITransport inner, Action<int> record, Func<int, bool>? drop = null) : ITransport
 {
     public string TransportName => inner.TransportName;
     public Uri Url => inner.Url;
@@ -25,6 +25,6 @@ sealed class RecordingTransport(ITransport inner, Action<int> record) : ITranspo
         if (operation >= 100)
             record(operation);
 
-        return inner.SendAsync(data, ct);
+        return drop?.Invoke(operation) == true ? Task.CompletedTask : inner.SendAsync(data, ct);
     }
 }

@@ -44,6 +44,7 @@ public static class AccountsPortiaExtensions
         builder.AddProjector<AccountProjector, IAccountProjectionRepository>(identity,
             configure: options => options.Processing = new ProjectionRunOptions
             {
-                MaxBatchSize = IAccountProjectionRepository.MaxBatchSize
+                MaxBatchSize = IAccountProjectionRepository.MaxBatchSize,
+                CheckpointSkippedEvents = true
             });
 }

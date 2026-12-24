@@ -496,6 +496,8 @@ public sealed class RunUntilIdleTests
         {
         }
 
+        public bool ActivationPending => !Activated;
+
         public ValueTask PrepareVersionAsync(
             CheckpointIdentity identity,
             long version,

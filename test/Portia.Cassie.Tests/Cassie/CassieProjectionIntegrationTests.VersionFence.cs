@@ -70,6 +70,97 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(7L, await command.ExecuteScalarAsync(ct));
     }
 
+    /// <summary>A filtered range breaks a handler group without splitting the transaction.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldPreserveContiguousGroupsGivenFilteredVersionedProjection(bool failSecondGroup)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited")));
+        var stream = new EventStreamAddress("versioned-" + Uuid.CreateVersion4(), "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1);
+        var account = Uuid.CreateVersion4();
+        await events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new ValueChanged(10), account, 1),
+            DomainEventSeed.Attach(new ValueAudited("first"), account, 2),
+            DomainEventSeed.Attach(new ValueAudited("second"), account, 3),
+            DomainEventSeed.Attach(new ValueChanged(20), account, 4),
+            DomainEventSeed.Attach(new ValueChanged(30), account, 5)
+        ], ct);
+        await using var repository = new VersionedAccountRepository(database, identity);
+        var handler = new GroupedAccountProjector(repository, failSecondGroup);
+        var projector = ProjectorDispatch<GroupedAccountProjector>.Create(handler, repository, identity);
+        var runner = new ProjectorRunner(events);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        Assert.Equal([1, 2], handler.GroupSizes);
+        var checkpoint = await repository.LoadCheckpointAsync(identity, ct);
+
+        if (failSecondGroup)
+        {
+            var failure = Assert.IsType<ProcessorFailureException>(error);
+            Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
+            Assert.Equal(ProjectionCheckpoint.Start, failure.Checkpoint);
+            Assert.Equal(ProjectionCheckpoint.Start, checkpoint);
+            Assert.Equal(RequestErrorKind.Unavailable, (await repository.ReadAsync(ct)).Error!.Kind);
+        }
+        else
+        {
+            Assert.Null(error);
+            Assert.Equal(await events.GetTailCursorAsync(pattern, ct), checkpoint.Cursor);
+            Assert.Equal(30L, (await repository.ReadAsync(ct)).Value);
+        }
+    }
+
+    /// <summary>Activation needs the captured tail even when every record is unrelated. Later skips can stay with the worker.</summary>
+    [Fact]
+    public async Task ShouldCheckpointOnlyForActivationGivenVersionedProjectionWithUnrelatedEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited")));
+        var stream = new EventStreamAddress("versioned-" + Uuid.CreateVersion4(), "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1);
+        var account = Uuid.CreateVersion4();
+        var initial = DomainEventSeed.Attach(new ValueAudited("initial"), account, 1);
+        await events.AppendAsync(stream, 0, [initial], ct);
+        var tail = await events.GetTailCursorAsync(pattern, ct);
+        await using var repository = new VersionedAccountRepository(database, identity);
+        var projector = ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(repository),
+            repository, identity);
+        var runner = new ProjectorRunner(events);
+        var options = new ProjectionRunOptions { Scan = new ProjectionScan(), VersionOwner = new ProjectionVersionOwner() };
+
+        // Act
+        var activated = await runner.RunPassAsync(projector, ProjectionCheckpoint.Start, options, ct);
+        var balance = await repository.ReadAsync(ct);
+        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueAudited("later"), account, 2)], ct);
+        var skipped = await runner.RunPassAsync(projector, activated.Checkpoint, options, ct);
+
+        // Assert
+        Assert.Equal(new ProjectionCheckpoint(tail), activated.Checkpoint);
+        Assert.Equal(0L, balance.Value);
+        Assert.Equal(1, skipped.EventsProcessed);
+        Assert.Equal(activated.Checkpoint, skipped.Checkpoint);
+        Assert.Equal(activated.Checkpoint, await repository.LoadCheckpointAsync(identity, ct));
+        var proof = await ((IProjectionSourceStore)repository)
+            .ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, activated.Checkpoint), ct);
+        Assert.Equal(new DomainEventPosition(stream, 0, initial.Metadata.EventId), proof);
+    }
+
     /// <summary>A new schema replaces the same table and serves reads only after replay reaches the captured source end.</summary>
     [Fact]
     public async Task ShouldActivateOnlyAfterReplayGivenNewProjectionVersion()
@@ -480,6 +571,19 @@ public sealed partial class CassieProjectionIntegrationTests
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT legacy_balance FROM {database.VersionedAccounts}";
         return (long)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    internal sealed class GroupedAccountProjector(VersionedAccountRepository store, bool failSecondGroup)
+        : IBatchProjectorHandler<ValueChanged>
+    {
+        internal List<int> GroupSizes { get; } = [];
+
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<ValueChanged>> contexts, CancellationToken ct)
+        {
+            GroupSizes.Add(contexts.Count);
+            await store.SetAsync(contexts[^1].Trigger.Value, ct);
+            return failSecondGroup && GroupSizes.Count == 2 ? RequestError.Unavailable("Second group failed") : Result.Success;
+        }
     }
 
     internal sealed class VersionedAccountProjector(VersionedAccountRepository store, Action? onWrite = null)
