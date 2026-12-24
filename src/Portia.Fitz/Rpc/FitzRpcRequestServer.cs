@@ -12,11 +12,22 @@ namespace Cntryl.Portia;
 /// <param name="rpc">The Fitz RPC client.</param>
 /// <param name="scopeFactory">Owns application dependencies for each RPC invocation.</param>
 /// <param name="catalog">Provides generated request routes.</param>
+/// <param name="maxConcurrency">
+///     Calls of one request type this process runs together, from 1 to 1,024. Each registered type has its own limit.
+/// </param>
+/// <exception cref="ArgumentOutOfRangeException">The concurrency is outside the range Fitz accepts.</exception>
 public sealed class FitzRpcRequestServer(
     IRpcClient rpc,
     IServiceScopeFactory scopeFactory,
-    RequestTransportCatalog? catalog = null) : IRequestRpcRegistrar
+    RequestTransportCatalog? catalog = null,
+    int maxConcurrency = FitzRpcRequestServer.DefaultMaxConcurrency) : IRequestRpcRegistrar
 {
+    /// <summary>The calls of one request type a process runs together unless configured otherwise.</summary>
+    public const int DefaultMaxConcurrency = 16;
+
+    // The range Fitz accepts for one registration.
+    const int MaxConcurrencyLimit = 1024;
+
     internal static RequestError UnexpectedRequestContract { get; } = RequestError.Validation("Unexpected request contract.");
 
     // Resolving the fallback catalog opens a scope and re-reads every generated descriptor, so it
@@ -24,8 +35,17 @@ public sealed class FitzRpcRequestServer(
     readonly Lazy<RequestTransportCatalog> _catalog = new(() => catalog ?? Compose(scopeFactory),
         LazyThreadSafetyMode.ExecutionAndPublication);
 
+    // Without options Fitz serves one call at a time, so a slow handler would hold up every caller of its type.
+    readonly RpcWorkerOptions _options = new() { MaxConcurrency = (uint)RequireConcurrency(maxConcurrency) };
     readonly IRpcClient _rpc = rpc ?? throw new ArgumentNullException(nameof(rpc));
     readonly IServiceScopeFactory _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+
+    internal static int RequireConcurrency(int maxConcurrency)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrency, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxConcurrency, MaxConcurrencyLimit);
+        return maxConcurrency;
+    }
 
     async ValueTask<IAsyncDisposable> IRequestRpcRegistrar.RegisterAsync<TRequest>(CancellationToken ct)
         => await RegisterAsync<TRequest>(ct).ConfigureAwait(false);
@@ -186,7 +206,8 @@ public sealed class FitzRpcRequestServer(
                     throw;
                 }
             },
-            ct: ct));
+            _options,
+            ct));
     }
 
     /// <summary>
@@ -297,7 +318,8 @@ public sealed class FitzRpcRequestServer(
                     throw;
                 }
             },
-            ct: ct));
+            _options,
+            ct));
     }
 
     sealed class Workers : IAsyncDisposable
