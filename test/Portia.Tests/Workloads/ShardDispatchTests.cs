@@ -73,6 +73,59 @@ public sealed class ShardDispatchTests
         Assert.True(revoked.Task.IsCompletedSuccessfully);
     }
 
+    /// <summary>One failed end neither hides another nor lets the shard finish before the slowest is done.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldWaitForEveryEndGivenFailuresWhileStopping(bool removed)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var idle = new CountdownEvent(3);
+        using var ending = new CountdownEvent(3);
+        var finished = false;
+        WorkloadIdentity[] identities = [new("fails"), new("slow"), new("fails-too")];
+        var membership = new WorkloadPartition(identities, identities.Contains);
+        var run = new ShardDispatch(new PassGate(3), TimeProvider.System, TimeSpan.FromMilliseconds(10)).RunAsync(
+            () => Volatile.Read(ref membership), (identity, _, _) => new ShardDispatch.Assignment((_, _) =>
+            {
+                _ = idle.Signal();
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, async () =>
+            {
+                _ = ending.Signal();
+
+                if (identity.Name != "slow")
+                    throw new IOException(identity.Name);
+
+                await release.Task;
+                finished = true;
+            }), lifetime.Token);
+        Assert.True(await Task.Run(() => idle.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        if (removed)
+            Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+        else
+            await lifetime.CancelAsync();
+
+        var together = await Task.Run(() => ending.Wait(TimeSpan.FromSeconds(5), ct), ct);
+        var early = run.IsCompleted;
+        _ = release.TrySetResult();
+        var error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.True(together);
+        Assert.False(early);
+        Assert.True(finished);
+        var reported = error is AggregateException both
+            ? both.InnerExceptions.Select(static failure => failure.Message)
+            : [$"{error?.Message}", $"{(error?.Data["Portia.CleanupException"] as Exception)?.Message}"];
+        Assert.Equal(["fails", "fails-too"], reported.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>A reappearing key has to wait for the revoked assignment to finish cleanup.</summary>
     [Fact]
     public async Task ShouldWaitForCleanupGivenTenantRejoiningItsShard()

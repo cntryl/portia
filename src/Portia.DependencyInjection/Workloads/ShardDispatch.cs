@@ -38,6 +38,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         Exception? failure = null;
         var active = new Dictionary<Entry, ActivePass>();
         ActivePass? queued = null;
+        // Ending a workload can wait for a last save, up to a limit. Start every end before waiting for any, so
+        // those limits overlap instead of adding up past the time this shard has to stop.
+        var ending = new List<Task>();
 
         try
         {
@@ -70,8 +73,10 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                             _ = delayed.Remove(entry);
                             _ = entries.Remove(identity);
-                            await entry.Assignment.End().ConfigureAwait(false);
+                            ending.Add(EndAsync(entry));
                         }
+
+                        await SettleAsync().ConfigureAwait(false);
                     }
                 }
 
@@ -85,7 +90,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (running.Revoked)
                     {
                         _ = entries.Remove(running.Identity);
-                        await EndRevokedPassAsync(running).ConfigureAwait(false);
+                        ending.Add(EndRevokedPassAsync(running));
 
                         if (membership!.Contains(running.Identity))
                             sweep = true;
@@ -99,6 +104,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                         }
                     }
                 }
+
+                await SettleAsync().ConfigureAwait(false);
 
                 // Offer at most one extra pass per shard while the worker-wide budget is full.
                 if (queued is { Admission.IsCompleted: false })
@@ -215,22 +222,17 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             foreach (var running in active.Values)
             {
                 _ = entries.Remove(running.Identity);
-
-                try
-                {
-                    await EndRevokedPassAsync(running).ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    cleanup.Add(exception);
-                }
+                ending.Add(EndRevokedPassAsync(running));
             }
 
             foreach (var entry in entries.Values)
+                ending.Add(EndAsync(entry));
+
+            foreach (var end in ending)
             {
                 try
                 {
-                    await entry.Assignment.End().ConfigureAwait(false);
+                    await end.ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -363,7 +365,35 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             }
         }
 
-        static async ValueTask EndRevokedPassAsync(ActivePass running)
+        static async Task EndAsync(Entry entry) => await entry.Assignment.End().ConfigureAwait(false);
+
+        async ValueTask SettleAsync()
+        {
+            Exception? failure = null;
+
+            while (ending.Count != 0)
+            {
+                var end = ending[^1];
+                ending.RemoveAt(ending.Count - 1);
+
+                try
+                {
+                    await end.ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    if (failure is null)
+                        failure = exception;
+                    else
+                        ProcessorFailureException.RecordCleanup(failure, exception);
+                }
+            }
+
+            if (failure is not null)
+                ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        static async Task EndRevokedPassAsync(ActivePass running)
         {
             using var lifetime = running.Lifetime;
             Exception? failure = null;
