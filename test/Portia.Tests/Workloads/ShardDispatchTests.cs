@@ -182,6 +182,148 @@ public sealed class ShardDispatchTests
     }
 
     /// <summary>
+    ///     A stop can arrive while a membership change is still ending projectors. The ones left then share the
+    ///     stop's save time with every other projector, so a stop never waits for two full amounts.
+    /// </summary>
+    /// <param name="running">Whether the removed projectors were still running a pass.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldShareOneSaveTimeGivenAStopDuringAChange(bool running)
+    {
+        // Arrange
+        const int Removed = 8;
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        WorkloadIdentity[] gone = [.. Enumerable.Range(0, Removed).Select(index => new WorkloadIdentity($"gone-{index}"))];
+        WorkloadIdentity[] kept = [.. Enumerable.Range(0, Removed).Select(index => new WorkloadIdentity($"kept-{index}"))];
+        WorkloadIdentity[] all = [.. gone, .. kept];
+        var membership = new WorkloadPartition(all, all.Contains);
+        using var started = new CountdownEvent(all.Length);
+        using var revoked = new CountdownEvent(Removed);
+        var stoppedAt = 0L;
+        Action? wakeDriver = null;
+        var run = new ShardDispatch(new PassGate(all.Length), clock, interval).RunAsync(() => Volatile.Read(ref membership),
+            (identity, wake, ownership) =>
+            {
+                wakeDriver = wake;
+                return new ShardDispatch.Assignment(async (woken, token) =>
+                {
+                    _ = started.Signal();
+
+                    if (running && gone.Contains(identity))
+                    {
+                        _ = await Record.ExceptionAsync(() => Task.Delay(Timeout.InfiniteTimeSpan, token));
+                        _ = revoked.Signal();
+                    }
+
+                    return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+                }, async saveTime =>
+                {
+                    if (!lifetime.IsCancellationRequested)
+                    {
+                        if (running)
+                            _ = await Task.Run(() => revoked.Wait(TimeSpan.FromSeconds(5), ct), ct);
+
+                        stoppedAt = clock.GetTimestamp();
+                        await lifetime.CancelAsync();
+                    }
+
+                    clock.Advance(TimeSpan.FromSeconds(Math.Min(2, saveTime.TotalSeconds)));
+                });
+            }, lifetime.Token);
+        Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition(kept, kept.Contains));
+        clock.Advance(interval);
+        wakeDriver!();
+        await run.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        // Assert: the save that was already running, then one full amount.
+        Assert.Equal(TimeSpan.FromSeconds(2 + 10), clock.GetElapsedTime(stoppedAt));
+    }
+
+    /// <summary>A save that fails has still used up its part of the time.</summary>
+    [Fact]
+    public async Task ShouldUseUpTheSaveTimeGivenFailedEnds()
+    {
+        // Arrange
+        const int Workloads = 7;
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        WorkloadIdentity[] identities = [.. Enumerable.Range(0, Workloads).Select(index => new WorkloadIdentity($"projector-{index}"))];
+        var membership = new WorkloadPartition(identities, identities.Contains);
+        using var idle = new CountdownEvent(Workloads);
+        var offered = new List<double>();
+        var run = new ShardDispatch(new PassGate(Workloads), clock, TimeSpan.FromMinutes(1)).RunAsync(() => membership,
+            (_, _, _) => new ShardDispatch.Assignment((_, _) =>
+            {
+                _ = idle.Signal();
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, saveTime =>
+            {
+                offered.Add(saveTime.TotalSeconds);
+                clock.Advance(TimeSpan.FromSeconds(Math.Min(2, saveTime.TotalSeconds)));
+                return ValueTask.FromException(new IOException("Store unavailable"));
+            }), lifetime.Token);
+        Assert.True(await Task.Run(() => idle.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        await lifetime.CancelAsync();
+        var error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.Equal([10, 8, 6, 4, 2, 0, 0], offered);
+        Assert.Equal(Workloads, Assert.IsType<AggregateException>(error).InnerExceptions.Count);
+    }
+
+    /// <summary>A pass that is slow to finish must not use up the time that the others have for saving.</summary>
+    [Fact]
+    public async Task ShouldKeepTheSaveTimeGivenASlowRunningPass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        WorkloadIdentity[] identities = [new("slow"), new("idle")];
+        var membership = new WorkloadPartition(identities, identities.Contains);
+        using var started = new CountdownEvent(identities.Length);
+        var offered = new List<double>();
+        var run = new ShardDispatch(new PassGate(identities.Length), clock, TimeSpan.FromMinutes(1)).RunAsync(() => membership,
+            (identity, wake, ownership) => new ShardDispatch.Assignment(async (woken, token) =>
+            {
+                _ = started.Signal();
+
+                if (identity.Name == "slow")
+                {
+                    _ = await Record.ExceptionAsync(() => Task.Delay(Timeout.InfiniteTimeSpan, token));
+
+                    // Lets the dispatcher start waiting for this pass before the time goes by.
+                    await Task.Delay(100, CancellationToken.None);
+                    clock.Advance(TimeSpan.FromSeconds(8));
+                }
+
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+            }, saveTime =>
+            {
+                offered.Add(saveTime.TotalSeconds);
+                return ValueTask.CompletedTask;
+            }), lifetime.Token);
+        Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.Equal([10, 10], offered);
+    }
+
+    /// <summary>
     ///     A subscription reports each commit once. One that arrives after the pass read its source must start
     ///     another pass, because nothing else will until the backstop.
     /// </summary>

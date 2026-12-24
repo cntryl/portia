@@ -32,7 +32,9 @@ alerts are as breaking to change as an API.
   seconds to save its place past unrelated events. They wait one after another, so a shard with many
   projectors on a busy worker could exceed `PartitionStopTimeout`, which stops the whole worker. When the
   ten seconds are used up, the remaining projectors stop without saving, and the next owner reads those
-  events again. If you lower `PartitionStopTimeout`, keep it well above ten seconds.
+  events again. Projectors that a shard drops while it keeps running, such as those of a removed tenant,
+  share ten seconds in the same way. If you lower `PartitionStopTimeout`, keep it well above twelve seconds:
+  a save that is already running when the stop arrives can add two.
 
 ## 0.26.4
 

@@ -687,7 +687,7 @@ complete projector or reactor run and cancels the shard's runs if the lease is l
 `FleetRunOptions.PartitionStopTimeout` defaults to 30 seconds;
 if work ignores cancellation beyond it after a release, a stop, or a lost lease, Portia faults the
 runner and stops a hosted application instead of starting replacement work beside stale work. The
-projectors of a stopping shard can use up to ten seconds of it for their last saves, so keep it well
+projectors of a stopping shard can use up to twelve seconds of it for their last saves, so keep it well
 above that. The limit covers work only. A release that the broker has not confirmed leaves the lease to expire. Checkpoints use workload name, canonical event pattern,
 and optional rebuild ID, keeping tenants and rebuild generations independent.
 Reactions retain their system principal and causal event context. External reaction

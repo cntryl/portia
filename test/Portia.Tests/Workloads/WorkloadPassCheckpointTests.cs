@@ -258,6 +258,39 @@ public sealed class WorkloadPassCheckpointTests
         Assert.Empty(target.CommittedCursors);
     }
 
+    /// <summary>The time that the dispatcher offers has to reach the projector's save.</summary>
+    [Fact]
+    public async Task ShouldLimitTheSaveToTheTimeLeftGivenAnAssignedProjector()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("test", "projectors", id.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueAudited("skip"), id, 1)], ct);
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var gate = new WorkerAdmission(1, clock);
+        var runtime = new WorkerRuntime(provider.GetRequiredService<IServiceScopeFactory>(), gate, clock, null, null, null, null);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var assignment = new WorkloadRunner(runtime, null).Declare(registration).Assign!(
+            new WorkloadIdentity(registration.Name), static () => { }, new WorkloadOwnership(stopping.Token));
+        _ = await assignment.Step(false, ct);
+        using var held = await gate.EnterAsync(registration.Dependencies, true, ct);
+        await stopping.CancelAsync();
+
+        // Act
+        var end = assignment.End(TimeSpan.FromSeconds(1)).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var error = await Record.ExceptionAsync(() => end.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.Null(error);
+        Assert.Empty(target.CommittedCursors);
+    }
+
     static ServiceProvider CreateProvider(
         InMemoryEventStore events,
         RecordingProjectionTarget target,

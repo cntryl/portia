@@ -10,6 +10,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
     // Ending a projector can wait for a last save. The ends run one at a time, so their waits add up. They share
     // this much for each membership change and again for the stop, which keeps the total below the time a shard has.
+    // A stop during a change leaves the projectors that have not ended yet to the stop, so it never waits for both.
     static readonly TimeSpan SaveTime = TimeSpan.FromSeconds(10);
 
     internal sealed record Assignment(Func<bool, CancellationToken, ValueTask<Schedule>> Step, Func<TimeSpan, ValueTask> End);
@@ -74,6 +75,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                                 continue;
                             }
 
+                            ct.ThrowIfCancellationRequested();
                             _ = delayed.Remove(entry);
                             _ = entries.Remove(identity);
                             await EndAsync(entry).ConfigureAwait(false);
@@ -85,6 +87,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 {
                     if (!running.Result.IsCompleted)
                         continue;
+
+                    if (running.Revoked)
+                        ct.ThrowIfCancellationRequested();
 
                     _ = active.Remove(running.Entry);
 
