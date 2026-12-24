@@ -19,6 +19,11 @@ alerts are as breaking to change as an API.
     use that whole total and hold up the others.
 - `UseRpcConcurrency` sets the limit for an application, and the `FitzRpcRequestServer` constructor accepts
   `maxConcurrency`. [RPC concurrency](docs/fitz.md#rpc-concurrency)
+- **An API process opens a second Fitz connection when it first writes events.** Fitz serves one
+  connection's requests in order, so reads waited behind event commits. Event writes now have their own
+  connection in any process that does not coordinate a fleet. A fleet worker keeps the two connections it
+  has, and an application that supplies its own `FitzClient` keeps that one. Allow for the extra connection
+  if you limit connections to the broker. [Connections](docs/fitz.md#connections)
 
 ## 0.26.4
 

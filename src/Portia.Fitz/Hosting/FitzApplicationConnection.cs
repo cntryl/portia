@@ -3,13 +3,16 @@ using System.Net.WebSockets;
 
 namespace Cntryl.Portia;
 
-// Fleet coordination runs on its own connection when one is available.
+// Fitz serves one connection's requests in order. Fleet coordination runs on its own connection when one is
+// available, so lease renewals never wait behind other traffic. Without fleet coordination, event appends
+// can have theirs, so reads do not wait behind commits. Portia never opens more than two.
 sealed class FitzApplicationConnection(
     FitzClient client,
     bool owned,
     FitzClient? coordination = null,
     bool ownsCoordination = false,
-    bool requiresCoordination = false) : IAsyncDisposable, IFitzClientAccessor
+    bool requiresCoordination = false,
+    FitzClient? ownedAppends = null) : IAsyncDisposable, IFitzClientAccessor
 {
     int _disposed;
 
@@ -18,6 +21,8 @@ sealed class FitzApplicationConnection(
     IFitzClient IFitzClientAccessor.Client => Client;
 
     internal FitzClient Coordination { get; } = coordination ?? client;
+
+    internal FitzClient Appends { get; } = ownedAppends ?? client;
 
     internal StartupDependencyStatus Status =>
         Client.IsConnected && (!requiresCoordination || Coordination.IsConnected)
@@ -38,6 +43,15 @@ sealed class FitzApplicationConnection(
             return await ConnectOnceAsync(Coordination, ct).ConfigureAwait(false);
 
         return StartupDependencyStatus.Ready;
+    }
+
+    // The first append opens the connection, so a process that never writes events does not hold one.
+    internal async ValueTask<IStreamClient> ConnectAppendsAsync(CancellationToken ct)
+    {
+        if (ownedAppends is { IsConnected: false })
+            await ownedAppends.ConnectWhenReadyAsync(ct: ct).ConfigureAwait(false);
+
+        return Appends.Stream;
     }
 
     static async ValueTask<StartupDependencyStatus> ConnectOnceAsync(FitzClient client, CancellationToken ct)
@@ -73,8 +87,16 @@ sealed class FitzApplicationConnection(
         }
         finally
         {
-            if (ownsCoordination)
-                await Coordination.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                if (ownedAppends is not null)
+                    await ownedAppends.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (ownsCoordination)
+                    await Coordination.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 }

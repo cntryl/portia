@@ -72,6 +72,25 @@ progress after the effects succeed.
 A filtered range separates reactor handler calls. If a group fails, the page can replay with
 the same effect IDs.
 
+## Connections
+
+Fitz serves the requests of one connection in order, so a slow request holds up those behind it.
+`AddFitz(configuration)` and `AddFitz(ClientConfig)` open at most two connections in each process:
+
+| Process | First connection | Second connection |
+| --- | --- | --- |
+| Worker that coordinates a fleet | Everything else | Membership, shard leases, and owner probes |
+| Any other process, such as an API | Everything else | Event writes, opened by the first one |
+
+The second connection keeps lease renewals on time in a worker, and keeps queries from waiting behind
+event commits in an API. It does not make event writes faster. A process that never writes events does
+not open a connection for them. If that connection cannot be opened, the write fails with a retryable
+error and nothing is committed.
+
+`AddFitz(client)` uses only the `FitzClient` you supply, plus one for coordination if you call
+`UseCoordinationClient`. An application that calls `RemoveRequiredDependency("fitz")` connects Fitz
+itself, so Portia opens no second connection there.
+
 ## RPC concurrency
 
 Each worker process runs up to 16 calls of one request type together. Every callable request type has

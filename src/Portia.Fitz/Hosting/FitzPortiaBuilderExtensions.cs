@@ -170,15 +170,17 @@ public static class FitzPortiaBuilderExtensions
         }
     }
 
-    // An owned connection opens a second client from the same settings for fleet coordination.
+    // An owned connection opens a second client from the same settings: for fleet coordination where the
+    // process needs it, otherwise for event appends. An application that connects Fitz itself gets neither.
     static FitzApplicationConnection Owned(ClientConfig settings, IServiceProvider provider, PortiaFitzBuilder fitz)
     {
         var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;
         var required = fitz.RequiresCoordination;
-        var ownsCoordination = fitz.CoordinationClient is null &&
-                              provider.GetRequiredService<PortiaDependencyStartup>().Requires("fitz");
+        var connects = provider.GetRequiredService<PortiaDependencyStartup>().Requires("fitz");
+        var ownsCoordination = fitz.CoordinationClient is null && connects;
         return new FitzApplicationConnection(new FitzClient(settings, clock), true,
-            ownsCoordination ? new FitzClient(settings, clock) : fitz.CoordinationClient, ownsCoordination, required);
+            ownsCoordination ? new FitzClient(settings, clock) : fitz.CoordinationClient, ownsCoordination, required,
+            connects && !required ? new FitzClient(settings, clock) : null);
     }
 
     sealed record FitzSetup(object Identity, PortiaFitzBuilder Builder);
