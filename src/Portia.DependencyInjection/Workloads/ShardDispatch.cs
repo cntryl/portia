@@ -91,7 +91,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                         continue;
 
                     // The stop ends this one. A failure is still collected here, so that it is reported as it is.
-                    if (running.Revoked && ct.IsCancellationRequested && !running.Result.IsFaulted)
+                    if (ct.IsCancellationRequested && !running.Result.IsFaulted)
                         continue;
 
                     _ = active.Remove(running.Entry);

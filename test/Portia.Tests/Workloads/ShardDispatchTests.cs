@@ -251,7 +251,7 @@ public sealed class ShardDispatchTests
     ///     A worker recognizes a fatal failure by its type, so a stop during a membership change must not wrap it.
     /// </summary>
     /// <param name="running">Whether the other removed projectors were still running a pass.</param>
-    /// <param name="removed">Whether the projector that failed was removed too.</param>
+    /// <param name="removed">Whether the projector that failed was removed too, with one that the stop cancels.</param>
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -266,20 +266,24 @@ public sealed class ShardDispatchTests
         var interval = TimeSpan.FromMinutes(1);
         var failure = new IOException("Fatal");
         var fails = new WorkloadIdentity("fails");
+        var cancelled = new WorkloadIdentity("cancelled");
         WorkloadIdentity[] gone = [.. Enumerable.Range(0, 4).Select(index => new WorkloadIdentity($"gone-{index}"))];
-        WorkloadIdentity[] all = [.. gone, fails];
-        WorkloadIdentity[] kept = removed ? [] : [fails];
+        WorkloadIdentity[] all = [.. gone, cancelled, fails];
+        WorkloadIdentity[] kept = removed ? [] : [cancelled, fails];
         var membership = new WorkloadPartition(all, all.Contains);
         using var started = new CountdownEvent(all.Length);
         using var revoked = new CountdownEvent(gone.Length);
 
-        var pass = new PendingPass(started);
+        var failing = new PendingPass(started);
+        var cancelling = new PendingPass(started);
         Action? wakeDriver = null;
         var run = new ShardDispatch(new PassGate(all.Length), clock, interval).RunAsync(() => Volatile.Read(ref membership),
             (identity, wake, ownership) =>
             {
                 wakeDriver = wake;
-                return new ShardDispatch.Assignment((woken, token) => identity.Equals(fails) ? pass.Run() : FinishAsync(token), async saveTime =>
+                return new ShardDispatch.Assignment((woken, token) => identity.Equals(fails) ? failing.Run()
+                    : identity.Equals(cancelled) ? cancelling.Run()
+                    : FinishAsync(token), async saveTime =>
                 {
                     if (lifetime.IsCancellationRequested)
                         return;
@@ -287,8 +291,9 @@ public sealed class ShardDispatchTests
                     if (running)
                         _ = await Task.Run(() => revoked.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
 
-                    pass.Fail(failure);
+                    failing.Fail(failure);
                     await lifetime.CancelAsync();
+                    cancelling.Fail(new OperationCanceledException(lifetime.Token));
                 });
             }, lifetime.Token);
         Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), ct), ct));
