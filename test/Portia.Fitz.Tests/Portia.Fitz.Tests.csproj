@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Portia.TestWorker/RecordingTransport.cs" Link="TestWorker/RecordingTransport.cs"/>
     <None Include="../testconfig.json" Link="testconfig.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
 

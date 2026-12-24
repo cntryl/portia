@@ -1,48 +1,45 @@
 namespace Cntryl.Portia;
 
-/// <summary>Checks how partition work starts when this connection can still hold an earlier lease.</summary>
+/// <summary>Checks how partition work starts after a failed lease operation.</summary>
 public sealed class FitzPartitionLeaseCompetitorTests
 {
     /// <summary>
-    ///     The broker grants a lease again to the connection that already holds it, without extending it. Work
-    ///     that started on that remainder would keep running after the lease expired and another worker took it.
+    ///     Each attempt has a distinct owner. A retry needs only one acquisition, even after an unknown outcome.
     /// </summary>
     [Theory]
     [InlineData("release failed")]
     [InlineData("grant unknown")]
-    public async Task ShouldStartWorkOnFullTermGivenEarlierLeaseStillHeld(string failure)
+    public async Task ShouldAcquireOnceGivenEarlierLeaseFailure(string failure)
     {
         // Arrange
         const string route = "lease://portia/fleet/again";
         var ct = TestContext.Current.CancellationToken;
-        var client = DispatchProxy.Create<ILeaseClient, IdempotentLeaseClient>();
-        var broker = (IdempotentLeaseClient)client;
+        var client = DispatchProxy.Create<ILeaseClient, CountingLeaseClient>();
+        var broker = (CountingLeaseClient)client;
         var competitor = new FitzPartitionLeaseCompetitor(client);
         broker.Fail = failure;
-        var starts = new List<bool>();
+        var starts = 0;
         var first = await Record.ExceptionAsync(() => competitor.WithLeaseAsync(route, 30, _ => ValueTask.CompletedTask, ct: ct));
 
         // Act
         await competitor.WithLeaseAsync(route, 30, _ =>
         {
-            starts.Add(broker.FullTerm);
+            starts++;
             return ValueTask.CompletedTask;
         }, ct: ct);
 
         // Assert
-        _ = Assert.IsType<LeaseException>(first);
-        Assert.True(Assert.Single(starts));
-        Assert.False(broker.Held);
+        Assert.Contains("timed out", Assert.IsType<LeaseException>(first).Message, StringComparison.Ordinal);
+        Assert.Equal(1, starts);
+        Assert.Equal(2, broker.Acquisitions);
     }
 
     // DispatchProxy derives from the type at runtime.
 #pragma warning disable CA1852
-    /// <summary>One connection's view of a broker that treats a repeated acquisition as already done.</summary>
-    class IdempotentLeaseClient : DispatchProxy
+    class CountingLeaseClient : DispatchProxy
     {
         internal string? Fail { get; set; }
-        internal bool Held { get; private set; }
-        internal bool FullTerm { get; private set; }
+        internal int Acquisitions { get; private set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
@@ -54,8 +51,7 @@ public sealed class FitzPartitionLeaseCompetitorTests
         {
             var fail = Fail;
             Fail = null;
-            FullTerm = !Held;
-            Held = true;
+            Acquisitions++;
 
             if (fail == "grant unknown")
                 throw new LeaseException("The acquisition timed out", "REQUEST_TIMEOUT");
@@ -64,8 +60,6 @@ public sealed class FitzPartitionLeaseCompetitorTests
 
             if (fail == "release failed")
                 throw new LeaseException("The release timed out", "REQUEST_TIMEOUT");
-
-            Held = false;
         }
     }
 #pragma warning restore CA1852

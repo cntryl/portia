@@ -7,7 +7,7 @@ namespace Cntryl.Portia;
 /// <param name="client">The underlying Fitz lease client to compete through.</param>
 public sealed class FitzPartitionLeaseCompetitor(ILeaseClient client) : IPartitionLeaseCompetitor
 {
-    readonly FullTermLeases _leases = new(client ?? throw new ArgumentNullException(nameof(client)));
+    readonly ILeaseClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
     /// <inheritdoc />
     public Task WithLeaseAsync(
@@ -17,5 +17,5 @@ public sealed class FitzPartitionLeaseCompetitor(ILeaseClient client) : IPartiti
         LeaseExecutionOptions? options = null,
         CancellationToken ct = default
     ) =>
-        _leases.WithLeaseAsync(route, TimeSpan.FromSeconds(ttlSecs), callback, options, ct);
+        _client.WithLeaseAsync(route, TimeSpan.FromSeconds(ttlSecs), callback, options, ct);
 }

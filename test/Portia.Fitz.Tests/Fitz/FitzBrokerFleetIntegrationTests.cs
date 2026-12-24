@@ -10,6 +10,56 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>A lost release leaves the lease at the broker. A retry must wait for a new grant before running work.</summary>
+    [Fact]
+    public async Task ShouldExcludeOtherSessionGivenFailedReleaseAndRetry()
+    {
+        // Arrange
+        const int release = 402;
+        var ct = TestContext.Current.CancellationToken;
+        var route = $"lease://portia-integration/fleet/release-{Uuid.CreateVersion4()}";
+        await using var peer = await _broker.CreateClientAsync();
+        var dropped = 0;
+        var blockRelease = true;
+        await using var client = new FitzClient(peer.Config with
+        {
+            Timeout = TimeSpan.FromSeconds(1),
+            TransportFactory = config => new RecordingTransport(
+                TransportResolver.Resolve(config with { TransportFactory = null }), _ => { },
+                operation => operation == release && Volatile.Read(ref blockRelease) && Interlocked.Increment(ref dropped) > 0)
+        });
+        await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(5)), ct);
+        var worker = new FitzPartitionLeaseCompetitor(client.Lease);
+        var competitor = new FitzPartitionLeaseCompetitor(peer.Lease);
+        var failure = await Record.ExceptionAsync(() => worker.WithLeaseAsync(route, 6, _ => ValueTask.CompletedTask, ct: ct));
+        Volatile.Write(ref blockRelease, false);
+        var original = (await peer.Lease.ListAsync(route, ct: ct)).Items.Single();
+        var starts = 0;
+        var peerStarts = 0;
+        Exception? conflict = null;
+        LeaseListItem? renewed = null;
+
+        // Act
+        await worker.WithLeaseAsync(route, 4, async token =>
+        {
+            starts++;
+            renewed = (await peer.Lease.ListAsync(route, ct: token)).Items.Single();
+            conflict = await Record.ExceptionAsync(() => competitor.WithLeaseAsync(route, 4, _ =>
+            {
+                peerStarts++;
+                return ValueTask.CompletedTask;
+            }, ct: token));
+        }, new LeaseExecutionOptions { WaitForAvailability = true, Wait = TimeSpan.FromSeconds(10) }, ct);
+
+        // Assert
+        Assert.Contains("402", Assert.IsType<RequestTimeoutException>(failure).Message, StringComparison.Ordinal);
+        Assert.True(dropped > 0);
+        Assert.Equal(1, starts);
+        Assert.NotEqual(original.OwnerId, renewed!.OwnerId);
+        Assert.Equal(FitzErrorCodes.LeaseHeld, Assert.IsType<LeaseException>(conflict).DomainCode);
+        Assert.Equal(0, peerStarts);
+    }
+
     /// <summary>Reconnecting a client inside its lease term requires fresh granted authority before callbacks resume.</summary>
     [Fact]
     public async Task ShouldRequireFreshGrantsGivenCoordinationTransportReconnectsWithinLeaseTerm()
