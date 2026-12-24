@@ -4,6 +4,23 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.4
+
+- **A projector can reach the source tail before its durable checkpoint does.** A pass that finds
+  only unrelated events usually opens no write transaction. The worker saves the skipped position
+  with the next matching batch, after 4,096 skips, or on cooperative handoff. A crash or lost lease
+  can replay those skips. If readers require a durable checkpoint after every pass, set
+  `ProjectionRunOptions.CheckpointSkippedEvents = true` when registering the projector.
+  [Projector progress](docs/projectors-and-reactors.md)
+- Versioned projectors can use Fitz filtering during replay. A filtered range separates contiguous
+  handler groups. The groups share one transaction, and the new version becomes readable only after
+  its checkpoint reaches the captured target. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
+- Update Fitz .NET to 4.7.2. Each lease acquisition has a new owner. After a failed release, the
+  same client must wait for the old grant to expire before it can run the work again. Portia
+  removes the extra acquisition and release on retry. [Fitz .NET changes](https://github.com/cntryl/fitz-dotnet/blob/v4.7.2/CHANGELOG.md)
+- Update the AWS SDK packages for Key Management Service, S3, Secrets Manager, and Simple Email
+  Service v2.
+
 ## 0.26.3
 
 - `UseReactorProcessing` sets the batch and pass limits for every reactor that does not choose its own.
