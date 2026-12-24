@@ -179,9 +179,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
             Line(source, 2, "for (var i = 0; i < count; i++)");
             Line(source, 2, "{");
 
-            if (!processor.Projector)
-                Line(source, 3, "ct.ThrowIfCancellationRequested();");
-
+            Line(source, 3, "ct.ThrowIfCancellationRequested();");
             Line(source, 3, processor.Projector
                 ? "var result = await DispatchOne(target, records[i], context, ct).ConfigureAwait(false);"
                 : "var result = await DispatchOne(target, records[i].Source, records[i], ct).ConfigureAwait(false);");

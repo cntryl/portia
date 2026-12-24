@@ -9,7 +9,144 @@ public sealed class ReactorPartialProgressTests
     readonly InMemoryEventStore _events = new();
     readonly SwitchableCheckpointStore _checkpoints = new();
     readonly List<int> _handled = [];
+    readonly List<int> _batchSizes = [];
     Func<int, Result> _outcome = static _ => Result.Success;
+
+    /// <summary>Full reads must anchor the exact last saved event, including a prefix saved after failure.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectResumeGivenReplacedFullReadCheckpointEvent(bool partial)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "reactors", id.ToString());
+        var first = DomainEventSeed.Attach(new ValueChanged(1), id, 1);
+        var second = DomainEventSeed.Attach(new ValueChanged(2), id, 2);
+        var third = DomainEventSeed.Attach(new ValueChanged(3), id, 3);
+        await _events.AppendAsync(stream, 0, [first, second, third], ct);
+        var replacement = new ReusedOffsetReader(_events, DomainEventSeed.Attach(new ValueChanged(20), id, 2));
+        var checkpoints = new FitzKvCheckpointStore(new FakeKvClient(), "kv://test/reactor/progress");
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), checkpoints, Source, Identity.ComponentName);
+        var runner = new ReactorRunner(_events);
+        _outcome = value => partial && value == 3 ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success;
+        var options = new ProjectionRunOptions { MaxEventsPerPass = partial ? 3 : 2 };
+
+        // Act
+        var initial = await Record.ExceptionAsync(() => runner.RunPassAsync(reactor, ProjectionCheckpoint.Start, options, ct).AsTask());
+        var saved = await checkpoints.LoadAsync(Identity, ct);
+        _outcome = static _ => Result.Success;
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(replacement).RunAsync(reactor, saved, ct: ct).AsTask());
+
+        // Assert
+        if (partial)
+            Assert.Equal(ProcessorFailureStage.Handling, Assert.IsType<ProcessorFailureException>(initial).Stage);
+        else
+            Assert.Null(initial);
+
+        Assert.Equal(await _events.CursorAfterAsync(Source, 2), saved.Cursor);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Equal(saved, failure.Checkpoint);
+        Assert.Contains("source record", Assert.IsType<InvalidOperationException>(failure.InnerException).Message,
+            StringComparison.Ordinal);
+        Assert.Equal(saved, await checkpoints.LoadAsync(Identity, ct));
+        Assert.Equal(partial ? [1, 2, 3] : [1, 2], _handled);
+    }
+
+    /// <summary>Failure or cancellation between filtered groups leaves the whole page retryable.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReplayWholePageGivenInterruptedFilteredGroups(bool cancel)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = Uuid.CreateVersion4();
+        await _events.AppendAsync(new EventStreamAddress("test", "reactors", id.ToString()), 0, [
+            DomainEventSeed.Attach(new ValueChanged(1), id, 1),
+            DomainEventSeed.Attach(new ValueAudited("gap"), id, 2),
+            DomainEventSeed.Attach(new ValueChanged(3), id, 3),
+            DomainEventSeed.Attach(new ValueChanged(4), id, 4),
+            DomainEventSeed.Attach(new ValueAudited("tail"), id, 5)
+        ], ct);
+        var checkpoints = new FitzKvCheckpointStore(new FakeKvClient(), "kv://test/reactor/progress");
+        var reactor = TestProcessors.Reactor(new BatchHandler(this), checkpoints, Source, Identity.ComponentName);
+        var runner = new ReactorRunner(new PagedSource(_events));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _outcome = value =>
+        {
+            if (cancel && value == 1)
+                stop.Cancel();
+
+            return value == 3 ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success;
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: stop.Token).AsTask());
+        var saved = await checkpoints.LoadAsync(Identity, ct);
+        _outcome = static _ => Result.Success;
+        var completed = await runner.RunAsync(reactor, saved, ct: ct);
+
+        // Assert
+        if (cancel)
+        {
+            Assert.Equal(stop.Token, Assert.IsType<OperationCanceledException>(error).CancellationToken);
+        }
+        else
+        {
+            var failure = Assert.IsType<ProcessorFailureException>(error);
+            Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
+            Assert.Equal(saved, failure.Checkpoint);
+        }
+
+        Assert.Equal(ProjectionCheckpoint.Start, saved);
+        Assert.Equal(await _events.CursorAfterAsync(Source, 5), completed.Cursor);
+        Assert.Equal(completed, await checkpoints.LoadAsync(Identity, ct));
+        Assert.Equal(cancel ? [1, 1, 3, 4] : [1, 3, 4, 1, 3, 4], _handled);
+        Assert.Equal(cancel ? [1, 1, 2] : [1, 2, 1, 2], _batchSizes);
+    }
+
+    /// <summary>Unmatched records count toward the safe prefix, including the record before a failed effect.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldSaveLastScannedPositionGivenUnmatchedFullReadTail(bool fail)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "reactors", id.ToString());
+        var skipped = DomainEventSeed.Attach(new ValueAudited("unrelated"), id, 2);
+        await _events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new ValueChanged(1), id, 1), skipped,
+            DomainEventSeed.Attach(new ValueChanged(3), id, 3)
+        ], ct);
+        var checkpoints = new FitzKvCheckpointStore(new FakeKvClient(), "kv://test/reactor/progress");
+        var reactor = TestProcessors.Reactor(new SingleHandler(this), checkpoints, Source, Identity.ComponentName);
+        var runner = new ReactorRunner(_events);
+        _outcome = value => fail && value == 3 ? Result.Failure(RequestError.Unavailable("offline")) : Result.Success;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunPassAsync(reactor, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { MaxEventsPerPass = fail ? 3 : 2 }, ct).AsTask());
+        var saved = await checkpoints.LoadAsync(Identity, ct);
+        var receipt = await ((IReactionCheckpointSourceStore)checkpoints).ReadCheckpointSourceAsync(Identity, saved, ct);
+        _outcome = static _ => Result.Success;
+        var completed = await runner.RunAsync(reactor, saved, ct: ct);
+
+        // Assert
+        if (fail)
+            Assert.Equal(saved, Assert.IsType<ProcessorFailureException>(error).Checkpoint);
+        else
+            Assert.Null(error);
+
+        Assert.Equal(await _events.CursorAfterAsync(Source, 2), saved.Cursor);
+        Assert.Equal(new DomainEventPosition(stream, 1, skipped.Metadata.EventId), receipt);
+        Assert.Equal(await _events.CursorAfterAsync(Source, 3), completed.Cursor);
+        Assert.Equal(fail ? [1, 3, 3] : [1, 3], _handled);
+    }
 
     /// <summary>The events before the failure are not handled again by the retry.</summary>
     [Fact]
@@ -303,6 +440,7 @@ public sealed class ReactorPartialProgressTests
     {
         public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
         {
+            test._batchSizes.Add(contexts.Count);
             var results = contexts.Select(context => test.Handle(context.Trigger.Value)).ToArray();
             return ValueTask.FromResult(results.FirstOrDefault(static result => !result.IsSuccess, Result.Success));
         }
@@ -335,13 +473,31 @@ public sealed class ReactorPartialProgressTests
             await foreach (var record in events.ReadAsync(pattern, cursor, ct))
                 records.Add(record);
 
-            if (records.Count > 0)
-                EventPages++;
+            if (records.Count == 0)
+                return new FilteredProcessorPage([], cursor, null, 0, true);
 
-            return records.Count == 0
-                ? new FilteredProcessorPage([], cursor, null, 0, true)
-                : new FilteredProcessorPage([.. records.Where(record => eventTypes.Contains(record.Event.GetType()))],
-                    records[^1].NextCursor, DomainEventPosition.FromRecord(records[^1]), records.Count, true);
+            EventPages++;
+            var matches = new List<DomainEventRecord>();
+            var starts = new List<int>();
+            var gap = false;
+
+            foreach (var record in records)
+            {
+                if (!eventTypes.Contains(record.Event.GetType()))
+                {
+                    gap = true;
+                    continue;
+                }
+
+                if (gap && matches.Count > 0)
+                    starts.Add(matches.Count);
+
+                gap = false;
+                matches.Add(record);
+            }
+
+            return new FilteredProcessorPage(matches, records[^1].NextCursor, new ProcessorSource(records[^1]),
+                records.Count, true, starts.Count == 0 ? null : starts);
         }
     }
 

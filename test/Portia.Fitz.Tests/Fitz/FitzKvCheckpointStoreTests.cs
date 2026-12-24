@@ -12,6 +12,69 @@ public sealed class FitzKvCheckpointStoreTests
 {
     static readonly CheckpointIdentity Identity = new("reactor", EventStreamPattern.ForPattern("tenant", "orders"));
 
+    /// <summary>A cursor alone cannot prove which source event was processed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectResumeGivenMissingOrStaleSourceEvidence(bool stale)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var checkpoints = new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints");
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("tenant", "orders", id.ToString()), 0, [
+            DomainEventSeed.Attach(new ValueChanged(1), id, 1),
+            DomainEventSeed.Attach(new ValueChanged(2), id, 2),
+            DomainEventSeed.Attach(new ValueChanged(3), id, 3)
+        ], ct);
+        var handler = new CheckpointBatchReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Identity.Pattern, Identity.ComponentName);
+        var runner = new ReactorRunner(events);
+        var saved = new ProjectionCheckpoint(await events.CursorAfterAsync(Identity.Pattern, 2));
+
+        if (stale)
+            _ = await runner.RunPassAsync(reactor, ProjectionCheckpoint.Start, new ProjectionRunOptions { MaxEventsPerPass = 1 }, ct);
+
+        await checkpoints.SaveAsync(Identity, saved, ct);
+        handler.Values.Clear();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, saved, ct: ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Equal(saved, failure.Checkpoint);
+        Assert.Contains("source record", Assert.IsType<InvalidOperationException>(failure.InnerException).Message,
+            StringComparison.Ordinal);
+        Assert.Empty(handler.Values);
+        Assert.Equal(saved, await checkpoints.LoadAsync(Identity, ct));
+    }
+
+    /// <summary>Resetting a cursor cannot attach an earlier receipt to a new cursor-only write.</summary>
+    [Fact]
+    public async Task ShouldDiscardSourceEvidenceGivenResetAndReusedReactorCursor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FitzKvCheckpointStore(new FakeKvClient(), "kv://portia/state/checkpoints");
+        var sourceStore = (IReactionCheckpointSourceStore)store;
+        var position = new DomainEventPosition(new EventStreamAddress("tenant", "orders", "one"), 0, Uuid.CreateVersion4());
+        var saved = new ProjectionCheckpoint(new EventCursor("one"));
+        await sourceStore.SaveAsync(Identity, ProjectionCheckpoint.Start, saved, position, ct);
+
+        // Act
+        await store.SaveAsync(Identity, ProjectionCheckpoint.Start, ct);
+        await store.SaveAsync(Identity, saved, ct);
+        var evidence = await sourceStore.ReadCheckpointSourceAsync(Identity, saved, ct);
+
+        // Assert
+        Assert.Equal(saved, await store.LoadAsync(Identity, ct));
+        Assert.Null(evidence);
+    }
+
     /// <summary>Ten ordered reactions share one buffered Fitz checkpoint commit.</summary>
     [Fact]
     public async Task ShouldCommitOneBufferedCheckpointGivenTenReadyReactions()

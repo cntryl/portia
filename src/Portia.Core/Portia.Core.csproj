@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.TestWorker"/>
     <InternalsVisibleTo Include="Portia.Core.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
     <InternalsVisibleTo Include="Portia.Fitz.Tests"/>

@@ -29,7 +29,7 @@ namespace Cntryl.Portia;
 ///     <c>AddProjector</c>, which is also its checkpoint name.
 /// </param>
 public abstract class FitzKvProjectionStore(IKvClient client, string route, string componentName)
-    : IProjectionStore, IProjectorBoundStore, IFilteredProjectionCheckpointStore
+    : IProjectionSourceStore, IProjectorBoundStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
@@ -197,6 +197,9 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     }
 
     /// <inheritdoc />
+    /// <remarks>Portia stages source evidence for every batch. A caller committing a non-start
+    /// checkpoint directly must stage the corresponding source through <see cref="IProjectionSourceStore"/>
+    /// for the projector to resume it.</remarks>
     public async ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -256,21 +259,24 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
         }
     }
 
-    ValueTask<DomainEventPosition?> IFilteredProjectionCheckpointStore.ReadFilteredCheckpointAsync(
+    ValueTask<DomainEventPosition?> IProjectionSourceStore.ReadCheckpointSourceAsync(
         ProjectionBatchContext context,
         CancellationToken ct
     )
     {
         EnsureOwnProjector(context.Identity);
-        return FitzFilteredCheckpointReceipt.ReadAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, context.Identity),
+        return FitzCheckpointReceipt.ReadAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, context.Identity),
             context.Identity, context.Checkpoint, ct);
     }
 
-    ValueTask IFilteredProjectionCheckpointStore.StageFilteredCheckpointAsync(
-        ProjectionCheckpoint checkpoint,
-        DomainEventPosition source,
-        CancellationToken ct
-    ) => ActiveBatch.StageFilteredCheckpointAsync(checkpoint, source, ct);
+    ValueTask IProjectionSourceStore.StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(source.Stream);
+        ct.ThrowIfCancellationRequested();
+        ActiveBatch.StageSource(source);
+        return ValueTask.CompletedTask;
+    }
 
     void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
 
@@ -295,16 +301,21 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     sealed class Batch(FitzKvProjectionStore store, IKvTransaction transaction, CheckpointIdentity identity)
         : IProjectionBatch, IProjectionCommitEvidence
     {
-        internal ValueTask StageFilteredCheckpointAsync(
-            ProjectionCheckpoint checkpoint,
-            DomainEventPosition source,
-            CancellationToken ct
-        ) => new(ActiveTransaction.PutAsync(FitzFilteredCheckpointReceipt.Key(identity),
-            FitzFilteredCheckpointReceipt.Encode(checkpoint, source), ct));
-
         BorrowedTransaction? _borrowed;
         int _commitStarted;
         int _disposed;
+
+        DomainEventPosition? _source;
+
+        internal void StageSource(DomainEventPosition source)
+        {
+            _ = ActiveTransaction;
+
+            if (!FitzEventStreamPatternOffsets.Matches(source.Stream, identity.Pattern) || source.EventId == Uuid.Empty)
+                throw new ArgumentException("The source must identify an event in the active projection's pattern.", nameof(source));
+
+            _source = source;
+        }
 
         public IKvTransaction ActiveTransaction =>
             Volatile.Read(ref _commitStarted) == 0 && Volatile.Read(ref _disposed) == 0
@@ -328,6 +339,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
 
             try
             {
+                await FitzCheckpointReceipt.WriteAsync(tx, identity, checkpoint, _source, ct).ConfigureAwait(false);
                 await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)
                     .ConfigureAwait(false);
                 CommitOutcome = ProjectionCommitOutcome.Unconfirmed;

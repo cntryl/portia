@@ -8,8 +8,7 @@ sealed class ProjectionScan
     long _skipped;
 
     internal ProjectionCheckpoint Position { get; private set; }
-    internal DomainEventPosition? Source { get; private set; }
-    internal bool Filtered { get; private set; }
+    internal ProcessorSource? Source { get; private set; }
     internal bool ReachesLimit(int count) => _skipped + count >= 4_096;
 
     internal void Resume(CheckpointIdentity identity, ProjectionCheckpoint committed)
@@ -21,11 +20,10 @@ sealed class ProjectionScan
         Committed(committed);
     }
 
-    internal void Skip(ProjectionCheckpoint position, DomainEventPosition source, int count, bool filtered)
+    internal void Skip(ProjectionCheckpoint position, ProcessorSource source, int count)
     {
         Position = position;
         Source = source;
-        Filtered = filtered;
         _skipped += count;
     }
 
@@ -34,7 +32,6 @@ sealed class ProjectionScan
         _committed = checkpoint;
         Position = checkpoint;
         Source = null;
-        Filtered = false;
         _skipped = 0;
     }
 }

@@ -56,7 +56,7 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
         CheckpointIdentity identity,
         ProjectionCheckpoint checkpoint,
         CancellationToken ct
-    ) => FitzFilteredCheckpointReceipt.ReadAsync(_client, FitzKvCheckpoints.WorkloadRoute(_route, identity),
+    ) => FitzCheckpointReceipt.ReadAsync(_client, FitzKvCheckpoints.WorkloadRoute(_route, identity),
         identity, checkpoint, ct);
 
     /// <inheritdoc />
@@ -68,6 +68,8 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
     }
 
     /// <inheritdoc />
+    /// <remarks>A cursor-only write does not supply source evidence. Use a start checkpoint for a reset.
+    /// A hosted reactor requires source evidence to resume a non-start checkpoint.</remarks>
     public async ValueTask SaveAsync(
         CheckpointIdentity identity,
         ProjectionCheckpoint checkpoint,
@@ -108,13 +110,7 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
             await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)
                 .ConfigureAwait(false);
 
-            if (source is not null)
-            {
-                await tx.PutAsync(FitzFilteredCheckpointReceipt.Key(identity),
-                        FitzFilteredCheckpointReceipt.Encode(checkpoint, source), ct)
-                    .ConfigureAwait(false);
-            }
-
+            await FitzCheckpointReceipt.WriteAsync(tx, identity, checkpoint, source, ct).ConfigureAwait(false);
             await tx.CommitAsync(_durability, ct).ConfigureAwait(false);
         }
         catch (Exception ex)

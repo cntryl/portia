@@ -48,16 +48,15 @@ public sealed partial class DurabilityIntegrationTests
             {
                 Assert.True(observation.RejectedFilteredReads > 0);
                 Assert.Equal(0, observation.FilteredReads);
-                Assert.Null(snapshot.ProjectionSource);
-                Assert.Null(snapshot.ReactorSource);
             }
             else
             {
                 Assert.Equal(0, observation.RejectedFilteredReads);
                 Assert.True(observation.FilteredReads > 0);
                 Assert.True(observation.AllFilteredPages > 0);
-                AssertFilteringReceipt(snapshot, stream, stageHistory);
             }
+
+            AssertFilteringReceipt(snapshot, stream, stageHistory);
         }
     }
 
@@ -107,8 +106,7 @@ public sealed partial class DurabilityIntegrationTests
         Assert.Equal(filtered.Effects, full.Effects);
         Assert.Equal(filtered.ProjectorCheckpoint, full.ProjectorCheckpoint);
         Assert.Equal(filtered.ReactorCheckpoint, full.ReactorCheckpoint);
-        Assert.Null(full.ProjectionSource);
-        Assert.Null(full.ReactorSource);
+        AssertFilteringReceipt(full, stream, history);
 
         Assert.Equivalent(narrow, narrowAfter, strict: true);
     }
@@ -169,8 +167,8 @@ public sealed partial class DurabilityIntegrationTests
         var reactorIdentity = FilteringFixture.ReactorIdentity(expanded);
         var projectorState = await projection.ReadAsync(projectionIdentity, ct);
         var reactorState = await reactor.LoadAsync(reactorIdentity, ct);
-        var projectionSource = await ((IFilteredProjectionCheckpointStore)projection)
-            .ReadFilteredCheckpointAsync(new ProjectionBatchContext(projectionIdentity, projectorState.Checkpoint), ct);
+        var projectionSource = await ((IProjectionSourceStore)projection)
+            .ReadCheckpointSourceAsync(new ProjectionBatchContext(projectionIdentity, projectorState.Checkpoint), ct);
         var reactorSource = await ((IReactionCheckpointSourceStore)reactor)
             .ReadCheckpointSourceAsync(reactorIdentity, reactorState, ct);
         var tail = await events.GetTailCursorAsync(FilteringFixture.Source, ct);

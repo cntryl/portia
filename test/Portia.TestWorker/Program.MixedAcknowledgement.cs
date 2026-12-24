@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics.Metrics;
 using System.IO;
 using System.Reflection;
@@ -55,7 +56,7 @@ static partial class Program
     }
 
     sealed class CompletionGate(IProjectionCheckpointStore store, bool beforeSave, string signal)
-        : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
+        : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore, IReactionCheckpointSourceStore
     {
         public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             store.LoadAsync(identity, ct);
@@ -63,15 +64,31 @@ static partial class Program
         public ValueTask SaveAsync(CheckpointIdentity identity, ProjectionCheckpoint checkpoint, CancellationToken ct = default) =>
             store.SaveAsync(identity, checkpoint, ct);
 
-        public async ValueTask SaveAsync(
+        public ValueTask SaveAsync(
             CheckpointIdentity identity,
             ProjectionCheckpoint expected,
             ProjectionCheckpoint checkpoint,
             CancellationToken ct = default
-        )
+        ) => SaveAndPauseAsync(() => ((IConditionalProjectionCheckpointStore)store).SaveAsync(identity, expected, checkpoint, ct), ct);
+
+        public ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(
+            CheckpointIdentity identity,
+            ProjectionCheckpoint checkpoint,
+            CancellationToken ct
+        ) => ((IReactionCheckpointSourceStore)store).ReadCheckpointSourceAsync(identity, checkpoint, ct);
+
+        public ValueTask SaveAsync(
+            CheckpointIdentity identity,
+            ProjectionCheckpoint expected,
+            ProjectionCheckpoint checkpoint,
+            DomainEventPosition source,
+            CancellationToken ct
+        ) => SaveAndPauseAsync(() => ((IReactionCheckpointSourceStore)store).SaveAsync(identity, expected, checkpoint, source, ct), ct);
+
+        async ValueTask SaveAndPauseAsync(Func<ValueTask> save, CancellationToken ct)
         {
             if (!beforeSave)
-                await ((IConditionalProjectionCheckpointStore)store).SaveAsync(identity, expected, checkpoint, ct);
+                await save();
 
             await WriteCompletionSignalAsync(signal, beforeSave ? "saving" : "committed", ct);
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);

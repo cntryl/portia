@@ -6,6 +6,37 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>Pages share a filter while the catalog and handler selection still describe the same events.</summary>
+    [Fact]
+    public async Task ShouldReuseFilterGivenRepeatedReadsAndRefreshGivenChangedSelection()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var catalog = new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed")
+            .Register<ValueAudited>(1, "test.value.audited");
+        var client = new ProgressClient(new StreamReadBatch([], 0, 0, true));
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(catalog));
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        Type[] types = [typeof(ValueChanged)];
+
+        // Act
+        await store.ReadProcessorPageAsync(pattern, EventCursor.Start, types, 8, ct);
+        await store.ReadProcessorPageAsync(pattern, EventCursor.Start, types, 8, ct);
+        types[0] = typeof(ValueAudited);
+        await store.ReadProcessorPageAsync(pattern, EventCursor.Start, types, 8, ct);
+        catalog.Register<WidgetNamed>(1, "test.widget.named");
+        await store.ReadProcessorPageAsync(pattern, EventCursor.Start, types, 8, ct);
+
+        // Assert
+        Assert.Equal(4, client.Filters.Count);
+        Assert.Same(client.Filters[0], client.Filters[1]);
+        Assert.Equal("1:test.value.audited", Assert.Single(client.Filters[0]!.Clauses).Value);
+        Assert.Equal("1:test.value.changed", Assert.Single(client.Filters[2]!.Clauses).Value);
+        Assert.Equal(2, client.Filters[3]!.Clauses.Count);
+        Assert.Contains(client.Filters[3]!.Clauses, clause => clause.Value == "1:test.widget.named");
+    }
+
     /// <summary>The retained record count can be zero while a rebuild still has required source positions.</summary>
     [Theory]
     [InlineData(0UL)]
@@ -776,6 +807,7 @@ public sealed class FitzEventStoreProgressTests
         public List<(string Route, ulong Offset, ulong Limit)> Reads { get; } = [];
         public List<string> MetadataRoutes { get; } = [];
         public List<ulong?> ByteBudgets { get; } = [];
+        public List<StreamFilterSet?> Filters { get; } = [];
 
         public IAsyncEnumerable<StreamReadBatch> ReadAsync(
             string route,
@@ -788,6 +820,7 @@ public sealed class FitzEventStoreProgressTests
             ct.ThrowIfCancellationRequested();
             Reads.Add((route, startOffset, options!.BatchSize));
             ByteBudgets.Add(options.MaxBytes);
+            Filters.Add(options.Filter);
             var batch = Reads.Count > 1 ? previousPage ?? page : page;
             var result = batch.Items.Count == 0 && batch.NextOffset == startOffset + 1
                 ? new StreamReadBatch([], startOffset, startOffset, batch.CaughtUp)
