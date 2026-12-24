@@ -620,9 +620,9 @@ public sealed partial class AccountHostTests(PortiaXunitFixture fixture, FitzTes
         using var stale = await client.PostAsJsonAsync(route, second, ct);
         await using var restarted = await test.StartHostAsync<AccountsWorker>("worker", options, ct);
         _ = await WaitForBalanceAsync(client, account, 375, ct);
-        using var caughtUp = await client.PostAsJsonAsync(route, second, ct);
+        using var caughtUp = await WithdrawWhenFreshAsync(client, account, second, ct);
         var balance = await WaitForBalanceAsync(client, account, 300, ct);
-        using var insufficient = await client.PostAsJsonAsync(route,
+        using var insufficient = await WithdrawWhenFreshAsync(client, account,
             new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 301 }, ct);
 
         // Assert
@@ -1188,6 +1188,13 @@ public sealed partial class AccountHostTests(PortiaXunitFixture fixture, FitzTes
     static ValueTask<AccountReadModel?> WaitForBalanceAsync(HttpClient client, Uuid account, long cents, CancellationToken ct) =>
         PortiaTest.WaitForOutcomeAsync($"account {account} balance to reach {cents} cents",
             token => ReadBalanceAsync(client, account, token), balance => balance?.BalanceCents == cents, ct: ct);
+
+    // A balance appears with its settlement event, before the projection has passed the transaction's closing
+    // event. Until then a new withdrawal is refused as stale, so a client repeats the same request.
+    static async ValueTask<HttpResponseMessage> WithdrawWhenFreshAsync<T>(HttpClient client, Uuid account, T withdrawal, CancellationToken ct) =>
+        (await PortiaTest.WaitForOutcomeAsync($"account {account} projection to catch up with its events",
+            async token => await client.PostAsJsonAsync(Route(account) + "/withdrawals", withdrawal, token),
+            static response => response.StatusCode != HttpStatusCode.ServiceUnavailable, ct: ct))!;
 
     static async ValueTask<AccountReadModel?> ReadBalanceAsync(HttpClient client, Uuid account, CancellationToken ct)
     {
