@@ -7,6 +7,46 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ProjectorTests
 {
+    /// <summary>A stop between handlers rolls back the batch and leaves the remaining events for replay.</summary>
+    [Fact]
+    public async Task ShouldStopDispatchingGivenCancellationDuringSingleEventProjection()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        var events = new InMemoryEventStore();
+        await events.AppendAsync(stream, 0, [
+            Committed(new ValueChanged(1), id, 1),
+            Committed(new ValueChanged(2), id, 2)
+        ], ct);
+        var store = new InMemoryProjectionStore();
+        var handler = new CancelingProjector(stop);
+        var projector = TestProcessors.Projector(handler, store, EventStreamPattern.ForPattern("test", "projectors"), "cancel");
+        var runner = new ProjectorRunner(events);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: stop.Token).AsTask());
+
+        // Assert
+        Assert.Equal(stop.Token, Assert.IsType<OperationCanceledException>(error).CancellationToken);
+        Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(projector.Identity, ct));
+        Assert.Equal([1], handler.Values);
+    }
+
+    internal sealed class CancelingProjector(CancellationTokenSource stop) : IProjectorHandler<ValueChanged>
+    {
+        internal List<int> Values { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
+        {
+            Values.Add(context.Trigger.Value);
+            stop.Cancel();
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
     /// <summary>A reused offset cannot turn an in-memory skip into evidence that the replacement was handled.</summary>
     [Fact]
     public async Task ShouldRejectResumeGivenChangedSkippedSourceRecord()

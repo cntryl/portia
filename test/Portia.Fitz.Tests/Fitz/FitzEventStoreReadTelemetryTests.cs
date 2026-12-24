@@ -7,6 +7,60 @@ namespace Cntryl.Portia;
 [Collection(TelemetryTestGroup.Name)]
 public sealed class FitzEventStoreReadTelemetryTests
 {
+    /// <summary>Lag follows the last committed source position, including a filtered tail.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ShouldMeasureLagAtCheckpointGivenFilteredTail(bool projector, bool matched)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited"));
+        var stream = new EventStreamAddress("test", "events", "one").ToString();
+        var pattern = EventStreamPattern.ForPattern("test", "events");
+        var id = Uuid.CreateVersion4();
+        var first = DomainEventSeed.Attach(new ValueChanged(1), id, 1, occurredOn: DateTimeOffset.UnixEpoch);
+        var last = DomainEventSeed.Attach(new ValueAudited("tail"), id, 2, occurredOn: DateTimeOffset.UtcNow);
+        var head = new StreamReadItem(stream, StreamReadItemKind.Event, new StreamRecord(stream, 0, 0, 0, null,
+            serializer.Serialize(first), Encoding.UTF8.GetBytes(stream), 0));
+        var tail = new StreamReadItem(stream, StreamReadItemKind.Event, new StreamRecord(stream, 1, 1, 1, null,
+            serializer.Serialize(last), Encoding.UTF8.GetBytes(stream), 0));
+        var filtered = new StreamReadBatch([
+            matched ? head : new StreamReadItem(stream, StreamReadItemKind.Filtered, Offset: 0, Reason: StreamFilteredReason.ServerFilter),
+            new StreamReadItem(stream, StreamReadItemKind.Filtered, Offset: 1, Reason: StreamFilteredReason.ServerFilter)
+        ], 0, 2, true);
+        var source = new FitzEventStore(new Pages(null, filtered, new StreamReadBatch([tail], 1, 2, true)), serializer);
+        var client = new FakeKvClient();
+        const string route = "kv://test/state/progress";
+        var store = new FitzBrokerIntegrationTests.FilteredProjectionStore(client, route, "lag");
+        var projection = TestProcessors.Projector(new FitzBrokerIntegrationTests.FilteredProjector(store), store, pattern, "lag");
+        var reaction = TestProcessors.Reactor(new FitzBrokerIntegrationTests.FilteredReactor(),
+            new FitzKvCheckpointStore(client, route), pattern, "lag");
+        var lag = new List<double>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, current) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.processor.lag")
+                    current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, value, _, _) => lag.Add(value));
+        listener.Start();
+
+        // Act
+        var checkpoint = projector
+            ? await new ProjectorRunner(source).RunAsync(projection, ProjectionCheckpoint.Start, ct: ct)
+            : await new ReactorRunner(source).RunAsync(reaction, ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(FitzEventCursor.Encode(pattern.ToString(), 2), checkpoint.Cursor);
+        Assert.InRange(Assert.Single(lag), 0, 60);
+    }
+
     /// <summary>Natural exhaustion and consumer disposal are successful and count yielded records.</summary>
     [Theory]
     [InlineData(false, false, 2)]
@@ -189,7 +243,7 @@ public sealed class FitzEventStoreReadTelemetryTests
         }
     }
 
-    sealed class Pages(Exception? failure = null, StreamReadBatch? page = null) : IStreamClient
+    sealed class Pages(Exception? failure = null, StreamReadBatch? page = null, StreamReadBatch? proof = null) : IStreamClient
     {
         readonly Exception? _failure = failure;
         readonly StreamReadBatch? _page = page;
@@ -205,7 +259,7 @@ public sealed class FitzEventStoreReadTelemetryTests
             StreamReadOptions? options = null,
             CancellationToken ct = default
         ) =>
-            _failure is null ? new[] { _page! }.ToAsyncEnumerable() : throw _failure;
+            _failure is null ? new[] { startOffset == 1 && proof is not null ? proof : _page! }.ToAsyncEnumerable() : throw _failure;
 
         public Task<IStreamSession> BeginAsync(
             string route,

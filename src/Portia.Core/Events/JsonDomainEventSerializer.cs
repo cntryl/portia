@@ -99,6 +99,8 @@ public sealed class JsonDomainEventSerializer : IDomainEventSerializer
             : new DomainEventSchemaResolver(catalog, upcastersByKey);
     }
 
+    internal int CatalogSize => _catalog.Count;
+
     internal IEnumerable<(string Name, int Version)> DescribeExcludedEvents(IReadOnlyList<Type> eventTypes) =>
         _catalog.DescribeExcludedEvents(eventTypes);
 

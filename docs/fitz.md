@@ -63,10 +63,14 @@ that lack filtering support use ordinary reads. Versioned projectors verify reta
 preparing a rebuild and can use filtered reads during replay. A filtered range separates contiguous
 handler groups. All groups in the page share one projection transaction.
 
-A processor can checkpoint across unrelated records only when Fitz confirms contiguous server
-filtering. Portia commits the source receipt alongside the same cursor that older workers
-read. Projection rows and their checkpoint share one transaction. Reactors save progress after
-their effects succeed.
+For both full and filtered reads, Fitz stores the last scanned record's identity with the
+checkpoint. This includes a trailing unrelated event and the last record of a successful
+reactor prefix. Before resuming, Portia checks the recorded position against the source.
+A missing receipt or a changed record stops a resumed pass before it can advance.
+Projection rows, source evidence, and progress share one transaction. Reactors commit their
+progress after the effects succeed.
+A filtered range separates reactor handler calls. If a group fails, the page can replay with
+the same effect IDs.
 
 ## Queue publication options
 

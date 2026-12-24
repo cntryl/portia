@@ -35,6 +35,17 @@ sealed class RequestPipelineFrame<TRequest>
     internal TRequest Request { get; }
     internal IRequestContext Context { get; }
 
+    internal void EnsureActive(int position)
+    {
+        var state = Volatile.Read(ref _state);
+        var closed = position < 31
+            ? (state & (2L << (position * 2))) != 0
+            : !ExtendedStates.TryGetValue(this, out var extended) || Volatile.Read(ref extended[position - 31]) == 2;
+
+        if (closed || (state & Completed) != 0 || !ReferenceEquals(PipelineContinuationContract.Current.Value, this))
+            throw new InvalidOperationException(PipelineContinuationContract.SingleUseMessage);
+    }
+
     internal void Use(int position)
     {
         if (position >= 31)

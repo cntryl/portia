@@ -80,8 +80,8 @@ atomic data-and-checkpoint boundary. Choose `IBatchProjectorHandler<T>` for high
 when the store can atomically commit the whole bounded batch. A batch reduces framework and
 persistence overhead but does not make external effects transactional.
 
-Projector identity and immutable handler context are now created once per pass. This removes
-per-commit reconstruction without changing the storage transaction or checkpoint boundary.
+Handler contexts share the same immutable batch metadata within one projection transaction.
+Each new transaction gets its own batch context.
 
 Reactor execution had a separate allocation source: every triggering event copied and revalidated
 the same system principal. The runner now validates one private snapshot per pass, while every

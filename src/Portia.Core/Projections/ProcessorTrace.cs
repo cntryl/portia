@@ -24,7 +24,7 @@ sealed class ProcessorPassTrace
         PortiaTelemetry.IsTracing ? new ProcessorPassTrace(component, runner, options) : null;
 
     // Null when a filtered page held nothing for this processor, or when no listener samples the batch.
-    internal ProcessorBatchTrace? StartBatch(IReadOnlyList<DomainEventRecord> records, int limit)
+    internal ProcessorBatchTrace? StartBatch(IReadOnlyList<DomainEventRecord> records, int limit, DateTimeOffset lastOccurrence)
     {
         if (records.Count == 0)
             return null;
@@ -36,7 +36,7 @@ sealed class ProcessorPassTrace
             admission, read);
 
         if (activity is not null)
-            return new ProcessorBatchTrace(this, activity, records[^1].Event.Metadata.OccurredOn);
+            return new ProcessorBatchTrace(this, activity, lastOccurrence);
 
         ResumeReading();
         return null;

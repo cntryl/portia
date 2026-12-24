@@ -377,6 +377,38 @@ public sealed class RequestPipelineBehaviorTests
         Assert.Equal(SingleUseMessage, streamFailure.Message);
     }
 
+    /// <summary>One streaming continuation permits a single enumeration inside the owner's lifetime.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectRepeatedOrLateEnumerationGivenOneStreamContinuation(bool retain)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var calls = new List<string>();
+        var behavior = new RetainedStreamBehavior(retain);
+        var services = Services(calls);
+        _ = services.AddSingleton(behavior);
+        _ = services.AddSingleton<CountingStreamHandler>();
+        _ = services.AddSingleton<RequestHandlerRegistration>(
+            new StreamRequestRegistration<PipelineStream, CountingStreamHandler, int>());
+        _ = services.AddSingleton<RequestPipelineBehaviorRegistration>(
+            new StreamRequestPipelineBehaviorRegistration<PipelineStream, RetainedStreamBehavior, int>(0));
+        using var provider = services.BuildServiceProvider();
+        var bus = provider.GetRequiredService<IRequestBus>();
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            _ = await bus.StreamAsync(new PipelineStream(), RequestActor.System, ct).ToListAsync(ct);
+            _ = await behavior.Downstream!.ToListAsync(ct);
+        });
+
+        // Assert
+        Assert.Equal(SingleUseMessage, Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal(retain ? 0 : 1, calls.Count);
+    }
+
     /// <summary>Unused and used continuations cannot adopt later unary, result, or stream invocations.</summary>
     [Theory]
     [InlineData(0, false)]
@@ -508,6 +540,65 @@ public sealed class RequestPipelineBehaviorTests
 
         await first;
         Assert.Equal(SingleUseMessage, Assert.Single(behavior.Failures).Message);
+    }
+
+    /// <summary>A nested dispatch cannot borrow the outer continuation, even before its own pipeline starts.</summary>
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("query")]
+    [InlineData("stream")]
+    [InlineData("authorizer")]
+    [InlineData("preflight")]
+    [InlineData("guard")]
+    public async Task ShouldRejectBorrowedContinuationGivenNestedDispatchAcrossShapes(string shape)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var calls = new List<string>();
+        var behavior = new BorrowingContinuationBehavior();
+        var services = Services(calls);
+        _ = services.AddSingleton(behavior);
+        _ = services.AddSingleton<BorrowingHandler>();
+        _ = services.AddSingleton<RequestHandlerRegistration>(new RequestRegistration<PipelineAction, PipelineActionHandler>());
+        _ = services.AddSingleton<RequestHandlerRegistration>(new RequestRegistration<BorrowingAction, BorrowingHandler>());
+        _ = services.AddSingleton<RequestHandlerRegistration>(new RequestRegistration<BorrowingQuery, BorrowingHandler, int>());
+        _ = services.AddSingleton<RequestHandlerRegistration>(new StreamRequestRegistration<BorrowingStream, BorrowingHandler, int>());
+        _ = services.AddSingleton<RequestPipelineBehaviorRegistration>(
+            new RequestPipelineBehaviorRegistration<PipelineAction, BorrowingContinuationBehavior>(0));
+        _ = services.AddSingleton<RequestPipelineBehaviorRegistration>(
+            new RequestPipelineBehaviorRegistration<BorrowingQuery, BorrowingHandler, int>(0));
+
+        if (shape is "authorizer" or "preflight")
+            _ = services.AddSingleton<RequestAuthorizerRegistration>(new RequestAuthorizerRegistration<BorrowingAction, BorrowingHandler>());
+
+        if (shape == "guard")
+        {
+            _ = services.AddSingleton<BorrowingGuard>();
+            _ = services.AddSingleton<RequestGuardRegistration>(new RequestGuardRegistration<BorrowingAction, BorrowingGuard>());
+        }
+
+        using var provider = services.BuildServiceProvider();
+        var bus = provider.GetRequiredService<IRequestBus>();
+        behavior.OnFirst = async () =>
+        {
+            await Task.Yield();
+
+            if (shape == "query")
+                _ = await bus.SendAsync(new BorrowingQuery(), RequestActor.System, ct);
+            else if (shape == "stream")
+                _ = await bus.StreamAsync(new BorrowingStream(), RequestActor.System, ct).ToListAsync(ct);
+            else if (shape == "preflight")
+                _ = await bus.AuthorizeAsync(new BorrowingAction(), bus.CreateContext(RequestActor.System), ct);
+            else
+                _ = await bus.SendAsync(new BorrowingAction(), RequestActor.System, ct);
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => bus.SendAsync(new PipelineAction(), RequestActor.System, ct).AsTask());
+
+        // Assert
+        Assert.Equal(SingleUseMessage, Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Empty(calls);
     }
 
     /// <summary>The inline and extended position states both admit one concurrent winner.</summary>
@@ -672,6 +763,12 @@ public sealed class RequestPipelineBehaviorTests
     internal sealed record PipelineQuery : IRequest<int>;
 
     internal sealed record PipelineStream : IStreamRequest<int>;
+
+    internal sealed record BorrowingAction : IRequest;
+
+    internal sealed record BorrowingQuery : IRequest<int>;
+
+    internal sealed record BorrowingStream : IStreamRequest<int>;
 
     internal sealed record InvalidPipelineAction : IRequest;
 
@@ -920,6 +1017,51 @@ public sealed class RequestPipelineBehaviorTests
         }
     }
 
+    internal sealed class BorrowingGuard(BorrowingContinuationBehavior behavior) : IRequestGuard<BorrowingAction>
+    {
+        public async ValueTask<Result> GuardAsync(IRequestContext<BorrowingAction> context, CancellationToken ct)
+        {
+            await behavior.BorrowAsync(ct);
+            return Result.Success;
+        }
+    }
+
+    internal sealed class BorrowingHandler(BorrowingContinuationBehavior behavior) :
+        IRequestHandler<BorrowingAction>, IRequestAuthorizer<BorrowingAction>,
+        IRequestHandler<BorrowingQuery, int>, IRequestPipelineBehavior<BorrowingQuery, int>,
+        IStreamRequestHandler<BorrowingStream, int>
+    {
+        public async ValueTask<Result> HandleAsync(IRequestContext<BorrowingAction> context, CancellationToken ct)
+        {
+            await behavior.BorrowAsync(ct);
+            return Result.Success;
+        }
+
+        public ValueTask<Result> AuthorizeAsync(IRequestContext<BorrowingAction> context, CancellationToken ct) =>
+            HandleAsync(context, ct);
+
+        public ValueTask<Result<int>> HandleAsync(
+            IRequestContext<BorrowingQuery> context,
+            RequestPipelineNext<int> continuation,
+            CancellationToken ct
+        ) => continuation(ct);
+
+        public async ValueTask<Result<int>> HandleAsync(IRequestContext<BorrowingQuery> context, CancellationToken ct)
+        {
+            await behavior.BorrowAsync(ct);
+            return Result<int>.Success(1);
+        }
+
+        public async IAsyncEnumerable<int> HandleAsync(
+            IRequestContext<BorrowingStream> context,
+            [EnumeratorCancellation] CancellationToken ct
+        )
+        {
+            await behavior.BorrowAsync(ct);
+            yield return 1;
+        }
+    }
+
     internal sealed class BorrowingContinuationBehavior : IRequestPipelineBehavior<PipelineAction>,
         IRequestPipelineBehavior<PipelineQuery, int>, IStreamRequestPipelineBehavior<PipelineStream, int>
     {
@@ -928,6 +1070,8 @@ public sealed class RequestPipelineBehaviorTests
         public Func<Task> OnFirst { get; set; } = null!;
         public TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<InvalidOperationException> Failures { get; } = [];
+
+        internal Task BorrowAsync(CancellationToken ct) => _borrowed!(ct);
 
         async Task EnterAsync(Func<CancellationToken, Task> continuation, CancellationToken ct)
         {
@@ -1041,6 +1185,42 @@ public sealed class RequestPipelineBehaviorTests
             }
 
             await foreach (var item in _stream(ct).WithCancellation(ct))
+                yield return item;
+        }
+    }
+
+    internal sealed class CountingStreamHandler(List<string> calls) : IStreamRequestHandler<PipelineStream, int>
+    {
+        public async IAsyncEnumerable<int> HandleAsync(
+            IRequestContext<PipelineStream> context,
+            [EnumeratorCancellation] CancellationToken ct
+        )
+        {
+            calls.Add("handler");
+            await Task.Yield();
+            yield return 1;
+        }
+    }
+
+    internal sealed class RetainedStreamBehavior(bool retain) : IStreamRequestPipelineBehavior<PipelineStream, int>
+    {
+        internal IAsyncEnumerable<int>? Downstream { get; private set; }
+
+        public async IAsyncEnumerable<int> HandleAsync(
+            IRequestContext<PipelineStream> context,
+            StreamRequestPipelineNext<int> continuation,
+            [EnumeratorCancellation] CancellationToken ct
+        )
+        {
+            Downstream = continuation(ct);
+
+            if (retain)
+                yield break;
+
+            await foreach (var item in Downstream.WithCancellation(ct))
+                yield return item;
+
+            await foreach (var item in Downstream.WithCancellation(ct))
                 yield return item;
         }
     }

@@ -9,7 +9,7 @@ public interface IStreamRequestPipelineBehavior<in TRequest, TOut> where TReques
     /// <param name="context">The request context for this enumeration.</param>
     /// <param name="continuation">
     ///     The rest of the pipeline; invoke it at most once during this enumeration, or skip it to
-    ///     short-circuit.
+    ///     short-circuit. Enumerate the returned sequence at most once within this behavior.
     /// </param>
     /// <param name="ct">A token that can cancel enumeration.</param>
     /// <returns>The values yielded to the caller, whether produced here or by the continuation.</returns>

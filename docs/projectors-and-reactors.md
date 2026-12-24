@@ -180,9 +180,10 @@ Every retry creates a fresh DI scope and reloads authoritative progress. A succe
 the consecutive-failure count. Cancellation requested by the worker stops processing normally;
 an unrelated cancellation exception is a failed operation and receives bounded retries.
 
-Dispatch stops at the first failed result. A projector disposes its uncommitted transaction;
-a reactor leaves its checkpoint unchanged, although effects already performed may be repeated.
-A successful batch is the unit of progress, so earlier committed batches remain committed.
+Dispatch stops at the first failed result. A projector disposes its uncommitted transaction.
+A reactor with only single-event handlers saves the successful prefix when possible. A reactor
+with a batch handler retries the whole batch, including earlier groups in the same filtered page.
+Effects already performed may repeat. Earlier committed batches remain committed.
 `default(Result)` is invalid and faults rather than silently advancing progress.
 
 Unhandled events advance source progress.

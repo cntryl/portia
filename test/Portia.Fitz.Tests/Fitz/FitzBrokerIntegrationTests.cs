@@ -724,15 +724,15 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var last = await repository.LoadCheckpointAsync(identity, ct);
         Assert.Equal(handled.ConfirmedCheckpoint, last);
         Assert.Equal(await events.GetTailCursorAsync(pattern, ct), last.Cursor);
-        var evidence = await ((IFilteredProjectionCheckpointStore)repository)
-            .ReadFilteredCheckpointAsync(new ProjectionBatchContext(identity, last), ct);
+        var evidence = await ((IProjectionSourceStore)repository)
+            .ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, last), ct);
         Assert.Equal(new DomainEventPosition(stream, 2, match.Metadata.EventId), evidence);
         Assert.Equal(new byte[] { 1 }, await repository.ReadAsync(pattern.Realm, 42, ct));
     }
 
-    /// <summary>Filtered projectors resume across cursor-only writers and retain atomic progress.</summary>
+    /// <summary>Projectors retain source evidence when switching between filtered and full reads.</summary>
     [Fact]
-    public async Task ShouldResumeFilteredProjectionGivenCursorOnlyWriterBetweenPasses()
+    public async Task ShouldResumeFilteredProjectionGivenFullReadBetweenPasses()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -755,16 +755,19 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
         // Act
         var first = await filtered.RunAsync(projector, ProjectionCheckpoint.Start, ct: ct);
-        var sourceStore = (IFilteredProjectionCheckpointStore)repository;
-        var evidence = await sourceStore.ReadFilteredCheckpointAsync(new ProjectionBatchContext(identity, first), ct);
-        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(22), id, 2)], ct);
-        var throughOldWriter = await unfiltered.RunAsync(projector, first, ct: ct);
+        var sourceStore = (IProjectionSourceStore)repository;
+        var evidence = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, first), ct);
+        var next = DomainEventSeed.Attach(new ValueChanged(22), id, 2);
+        await events.AppendAsync(stream, 1, [next], ct);
+        var throughFullRead = await unfiltered.RunAsync(projector, first, ct: ct);
+        var fullEvidence = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, throughFullRead), ct);
         await events.AppendAsync(stream, 2, [DomainEventSeed.Attach(new ValueChanged(33), id, 3)], ct);
-        var last = await filtered.RunAsync(projector, throughOldWriter, ct: ct);
+        var last = await filtered.RunAsync(projector, throughFullRead, ct: ct);
 
         // Assert
         Assert.Equal(2, streams.FilteredReads);
         Assert.Equal(new DomainEventPosition(stream, 0, skipped.Metadata.EventId), evidence);
+        Assert.Equal(new DomainEventPosition(stream, 1, next.Metadata.EventId), fullEvidence);
         Assert.Equal(await events.GetTailCursorAsync(pattern, ct), last.Cursor);
         Assert.Equal(last, await FitzKvCheckpoints.LoadAsync(client.Kv, FitzKvCheckpoints.ProjectionRoute(route, identity), identity, ct));
         Assert.Equal(new byte[] { 1 }, await repository.ReadAsync(pattern.Realm, 22, ct));

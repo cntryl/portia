@@ -13,6 +13,107 @@ public sealed class FitzKvProjectionStoreTests
 {
     static readonly CheckpointIdentity Identity = new("orders", EventStreamPattern.ForPattern("tenant", "orders"));
 
+    /// <summary>Evidence must belong to the active projection and be staged before commit.</summary>
+    [Fact]
+    public async Task ShouldRejectSourceEvidenceGivenForeignStreamOrFinishedBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new TotalsRepository(new FakeKvClient(), "kv://portia/state/orders");
+        var sourceStore = (IProjectionSourceStore)store;
+        var source = new DomainEventPosition(new EventStreamAddress("tenant", "orders", "one"), 0, Uuid.CreateVersion4());
+        var foreign = source with { Stream = new EventStreamAddress("other", "orders", "one") };
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("one"));
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+
+        // Act
+        var wrongStream = await Record.ExceptionAsync(() => sourceStore.StageCheckpointSourceAsync(foreign, ct).AsTask());
+        await sourceStore.StageCheckpointSourceAsync(source, ct);
+        await batch.CommitAsync(checkpoint, ct);
+        var late = await Record.ExceptionAsync(() => sourceStore.StageCheckpointSourceAsync(source, ct).AsTask());
+
+        // Assert
+        Assert.Equal("source", Assert.IsType<ArgumentException>(wrongStream).ParamName);
+        Assert.Contains("finished", Assert.IsType<InvalidOperationException>(late).Message, StringComparison.Ordinal);
+        Assert.Equal(source, await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(Identity, checkpoint), ct));
+    }
+
+    /// <summary>Resetting a projection removes evidence from its previous generation of writes.</summary>
+    [Fact]
+    public async Task ShouldDiscardSourceEvidenceGivenResetAndReusedProjectionCursor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new TotalsRepository(new FakeKvClient(), "kv://portia/state/orders");
+        var sourceStore = (IProjectionSourceStore)store;
+        var position = new DomainEventPosition(new EventStreamAddress("tenant", "orders", "one"), 0, Uuid.CreateVersion4());
+        var saved = new ProjectionCheckpoint(new EventCursor("one"));
+        await using (var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        {
+            await sourceStore.StageCheckpointSourceAsync(position, ct);
+            await batch.CommitAsync(saved, ct);
+        }
+
+        // Act
+        await using (var reset = await store.BeginAsync(new ProjectionBatchContext(Identity, saved), ct))
+            await reset.CommitAsync(ProjectionCheckpoint.Start, ct);
+
+        await using (var next = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+            await next.CommitAsync(saved, ct);
+
+        var evidence = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(Identity, saved), ct);
+
+        // Assert
+        Assert.Equal(saved, await store.LoadCheckpointAsync(Identity, ct));
+        Assert.Null(evidence);
+    }
+
+    /// <summary>Full reads must save the source identity, even when the final event only advances progress.</summary>
+    [Fact]
+    public async Task ShouldRejectResumeGivenReplacedFullProjectionCheckpointEvent()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new TotalsRepository(new FakeKvClient(), "kv://portia/state/orders");
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("tenant", "orders", id.ToString());
+        await events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new ValueChanged(1), id, 1),
+            DomainEventSeed.Attach(new ValueAudited("tail"), id, 2),
+            DomainEventSeed.Attach(new ValueChanged(3), id, 3)
+        ], ct);
+        var handler = new RecordingProjection();
+        var projector = TestProcessors.Projector(handler, store, Identity.Pattern, Identity.ComponentName);
+        var replacement = new ReusedOffsetReader(events, DomainEventSeed.Attach(new ValueChanged(2), id, 2));
+
+        // Act
+        var checkpoint = await new ProjectorRunner(events).RunAsync(projector, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { MaxEventsPerPass = 2 }, ct);
+        var error = await Record.ExceptionAsync(() => new ProjectorRunner(replacement).RunAsync(projector, checkpoint, ct: ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Equal(checkpoint, failure.Checkpoint);
+        Assert.Contains("source record", Assert.IsType<InvalidOperationException>(failure.InnerException).Message,
+            StringComparison.Ordinal);
+        Assert.Equal(await events.CursorAfterAsync(Identity.Pattern, 2), checkpoint.Cursor);
+        Assert.Equal(checkpoint, await store.LoadCheckpointAsync(Identity, ct));
+        Assert.Equal([1], handler.Values);
+    }
+
+    internal sealed class RecordingProjection : IProjectorHandler<ValueChanged>
+    {
+        internal List<int> Values { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
+        {
+            Values.Add(context.Trigger.Value);
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
     /// <summary>Failure stages crossed with healthy and failing cleanup paths.</summary>
     public static TheoryData<string, bool> BeginValidationFailures => new()
     {

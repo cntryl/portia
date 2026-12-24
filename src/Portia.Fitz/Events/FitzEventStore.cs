@@ -20,6 +20,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     readonly IDomainEventSerializer _serializer;
     readonly IStreamClient _streams;
     readonly FitzEventWakeups _wakeups;
+    readonly ConditionalWeakTable<IReadOnlyList<Type>, ProcessorFilter> _processorFilters = [];
 
     // Realm and area positions this store has seen inside the source, per pattern route. Older brokers
     // expose no realm or area head, so an empty read cannot tell a caught-up cursor from one beyond the
@@ -79,6 +80,13 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (_serializer is not JsonDomainEventSerializer serializer || eventTypes.Count == 0)
             return null;
 
+        // Generated dispatch shares the same type list across passes. Keep a snapshot so a
+        // changed selection or a new catalog entry cannot reuse an obsolete exclusion.
+        var catalogSize = serializer.CatalogSize;
+
+        if (_processorFilters.TryGetValue(eventTypes, out var cached) && cached.Matches(eventTypes, catalogSize))
+            return cached.Filter;
+
         // Exclude only exact schema versions with a known incompatible CLR type. Untagged records
         // and versions absent from this catalog still take the ordinary deserialization path.
         var clauses = serializer.DescribeExcludedEvents(eventTypes)
@@ -88,7 +96,26 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 Value = EncodeDiscriminator(discriminator)
             })
             .ToArray();
-        return clauses.Length == 0 ? null : new StreamFilterSet { Clauses = clauses };
+        var filter = clauses.Length == 0 ? null : new StreamFilterSet { Clauses = Array.AsReadOnly(clauses) };
+        _processorFilters.AddOrUpdate(eventTypes, new ProcessorFilter(eventTypes.ToArray(), catalogSize, filter));
+        return filter;
+    }
+
+    sealed record ProcessorFilter(Type[] Types, int CatalogSize, StreamFilterSet? Filter)
+    {
+        internal bool Matches(IReadOnlyList<Type> types, int catalogSize)
+        {
+            if (CatalogSize != catalogSize || Types.Length != types.Count)
+                return false;
+
+            for (var index = 0; index < Types.Length; index++)
+            {
+                if (Types[index] != types[index])
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     ValueTask<FilteredProcessorPage?> IFilteredProcessorSource.ReadProcessorPageAsync(
@@ -132,7 +159,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
         var events = new List<DomainEventRecord>();
         List<int>? groupStarts = null;
-        DomainEventPosition? source = null;
+        DomainEventRecord? lastRecord = null;
         string? filteredTailRoute = null;
 
         foreach (var item in page.Items)
@@ -145,7 +172,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     (groupStarts ??= []).Add(events.Count);
 
                 events.Add(record);
-                source = DomainEventPosition.FromRecord(record);
+                lastRecord = record;
                 filteredTailRoute = null;
                 next = checked(next + 1);
                 continue;
@@ -190,7 +217,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             if (eventTypes.Any(type => type.IsInstanceOfType(record.Event)))
                 throw new InvalidEventCursorException();
 
-            source = DomainEventPosition.FromRecord(record);
+            lastRecord = record;
         }
 
         if (next > offset)
@@ -210,7 +237,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             VerifyPosition(route, offset);
         }
 
-        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next), source,
+        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next),
+            lastRecord is null ? null : new ProcessorSource(lastRecord),
             (int)(next - offset), page.CaughtUp, groupStarts);
     }
 

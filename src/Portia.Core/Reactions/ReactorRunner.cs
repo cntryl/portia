@@ -91,7 +91,7 @@ sealed class ReactorRunner(
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var effectIdentity = reactor.EffectIdentity;
         var batchSize = reactor.IsBatch || reactor.SupportsCheckpointBatching ? options.MaxBatchSize : 1;
-        var contexts = new List<IReactorContext>();
+        var records = new List<DomainEventRecord>();
         var processed = 0;
         var budgetExhausted = false;
         var sourceCheckpoints = checkpoints as IReactionCheckpointSourceStore;
@@ -113,10 +113,10 @@ sealed class ReactorRunner(
 
             while (await ReadNextAsync().ConfigureAwait(false))
             {
-                AddContext(source.Current);
+                records.Add(source.Current);
                 processed++;
 
-                if (contexts.Count == batchSize)
+                if (records.Count == batchSize)
                 {
                     checkpoint = await CommitAsync().ConfigureAwait(false);
                     source.Checkpoint = checkpoint;
@@ -124,14 +124,14 @@ sealed class ReactorRunner(
                 }
 
                 if (processed >= options.MaxEventsPerPass ||
-                    contexts.Count == 0 && options.ShouldYield?.Invoke() == true)
+                    records.Count == 0 && options.ShouldYield?.Invoke() == true)
                 {
                     budgetExhausted = true;
                     break;
                 }
             }
 
-            if (contexts.Count != 0)
+            if (records.Count != 0)
             {
                 checkpoint = await CommitAsync().ConfigureAwait(false);
                 options.RecordProgress?.Invoke();
@@ -174,8 +174,8 @@ sealed class ReactorRunner(
                 if (page.Scanned == 0)
                     return new ProjectionPassResult(checkpoint, ContinueImmediately: false, processed);
 
-                foreach (var record in page.Events)
-                    AddContext(record);
+                if (page.Source is null || page.Scanned < 0 || page.Scanned > remaining || page.NextCursor == checkpoint.Cursor)
+                    throw new InvalidEventCursorException();
 
                 checkpoint = await CommitAsync(page).ConfigureAwait(false);
                 source.Checkpoint = checkpoint;
@@ -191,12 +191,12 @@ sealed class ReactorRunner(
         {
             var position = await sourceCheckpoints!.ReadCheckpointSourceAsync(identity, checkpoint, ct).ConfigureAwait(false);
 
-            if (position is not null && !await position.MatchesAsync(_reader, ct).ConfigureAwait(false))
+            if (position is null || !await position.MatchesAsync(_reader, ct).ConfigureAwait(false))
                 throw new InvalidOperationException("The reactor checkpoint's source record is missing or has changed.");
         }
 
-        void AddContext(DomainEventRecord record) =>
-            contexts.Add(ReactionExecutionContext.FromSystemSnapshot(record, actor, _clock, effectIdentity));
+        IReactorContext CreateContext(DomainEventRecord record) =>
+            ReactionExecutionContext.FromSystemSnapshot(record, actor, _clock, effectIdentity);
 
         ValueTask<bool> ReadNextAsync()
         {
@@ -207,15 +207,17 @@ sealed class ReactorRunner(
         async ValueTask<ProjectionCheckpoint> CommitAsync(FilteredProcessorPage? page = null)
         {
             var started = PortiaTelemetry.StartTimestamp();
-            var count = contexts.Count;
-            var first = count == 0 ? null : contexts[0].Source;
-            var last = count == 0 ? null : contexts[^1].Source;
+            var batch = page?.Events ?? records;
+            var count = batch.Count;
+            var first = count == 0 ? null : batch[0];
+            var last = count == 0 ? null : batch[^1];
             var next = new ProjectionCheckpoint(page?.NextCursor ?? last!.NextCursor);
+            var lastOccurrence = page?.Source?.OccurredOn ?? last!.Event.Metadata.OccurredOn;
             var outcome = "success";
             var stage = ProcessorFailureStage.Handling;
             var handled = 0;
             var progress = checkpoint;
-            using var span = trace?.StartBatch(contexts.ConvertAll(static context => context.Source), batchSize);
+            using var span = trace?.StartBatch(batch, batchSize, lastOccurrence);
 
             try
             {
@@ -223,29 +225,42 @@ sealed class ReactorRunner(
                 span?.Enter(ProcessorBatchTrace.Handler);
                 ct.ThrowIfCancellationRequested();
 
-                // A batch handler succeeds or fails as a whole. Other handlers run one event at a time, so a
-                // failure names its event and keeps the ones before it.
+                // Filtered gaps split handler calls, but the page remains one unit of progress.
+                if (reactor.IsBatch && count != 0)
+                {
+                    await ReactBatchAsync().ConfigureAwait(false);
+                    handled = count;
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                // Single-event handlers can keep the successful prefix of a failed batch.
                 while (handled < count)
                 {
-                    var unit = reactor.IsBatch ? contexts : [contexts[handled]];
-                    var result = await reactor.ReactAsync(unit, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    var record = batch[handled];
+
+                    if (page is null && !Handles(record))
+                    {
+                        DomainEventValidation.Validate(record.Event);
+                        handled++;
+                        continue;
+                    }
+
+                    var result = await reactor.ReactAsync([CreateContext(record)], ct).ConfigureAwait(false);
 
                     if (result.IsSuccess)
-                        handled += unit.Count;
+                        handled++;
 
-                    ct.ThrowIfCancellationRequested();
-
-                    if (!result.IsSuccess)
-                        throw new ProcessorFailureException(identity, checkpoint, stage, error: result.Error);
+                    CheckResult(result);
                 }
 
                 stage = ProcessorFailureStage.Committing;
                 options.ObserveStage?.Invoke("checkpoint_commit");
                 span?.Enter(ProcessorBatchTrace.Commit);
 
-                await SaveAsync(next, page?.Source, ct).ConfigureAwait(false);
+                await SaveAsync(next, last, page?.Source?.Position, ct).ConfigureAwait(false);
                 progress = next;
-                contexts.Clear();
+                records.Clear();
                 return next;
             }
             catch (Exception exception)
@@ -269,7 +284,7 @@ sealed class ReactorRunner(
                 }
 
                 if (stage == ProcessorFailureStage.Handling && !reactor.IsBatch && handled < count)
-                    first = last = contexts[handled].Source;
+                    first = last = batch[handled];
 
                 var known = exception as ProcessorFailureException;
                 var diagnostic = new ProcessorFailureException(identity, progress, stage, first, last,
@@ -290,10 +305,62 @@ sealed class ReactorRunner(
             finally
             {
                 // Only events behind the checkpoint count, because the lag measures the checkpoint.
-                var committed = outcome == "success" ? last : progress != checkpoint ? contexts[handled - 1].Source : null;
+                var committed = outcome == "success" ? lastOccurrence
+                    : progress != checkpoint ? batch[handled - 1].Event.Metadata.OccurredOn : (DateTimeOffset?)null;
                 span?.Settle(outcome);
                 PortiaTelemetry.ProcessorBatchFinished(started, reactor.Name, "reactor", outcome,
-                    committed is null ? 0 : handled, committed?.Event.Metadata.OccurredOn);
+                    committed is null ? 0 : handled, committed);
+            }
+
+            bool Handles(DomainEventRecord record)
+            {
+                var types = reactor.EventTypes;
+
+                for (var index = 0; index < types.Count; index++)
+                {
+                    if (types[index].IsInstanceOfType(record.Event))
+                        return true;
+                }
+
+                return types.Count == 0;
+            }
+
+            async ValueTask ReactBatchAsync()
+            {
+                var start = 0;
+
+                if (page?.GroupStarts is { } starts)
+                {
+                    foreach (var end in starts)
+                    {
+                        await ReactGroupAsync(start, end).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                        start = end;
+                    }
+                }
+
+                await ReactGroupAsync(start, count).ConfigureAwait(false);
+            }
+
+            async ValueTask ReactGroupAsync(int start, int end)
+            {
+                var contexts = new IReactorContext[end - start];
+
+                for (var index = start; index < end; index++)
+                    contexts[index - start] = CreateContext(batch[index]);
+
+                var result = await reactor.ReactAsync(contexts, ct).ConfigureAwait(false);
+
+                if (!result.IsSuccess)
+                    CheckResult(result);
+            }
+
+            void CheckResult(Result result)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (!result.IsSuccess)
+                    throw new ProcessorFailureException(identity, checkpoint, stage, error: result.Error);
             }
 
             // Returns why progress could not be saved. The handled events then replay, and the original
@@ -309,12 +376,12 @@ sealed class ReactorRunner(
                 using var timeout = stopping ? new CancellationTokenSource(StopSaveTimeout, _clock) : null;
                 using var limit = timeout is null ? null
                     : CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, options.OwnershipLost);
-                var completed = contexts[handled - 1].Source;
+                var completed = batch[handled - 1];
                 var saved = new ProjectionCheckpoint(completed.NextCursor);
 
                 try
                 {
-                    await SaveAsync(saved, page is null ? null : DomainEventPosition.FromRecord(completed), limit?.Token ?? ct)
+                    await SaveAsync(saved, completed, null, limit?.Token ?? ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception failure)
@@ -328,10 +395,15 @@ sealed class ReactorRunner(
                 return null;
             }
 
-            ValueTask SaveAsync(ProjectionCheckpoint reached, DomainEventPosition? position, CancellationToken token) =>
-                position is null
+            ValueTask SaveAsync(
+                ProjectionCheckpoint reached,
+                DomainEventRecord? record,
+                DomainEventPosition? position,
+                CancellationToken token
+            ) =>
+                sourceCheckpoints is null
                     ? conditional.SaveAsync(identity, checkpoint, reached, token)
-                    : sourceCheckpoints!.SaveAsync(identity, checkpoint, reached, position, token);
+                    : sourceCheckpoints.SaveAsync(identity, checkpoint, reached, position ?? DomainEventPosition.FromRecord(record!), token);
         }
     }
 }

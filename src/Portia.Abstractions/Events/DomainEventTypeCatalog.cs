@@ -11,6 +11,9 @@ public sealed class DomainEventTypeCatalog
     readonly Dictionary<Type, (string Name, int Version)> _discriminators = [];
     readonly Dictionary<(string Name, int Version), Type> _types = [];
 
+    // Registrations are append-only, so the count identifies the current set of discriminators.
+    internal int Count => _discriminators.Count;
+
     /// <summary>Registers the domain events declared by the calling compilation.</summary>
     /// <returns>This catalog, for chaining.</returns>
     /// <remarks>Portia's generator supplies the registration at each concrete call site.</remarks>
