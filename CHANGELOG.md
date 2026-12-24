@@ -35,6 +35,10 @@ alerts are as breaking to change as an API.
   events again. Projectors that a shard drops while it keeps running, such as those of a removed tenant,
   share ten seconds in the same way. If you lower `PartitionStopTimeout`, keep it well above twelve seconds:
   a save that is already running when the stop arrives can add two.
+- **Fitz stores report a conflict when another worker saves progress during a resume.** They used to report
+  that the checkpoint's source record was missing, and a projector's message advised a rebuild. The worker
+  retries as before. The status reason and the log's exception type are now `ProjectionConcurrencyException`
+  instead of `InvalidOperationException`.
 
 ## 0.26.4
 

@@ -28,6 +28,8 @@ sealed record FitzCheckpointReceipt(string Cursor, DomainEventPosition Source)
         return transaction.PutAsync(key, JsonSerializer.SerializeToUtf8Bytes(receipt, FitzJsonContext.Default.FitzCheckpointReceipt), ct);
     }
 
+    /// <summary>Reads the evidence saved with a checkpoint that was loaded earlier.</summary>
+    /// <exception cref="ProjectionConcurrencyException">The stored checkpoint is no longer that one.</exception>
     internal static async ValueTask<DomainEventPosition?> ReadAsync(
         IKvClient client,
         string route,
@@ -36,9 +38,18 @@ sealed record FitzCheckpointReceipt(string Cursor, DomainEventPosition Source)
         CancellationToken ct
     )
     {
-        var result = await FitzKvCheckpoints.GetAsync(client, route, Key(identity), ct).ConfigureAwait(false);
+        // Fitz answers one batch from one snapshot. Without the checkpoint in it, progress that another worker
+        // saved after the load would look like missing evidence.
+        var stored = await FitzKvCheckpoints.GetAsync(client, route, [FitzKvCheckpoints.Key(identity), Key(identity)], ct)
+            .ConfigureAwait(false);
 
-        if (result is not KvFound found)
+        if (FitzKvCheckpoints.Decode(stored[0]) != checkpoint)
+        {
+            throw new ProjectionConcurrencyException(
+                $"Checkpoint for '{identity.ComponentName}' changed after it was loaded; reload it before retrying.");
+        }
+
+        if (stored[1] is not KvFound found)
             return null;
 
         var receipt = JsonSerializer.Deserialize(found.Value.Span, FitzJsonContext.Default.FitzCheckpointReceipt)
