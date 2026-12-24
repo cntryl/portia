@@ -87,6 +87,7 @@ public sealed class FitzAppendConnectionTests
     {
         // Arrange
         var clock = new ManualTestClock();
+        var logger = new CapturingLogger();
         var attempts = 0;
         await using var appends = new FitzAppendConnection(() => new FitzClient(new ClientConfig(Endpoint)
         {
@@ -95,16 +96,17 @@ public sealed class FitzAppendConnectionTests
                 _ = Interlocked.Increment(ref attempts);
                 throw new IOException($"{settings.Url} refused the connection.");
             }
-        }), clock, null);
+        }), clock, logger);
 
         // Act
+        await WriteUntilRefusedAsync(appends, logger, 1);
         await WriteOftenAsync(appends);
         var first = Volatile.Read(ref attempts);
         clock.Advance(FitzAppendConnection.InitialRetryDelay / 4);
         await WriteOftenAsync(appends);
         var early = Volatile.Read(ref attempts);
         clock.Advance(FitzAppendConnection.InitialRetryDelay);
-        await WriteOftenAsync(appends);
+        await WriteUntilRefusedAsync(appends, logger, 2);
         var second = Volatile.Read(ref attempts);
 
         // Assert
@@ -118,6 +120,7 @@ public sealed class FitzAppendConnectionTests
     {
         // Arrange
         var clock = new ManualTestClock();
+        var logger = new CapturingLogger();
         var created = new List<FitzClient>();
         await using var appends = new FitzAppendConnection(() =>
         {
@@ -125,12 +128,12 @@ public sealed class FitzAppendConnectionTests
             created.Add(client);
             client.DisposeAsync().AsTask().GetAwaiter().GetResult();
             return client;
-        }, clock, null);
-        await WriteOftenAsync(appends);
+        }, clock, logger);
+        await WriteUntilRefusedAsync(appends, logger, 1);
         clock.Advance(FitzAppendConnection.MaximumRetryDelay);
 
         // Act
-        await WriteOftenAsync(appends);
+        await WriteUntilRefusedAsync(appends, logger, 2);
 
         // Assert
         Assert.Equal(2, created.Distinct().Count());
@@ -204,6 +207,19 @@ public sealed class FitzAppendConnectionTests
 
     static FitzEventStore Store(Connection reads, Connection appends) => new(reads, Serializer(), null,
         TimeProvider.System, () => appends);
+
+    // Asks as a series of writes does until that many attempts have failed, however long each one takes.
+    static async Task WriteUntilRefusedAsync(FitzAppendConnection appends, CapturingLogger logger, int attempts)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+
+        while (logger.Entries.Count < attempts)
+        {
+            appends.Open();
+            await Task.Delay(TimeSpan.FromMilliseconds(1), deadline.Token);
+        }
+    }
 
     // Asks repeatedly, as a series of writes does, and leaves time for any attempt that starts to finish.
     static async Task WriteOftenAsync(FitzAppendConnection appends)
