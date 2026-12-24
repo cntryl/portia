@@ -75,7 +75,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                                 continue;
                             }
 
-                            ct.ThrowIfCancellationRequested();
+                            if (ct.IsCancellationRequested)
+                                break;
+
                             _ = delayed.Remove(entry);
                             _ = entries.Remove(identity);
                             await EndAsync(entry).ConfigureAwait(false);
@@ -88,8 +90,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (!running.Result.IsCompleted)
                         continue;
 
-                    if (running.Revoked)
-                        ct.ThrowIfCancellationRequested();
+                    // The stop ends this one. A failure is still collected here, so that it is reported as it is.
+                    if (running.Revoked && ct.IsCancellationRequested && !running.Result.IsFaulted)
+                        continue;
 
                     _ = active.Remove(running.Entry);
 
@@ -110,6 +113,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                         }
                     }
                 }
+
+                ct.ThrowIfCancellationRequested();
 
                 // Offer at most one extra pass per shard while the worker-wide budget is full.
                 if (queued is { Admission.IsCompleted: false })

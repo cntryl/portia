@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using System.Threading.Tasks.Sources;
 
 namespace Cntryl.Portia;
 
@@ -244,6 +245,75 @@ public sealed class ShardDispatchTests
 
         // Assert: the save that was already running, then one full amount.
         Assert.Equal(TimeSpan.FromSeconds(2 + 10), clock.GetElapsedTime(stoppedAt));
+    }
+
+    /// <summary>
+    ///     A worker recognizes a fatal failure by its type, so a stop during a membership change must not wrap it.
+    /// </summary>
+    /// <param name="running">Whether the other removed projectors were still running a pass.</param>
+    /// <param name="removed">Whether the projector that failed was removed too.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ShouldReportTheFailureItselfGivenAStopDuringAChange(bool running, bool removed)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        var failure = new IOException("Fatal");
+        var fails = new WorkloadIdentity("fails");
+        WorkloadIdentity[] gone = [.. Enumerable.Range(0, 4).Select(index => new WorkloadIdentity($"gone-{index}"))];
+        WorkloadIdentity[] all = [.. gone, fails];
+        WorkloadIdentity[] kept = removed ? [] : [fails];
+        var membership = new WorkloadPartition(all, all.Contains);
+        using var started = new CountdownEvent(all.Length);
+        using var revoked = new CountdownEvent(gone.Length);
+
+        var pass = new PendingPass(started);
+        Action? wakeDriver = null;
+        var run = new ShardDispatch(new PassGate(all.Length), clock, interval).RunAsync(() => Volatile.Read(ref membership),
+            (identity, wake, ownership) =>
+            {
+                wakeDriver = wake;
+                return new ShardDispatch.Assignment((woken, token) => identity.Equals(fails) ? pass.Run() : FinishAsync(token), async saveTime =>
+                {
+                    if (lifetime.IsCancellationRequested)
+                        return;
+
+                    if (running)
+                        _ = await Task.Run(() => revoked.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+
+                    pass.Fail(failure);
+                    await lifetime.CancelAsync();
+                });
+            }, lifetime.Token);
+        Assert.True(await Task.Run(() => started.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition(kept, kept.Contains));
+        clock.Advance(interval);
+        wakeDriver!();
+        var error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(10), ct));
+
+        // Assert
+        Assert.Same(failure, error);
+
+        async ValueTask<ShardDispatch.Schedule> FinishAsync(CancellationToken token)
+        {
+            _ = started.Signal();
+
+            if (running)
+            {
+                _ = await Record.ExceptionAsync(() => Task.Delay(Timeout.InfiniteTimeSpan, token));
+                _ = revoked.Signal();
+            }
+
+            return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+        }
     }
 
     /// <summary>A save that fails has still used up its part of the time.</summary>
@@ -862,6 +932,27 @@ public sealed class ShardDispatchTests
                     ? new ShardDispatch.Schedule(TimeSpan.FromSeconds(5))
                     : new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
             }, static _ => ValueTask.CompletedTask);
+        }
+    }
+
+    // Counts as started once the dispatcher waits for it. Failing it then completes the dispatcher's pass before
+    // Fail returns, so a test controls what the dispatcher finds next.
+    sealed class PendingPass(CountdownEvent started) : IValueTaskSource<ShardDispatch.Schedule>
+    {
+        ManualResetValueTaskSourceCore<ShardDispatch.Schedule> _core;
+
+        public ValueTask<ShardDispatch.Schedule> Run() => new(this, _core.Version);
+
+        public void Fail(Exception failure) => _core.SetException(failure);
+
+        public ShardDispatch.Schedule GetResult(short token) => _core.GetResult(token);
+
+        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
+
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+        {
+            _core.OnCompleted(continuation, state, token, flags);
+            _ = started.Signal();
         }
     }
 }
