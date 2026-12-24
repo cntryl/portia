@@ -74,23 +74,46 @@ the same effect IDs.
 
 ## RPC concurrency
 
-Each worker process runs up to 32 calls of one request type together. Every callable request type has
-its own limit, and more processes add more capacity. Change the limit for all of them with
+Each worker process runs up to 16 calls of one request type together. Every callable request type has
+its own limit, and more processes add more capacity. Change the limit for every request handler with
 `UseRpcConcurrency`, from 1 to 1,024:
 
 ```csharp
 builder.Services.AddPortia()
-    .AddFitz(configuration, fitz => fitz.AddRpcWorkers().UseRpcConcurrency(64));
+    .AddFitz(configuration, fitz => fitz.AddRpcWorkers().UseRpcConcurrency(8));
 ```
 
 Each call has its own service scope, so handlers can overlap in the same way as HTTP requests. Shared
 singletons must be safe to use from several calls. Calls to one request type can finish out of order.
 Use `UseRpcConcurrency(1)` if a handler must not overlap itself within a process. Other processes still
 serve the same request type, so protect a business rule with an aggregate, not with this limit.
+Processor status endpoints always serve one call at a time.
 
-If you set `AsyncHandlerOptions.MaxConcurrency` on the Fitz client, that total applies across every RPC
-worker on the connection. A handler that calls another RPC on the same connection can then wait for a
-slot that it holds itself. Leave that option unset, or keep it above the calls you expect to nest.
+### Handlers that send RPC calls
+
+A process can have 62 outgoing RPC calls open on its application connection. Fitz allows 64 requests in
+flight, and the client keeps two back for other work. Each call holds its place until the reply arrives.
+Queue reservations that are waiting for work use the same 62 places.
+
+If handlers fill every place while the handlers they call also need to send a call, none of them can
+finish and all of them time out. To prevent this, count the request types whose handlers send RPC calls
+and multiply by the limit. Keep the result below 62, and leave room for queue workers and for calls sent
+from elsewhere in the process. Count a handler that sends several calls at once that many times. The
+default leaves room for three such request types. Lower the limit if you have more, or serve them from
+separate processes.
+
+If you set `AsyncHandlerOptions.MaxConcurrency` on the Fitz client, all RPC workers on the connection
+share that total. One slow request type can then hold up the others, and a handler that calls another RPC
+on the same connection can wait for a place that it holds itself. Leave that option unset unless you need
+a total for the whole process.
+
+### Stopping a worker
+
+When a worker stops, Fitz ends its running calls at once, and callers get an error while the handlers may
+still finish. `SendWithOutcomeAsync` reports `OutcomeUnknown`, and `SendAsync` throws. This can affect
+every running call, up to the limit for each request type. Calls that have not started wait for another
+worker that serves the same type. Retry with the same request identity, and only when the work is safe
+to repeat.
 
 ## Queue publication options
 

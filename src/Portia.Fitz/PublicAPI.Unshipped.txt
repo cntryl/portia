@@ -14,6 +14,6 @@ static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.Port
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.FitzClient! client, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
-const Cntryl.Portia.FitzRpcRequestServer.DefaultMaxConcurrency = 32 -> int
-Cntryl.Portia.FitzRpcRequestServer.FitzRpcRequestServer(Cntryl.Fitz.IRpcClient! rpc, Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Cntryl.Portia.RequestTransportCatalog? catalog = null, int maxConcurrency = 32) -> void
+const Cntryl.Portia.FitzRpcRequestServer.DefaultMaxConcurrency = 16 -> int
+Cntryl.Portia.FitzRpcRequestServer.FitzRpcRequestServer(Cntryl.Fitz.IRpcClient! rpc, Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Cntryl.Portia.RequestTransportCatalog? catalog = null, int maxConcurrency = 16) -> void
 Cntryl.Portia.PortiaFitzBuilder.UseRpcConcurrency(int maxConcurrency) -> Cntryl.Portia.PortiaFitzBuilder!

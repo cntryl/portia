@@ -273,7 +273,7 @@ public sealed class PortiaFitzBuilder
             provider.GetService<IWorkloadPartitionCoordinator>() is FitzWorkloadCoordinator ? Fleet : null,
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
         _ = services.AddSingleton<IHostedService>(provider => new FitzProcessorStatusReader(
-            provider.GetRequiredService<FitzApplicationConnection>(), provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<FitzApplicationConnection>().Client.Rpc, provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<RequestTransportCatalog>(), () => ProcessorStatusNamespace,
             provider.GetService<ILogger<FitzProcessorStatusReader>>(),
             provider.GetService<TimeProvider>() ?? TimeProvider.System,

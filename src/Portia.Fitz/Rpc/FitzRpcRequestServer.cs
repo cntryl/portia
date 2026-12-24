@@ -23,7 +23,7 @@ public sealed class FitzRpcRequestServer(
     int maxConcurrency = FitzRpcRequestServer.DefaultMaxConcurrency) : IRequestRpcRegistrar
 {
     /// <summary>The calls of one request type a process runs together unless configured otherwise.</summary>
-    public const int DefaultMaxConcurrency = 32;
+    public const int DefaultMaxConcurrency = 16;
 
     // The range Fitz accepts for one registration.
     const int MaxConcurrencyLimit = 1024;
