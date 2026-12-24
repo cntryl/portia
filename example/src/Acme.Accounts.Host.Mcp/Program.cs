@@ -1,8 +1,8 @@
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Host;
-using Acme.Accounts.Support.Host.Authentication;
 using Acme.Accounts.Host.Persistence;
 using Acme.Accounts.Host.Telemetry;
+using Acme.Accounts.Support.Host.Authentication;
 using Cntryl.Portia;
 using Microsoft.AspNetCore.Builder;
 

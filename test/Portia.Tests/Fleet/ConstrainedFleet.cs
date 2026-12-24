@@ -14,7 +14,7 @@ sealed class ConstrainedFleet : IAsyncDisposable
     internal const int ReactorCount = 160;
     const int ProjectorCount = 80;
     const int ShardCount = 256;
-    const string WorkerImage = "mcr.microsoft.com/dotnet/aspnet:11.0";
+    const string WorkerImage = "mcr.microsoft.com/dotnet/aspnet:latest";
 
     static readonly FleetRunOptions Settings = new() { MembershipSelector = "lease://qualification/members/*" };
 

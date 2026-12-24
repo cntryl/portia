@@ -3,7 +3,7 @@
 These examples run `App/`, a small Portia application with Fitz event streams, Cassie projections,
 and two authorized HTTP routes. The project references the host harness and the opt-in
 `Cntryl.Portia.Testing.Fitz` and `Cntryl.Portia.Testing.Cassie` fixtures. Docker must be running
-and able to pull the pinned images. Run a scenario from the repository root.
+and able to pull the latest images. Run a scenario from the repository root.
 
 ```sh
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- graph

@@ -14,7 +14,7 @@ sealed class PostgresTestDatabase(IContainer container, string connectionString)
     {
         const int port = 5432;
         var password = Guid.NewGuid().ToString("N");
-        var container = new ContainerBuilder("postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73")
+        var container = new ContainerBuilder("postgres:latest")
             .WithEnvironment("POSTGRES_PASSWORD", password)
             .WithPortBinding(port, true)
             .WithCreateParameterModifier(parameters =>

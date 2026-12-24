@@ -11,7 +11,7 @@ namespace Cntryl.Portia;
 [Trait("Category", "FleetQualification")]
 public sealed class LargeApplicationFleetIntegrationTests
 {
-    const string WorkerImage = "mcr.microsoft.com/dotnet/aspnet:11.0";
+    const string WorkerImage = "mcr.microsoft.com/dotnet/aspnet:latest";
     const int History = 80;
     const int Arrivals = 5;
 
