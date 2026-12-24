@@ -41,7 +41,7 @@ static partial class Program
         static void Configure(WorkloadOptions options)
         {
             options.PollInterval = TimeSpan.FromMilliseconds(20);
-            options.Processing = new ProjectionRunOptions { MaxBatchSize = 2 };
+            options.Processing = new ProjectionRunOptions { MaxBatchSize = 2, CheckpointSkippedEvents = true };
         }
 
         if (expanded)

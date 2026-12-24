@@ -3,6 +3,178 @@ namespace Cntryl.Portia;
 /// <summary>A hosted pass reads its checkpoint once, even when hosting loaded it before the pass.</summary>
 public sealed class WorkloadPassCheckpointTests
 {
+    /// <summary>One unrelated append can wake many projectors without opening any write batches.</summary>
+    [Fact]
+    public async Task ShouldAvoidTransactionsGivenManyProjectorsWithNoMatchingEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueAudited("unrelated"), id, 1)], ct);
+        var targets = Enumerable.Range(0, 16).Select(_ => new RecordingProjectionTarget()).ToArray();
+
+        // Act
+        var results = new List<WorkloadPass.Result>();
+
+        for (var index = 0; index < targets.Length; index++)
+        {
+            await using var provider = CreateProvider(events, targets[index], $"projector-{index}");
+            results.Add(await Pass(provider).RunAsync(true, ct));
+        }
+
+        // Assert
+        Assert.All(results, result =>
+        {
+            Assert.Null(result.Failure);
+            Assert.Equal(WorkloadPass.Disposition.WaitForEvents, result.Next);
+            Assert.Null(result.ConfirmedCheckpoint);
+        });
+        Assert.Equal(0, targets.Sum(target => target.Contexts.Count));
+        Assert.Equal(0, targets.Sum(target => target.CommittedCursors.Count));
+    }
+
+    /// <summary>A replacement replays only the skipped range and commits the next effect once.</summary>
+    [Fact]
+    public async Task ShouldResumeFromDurableCheckpointGivenRestartDuringSkippedRange()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new ValueChanged(10), id, 1),
+            DomainEventSeed.Attach(new ValueAudited("first skip"), id, 2),
+            DomainEventSeed.Attach(new ValueAudited("second skip"), id, 3),
+            DomainEventSeed.Attach(new ValueAudited("third skip"), id, 4),
+            DomainEventSeed.Attach(new ValueIncremented(5), id, 5)
+        ], ct);
+        var owner = Pass(provider);
+        var initial = await owner.RunAsync(true, ct);
+        var skipped = await owner.RunAsync(true, ct);
+        var replacement = Pass(provider);
+
+        // Act
+        var replay = await replacement.RunAsync(true, ct);
+        var completed = await replacement.RunAsync(true, ct);
+
+        // Assert
+        Assert.Null(initial.Failure);
+        Assert.Null(skipped.Failure);
+        Assert.Null(replay.Failure);
+        Assert.Null(completed.Failure);
+        Assert.Equal(WorkloadPass.Disposition.Continue, skipped.Next);
+        Assert.Equal(WorkloadPass.Disposition.Continue, replay.Next);
+        Assert.Null(skipped.ConfirmedCheckpoint);
+        Assert.Null(replay.ConfirmedCheckpoint);
+        var first = await events.CursorAfterAsync(TestProjector.Source, 1);
+        var last = await events.CursorAfterAsync(TestProjector.Source, 5);
+        Assert.Equal([first, last], target.CommittedCursors);
+        Assert.Equal(new ProjectionCheckpoint(first), target.Contexts[1].Checkpoint);
+        Assert.Equal(15, target.Projection.Value);
+        Assert.Equal(2, target.Projection.HandlerCount);
+    }
+
+    /// <summary>Cooperative handoff saves verified skips. Loss of ownership leaves them for replay.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldSaveOnlyWhileOwnedGivenHandoffAfterSkippedEvents(bool lost)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target, processing: new ProjectionRunOptions { MaxEventsPerPass = 1 });
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [
+            DomainEventSeed.Attach(new ValueAudited("skip"), id, 1),
+            DomainEventSeed.Attach(new ValueChanged(10), id, 2)
+        ], ct);
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var runtime = new WorkerRuntime(provider.GetRequiredService<IServiceScopeFactory>(),
+            new WorkerAdmission(4, TimeProvider.System), TimeProvider.System, null, null, null, null);
+        using var stopping = new CancellationTokenSource();
+        using var ownership = new CancellationTokenSource();
+        var owner = new OwnedWorkload(runtime, null, registration, new WorkloadIdentity(registration.Name),
+            new WorkloadOwnership(stopping.Token, ownership.Token));
+        var first = await owner.StepAsync(true, ct);
+        await stopping.CancelAsync();
+
+        if (lost)
+            await ownership.CancelAsync();
+
+        // Act
+        await owner.EndAsync(null);
+
+        // Assert
+        Assert.Equal(WorkloadPassTransition.Action.Continue, first.Next);
+        Assert.Equal(0, target.Projection.HandlerCount);
+        var expected = lost ? EventCursor.Start : await events.CursorAfterAsync(TestProjector.Source, 1);
+        Assert.Equal(expected, (await target.LoadCheckpointAsync(registration.ProjectionIdentity!, ct)).Cursor);
+        Assert.Equal(lost ? 0 : 1, target.CommittedCursors.Count);
+    }
+
+    /// <summary>Empty batches across passes are bounded even when no matching event ever arrives.</summary>
+    [Fact]
+    public async Task ShouldCommitOnceGivenSkippedRecordLimitAcrossPasses()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target, processing: new ProjectionRunOptions
+        {
+            MaxBatchSize = 512,
+            MaxEventsPerPass = 2_048
+        });
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [.. Enumerable.Range(1, 4_096)
+            .Select(i => DomainEventSeed.Attach(new ValueAudited("skip"), id, (ulong)i))], ct);
+        var owner = Pass(provider);
+
+        // Act
+        var first = await owner.RunAsync(true, ct);
+        var second = await owner.RunAsync(true, ct);
+
+        // Assert
+        Assert.Null(first.Failure);
+        Assert.Null(second.Failure);
+        Assert.Null(first.ConfirmedCheckpoint);
+        var tail = await events.GetTailCursorAsync(TestProjector.Source, ct);
+        Assert.Equal(new ProjectionCheckpoint(tail), second.ConfirmedCheckpoint);
+        Assert.Equal(tail, Assert.Single(target.CommittedCursors));
+        Assert.Equal(0, target.Projection.HandlerCount);
+    }
+
+    static ServiceProvider CreateProvider(
+        InMemoryEventStore events,
+        RecordingProjectionTarget target,
+        string name = TestProjector.Name,
+        ProjectionRunOptions? processing = null
+    )
+    {
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddScoped<ITestProjectionRepository>(_ => target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>(name, TestProjector.Source,
+            options => options.Processing = processing ?? new ProjectionRunOptions { MaxBatchSize = 1, MaxEventsPerPass = 2 });
+        return services.BuildServiceProvider();
+    }
+
+    static WorkloadPass Pass(ServiceProvider provider)
+    {
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        return new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), new WorkerAdmission(4, TimeProvider.System),
+            registration, new WorkloadIdentity(registration.Name), null, null, null);
+    }
+
     /// <summary>A projector pass given the checkpoint hosting already loaded does not load it again.</summary>
     [Fact]
     public async Task ShouldLoadProjectorCheckpointOnceGivenCheckpointSuppliedToPass()

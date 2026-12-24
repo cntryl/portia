@@ -142,12 +142,20 @@ batch share one commit. Unhandled events still advance progress.
 
 Set `options.Processing.MaxBatchSize` through a new `ProjectionRunOptions` instance to
 bound a batch (default 512). This counts source events, not database write actions.
-A short final batch commits at exhaustion. Set the batch size to one for per-event visibility.
+A short final batch with matching events commits at exhaustion. Set the batch size to one for per-event visibility.
 Failure rolls back the open batch. Earlier commits remain visible during retry. Each event type
 selects one handler mode (`PORTIA028`).
 [Performance and scaling](performance-and-scaling.md) measures both paths at 512 events and
 explains the semantic tradeoff; select batching for throughput only when one batch is the intended
 atomic boundary.
+
+Hosted projectors can scan past unrelated events without writing a checkpoint. A reader that
+compares a captured checkpoint with the physical tail can report `Behind` during that interval.
+For a projection that needs durable progress after every pass, set
+`options.Processing = new ProjectionRunOptions { CheckpointSkippedEvents = true }` at registration.
+The [Accounts balance projection](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs)
+uses this setting for caught-up reads. It costs one additional transaction for a trailing range of
+skips in a pass. Manual drains also save their final position.
 
 ## Results and failure recovery
 
@@ -155,7 +163,8 @@ If a source can reuse offsets after a destructive operation, a projection store 
 `IProjectionSourceStore`. Portia stages the final source record's identity with the model and
 checkpoint in each batch. Before resuming a pass it checks that record once, before opening a
 write batch. Missing or changed evidence prevents the pass from advancing. The check covers the
-resume record. A query that depends on a particular resource can verify its own source evidence,
+resume record. When an owner resumes a skipped range, it also checks the last skipped record
+and uses the durable checkpoint as the expected position of the next write. A query that depends on a particular resource can verify its own source evidence,
 as the Accounts balance query does.
 
 Return `Result.Success` only after the handler's work succeeds. Return a failed `Result` with

@@ -70,6 +70,46 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(7L, await command.ExecuteScalarAsync(ct));
     }
 
+    /// <summary>Activation needs the captured tail even when every record is unrelated. Later skips can stay with the worker.</summary>
+    [Fact]
+    public async Task ShouldCheckpointOnlyForActivationGivenVersionedProjectionWithUnrelatedEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited")));
+        var stream = new EventStreamAddress("versioned-" + Uuid.CreateVersion4(), "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1);
+        var account = Uuid.CreateVersion4();
+        var initial = DomainEventSeed.Attach(new ValueAudited("initial"), account, 1);
+        await events.AppendAsync(stream, 0, [initial], ct);
+        var tail = await events.GetTailCursorAsync(pattern, ct);
+        await using var repository = new VersionedAccountRepository(database, identity);
+        var projector = ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(repository),
+            repository, identity);
+        var runner = new ProjectorRunner(events);
+        var options = new ProjectionRunOptions { Scan = new ProjectionScan(), VersionOwner = new ProjectionVersionOwner() };
+
+        // Act
+        var activated = await runner.RunPassAsync(projector, ProjectionCheckpoint.Start, options, ct);
+        var balance = await repository.ReadAsync(ct);
+        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueAudited("later"), account, 2)], ct);
+        var skipped = await runner.RunPassAsync(projector, activated.Checkpoint, options, ct);
+
+        // Assert
+        Assert.Equal(new ProjectionCheckpoint(tail), activated.Checkpoint);
+        Assert.Equal(0L, balance.Value);
+        Assert.Equal(1, skipped.EventsProcessed);
+        Assert.Equal(activated.Checkpoint, skipped.Checkpoint);
+        Assert.Equal(activated.Checkpoint, await repository.LoadCheckpointAsync(identity, ct));
+        var proof = await ((IProjectionSourceStore)repository)
+            .ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, activated.Checkpoint), ct);
+        Assert.Equal(new DomainEventPosition(stream, 0, initial.Metadata.EventId), proof);
+    }
+
     /// <summary>A new schema replaces the same table and serves reads only after replay reaches the captured source end.</summary>
     [Fact]
     public async Task ShouldActivateOnlyAfterReplayGivenNewProjectionVersion()

@@ -10,6 +10,7 @@ sealed class OwnedWorkload
     readonly ProcessorRuntimeStatus? _observation;
     readonly CancellationTokenSource? _statusLifetime;
     readonly ValueTask<IAsyncDisposable> _statusTask;
+    readonly WorkloadPass _pass;
     readonly WorkloadPassTransition _transition;
     bool _ready;
 
@@ -31,10 +32,10 @@ sealed class OwnedWorkload
         PortiaTelemetry.RecordWorkload(registration.Name, _telemetryScope, true, worker.Logger);
         Notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, worker.Clock, worker.Logger, ct);
         _statusLifetime = worker.StatusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pass = new WorkloadPass(worker.Scopes, worker.Passes, registration, identity, Notifications, _observation,
+        _pass = new WorkloadPass(worker.Scopes, worker.Passes, registration, identity, Notifications, _observation,
             worker.Logger, ownership.Lost);
-        _transition = new WorkloadPassTransition(pass, registration, identity, worker.Clock, _observation, worker.Logger);
-        pass.ConfigureObservation();
+        _transition = new WorkloadPassTransition(_pass, registration, identity, worker.Clock, _observation, worker.Logger);
+        _pass.ConfigureObservation();
 
         if (_statusLifetime is not null)
         {
@@ -87,6 +88,9 @@ sealed class OwnedWorkload
 
                 await ProcessorStatusEndpoint.DisposeAsync(_statusTask, _worker.Logger, _statusLifetime.Token).ConfigureAwait(false);
             }
+
+            if (failure is null)
+                await _pass.FlushSkippedAsync().ConfigureAwait(false);
         }
         catch (Exception exception) when (failure is not null)
         {
