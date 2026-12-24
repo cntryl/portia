@@ -126,6 +126,59 @@ public sealed class ShardDispatchTests
         Assert.Equal(["fails", "fails-too"], reported.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>
+    ///     A subscription reports each commit once. One that arrives after the pass read its source must start
+    ///     another pass, because nothing else will until the backstop.
+    /// </summary>
+    [Fact]
+    public async Task ShouldRunAgainGivenACommitDuringThePass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var identity = new WorkloadIdentity("reactor");
+        var membership = new WorkloadPartition([identity], identity.Equals);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var again = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? commit = null;
+        var passes = 0;
+        var run = new ShardDispatch(new PassGate(1), TimeProvider.System, TimeSpan.FromMinutes(1)).RunAsync(
+            () => membership, (_, wake, _) =>
+            {
+                commit = wake;
+                return new ShardDispatch.Assignment(async (woken, passToken) =>
+                {
+                    passToken.ThrowIfCancellationRequested();
+
+                    if (Interlocked.Increment(ref passes) == 1)
+                    {
+                        _ = reading.TrySetResult();
+                        await finish.Task;
+                    }
+                    else
+                    {
+                        _ = again.TrySetResult(woken);
+                    }
+
+                    return new ShardDispatch.Schedule(TimeSpan.FromMinutes(1), WakeOnCommit: true);
+                }, static () => ValueTask.CompletedTask);
+            }, lifetime.Token);
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        commit!();
+        _ = finish.TrySetResult();
+        var error = await Record.ExceptionAsync(() => again.Task.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.Null(error);
+        Assert.True(await again.Task);
+        Assert.Equal(2, passes);
+    }
+
     /// <summary>A reappearing key has to wait for the revoked assignment to finish cleanup.</summary>
     [Fact]
     public async Task ShouldWaitForCleanupGivenTenantRejoiningItsShard()
