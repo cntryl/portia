@@ -195,8 +195,8 @@ that product:
   checkpoint and scans the source. A later matching batch includes the skipped progress in its commit.
   The worker also saves progress at the first batch boundary after 4,096 consecutive skips, on a
   cooperative handoff, or when a new version needs the checkpoint for activation. The handoff
-  allows two seconds for admission and the write together. The projectors of a stopping shard save
-  at the same time, so those limits do not add up. A timeout, crash, or lost lease can
+  allows two seconds for admission and the write together. The projectors of a shard save one at a
+  time and share ten seconds when it stops. A timeout, crash, or lost lease can
   leave uncommitted skips for the next worker to replay. [Transaction count and restart tests](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs)
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A

@@ -46,7 +46,7 @@ public static class WorkloadCoordinatorConformance
             {
                 await TrackAsync(identity, token).ConfigureAwait(false);
                 return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
-            }, static () => ValueTask.CompletedTask), ownership.Stopping), ct);
+            }, static _ => ValueTask.CompletedTask), ownership.Stopping), ct);
 
         Task TrackAsync(WorkloadIdentity identity, CancellationToken token)
         {

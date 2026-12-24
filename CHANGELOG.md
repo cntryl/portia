@@ -28,10 +28,11 @@ alerts are as breaking to change as an API.
   a commit that it had just handled, and that pass found nothing. For 16 reactors and events that none of
   them handles, broker requests fell from 14 to 10 for each reactor and event, and broker CPU by about a
   quarter. A chart that counts passes or checkpoint reads will drop.
-- **A stopping shard no longer adds up its projectors' save limits.** Each projector can wait up to two
-  seconds to save its place past unrelated events. They waited one after another, so a shard with many
-  projectors on a busy worker could exceed `PartitionStopTimeout`, which stops the whole worker. They now
-  save at the same time.
+- **The projectors of a stopping shard share ten seconds for their last saves.** Each one can wait up to two
+  seconds to save its place past unrelated events. They wait one after another, so a shard with many
+  projectors on a busy worker could exceed `PartitionStopTimeout`, which stops the whole worker. When the
+  ten seconds are used up, the remaining projectors stop without saving, and the next owner reads those
+  events again. If you lower `PartitionStopTimeout`, keep it well above ten seconds.
 
 ## 0.26.4
 

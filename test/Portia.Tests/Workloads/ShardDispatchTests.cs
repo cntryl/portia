@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace Cntryl.Portia;
 
 /// <summary>Checks scheduling within one held shard.</summary>
@@ -54,7 +56,7 @@ public sealed class ShardDispatchTests
                 }
 
                 return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
-            }, static () => ValueTask.CompletedTask), ct), CancellationToken.None);
+            }, static _ => ValueTask.CompletedTask), ct), CancellationToken.None);
 
         try
         {
@@ -73,57 +75,110 @@ public sealed class ShardDispatchTests
         Assert.True(revoked.Task.IsCompletedSuccessfully);
     }
 
-    /// <summary>One failed end neither hides another nor lets the shard finish before the slowest is done.</summary>
+    /// <summary>
+    ///     Each projector can wait for a last save when it ends. They share one amount of time, because limits
+    ///     that add up can outlast the time a shard has to stop, and that ends the whole worker.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldWaitForEveryEndGivenFailuresWhileStopping(bool removed)
+    public async Task ShouldShareTheSaveTimeGivenManySlowEnds(bool removed)
     {
         // Arrange
+        const int Workloads = 8;
         var ct = TestContext.Current.CancellationToken;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var idle = new CountdownEvent(3);
-        using var ending = new CountdownEvent(3);
-        var finished = false;
-        WorkloadIdentity[] identities = [new("fails"), new("slow"), new("fails-too")];
-        var membership = new WorkloadPartition(identities, identities.Contains);
-        var run = new ShardDispatch(new PassGate(3), TimeProvider.System, TimeSpan.FromMilliseconds(10)).RunAsync(
-            () => Volatile.Read(ref membership), (identity, _, _) => new ShardDispatch.Assignment((_, _) =>
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        var identities = Enumerable.Range(0, Workloads).Select(index => new WorkloadIdentity($"projector-{index}")).ToHashSet();
+        var membership = new WorkloadPartition([.. identities], identities.Contains);
+        using var idle = new CountdownEvent(Workloads);
+        using var ended = new CountdownEvent(Workloads);
+        var offered = new List<double>();
+        Action? wakeDriver = null;
+        var run = new ShardDispatch(new PassGate(Workloads), clock, interval).RunAsync(() => Volatile.Read(ref membership),
+            (_, wake, _) =>
             {
-                _ = idle.Signal();
-                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
-            }, async () =>
-            {
-                _ = ending.Signal();
-
-                if (identity.Name != "slow")
-                    throw new IOException(identity.Name);
-
-                await release.Task;
-                finished = true;
-            }), lifetime.Token);
+                wakeDriver = wake;
+                return new ShardDispatch.Assignment((_, _) =>
+                {
+                    _ = idle.Signal();
+                    return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+                }, saveTime =>
+                {
+                    offered.Add(saveTime.TotalSeconds);
+                    clock.Advance(TimeSpan.FromSeconds(Math.Min(2, saveTime.TotalSeconds)));
+                    _ = ended.Signal();
+                    return ValueTask.CompletedTask;
+                });
+            }, lifetime.Token);
         Assert.True(await Task.Run(() => idle.Wait(TimeSpan.FromSeconds(5), ct), ct));
 
         // Act
         if (removed)
+        {
             Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
-        else
-            await lifetime.CancelAsync();
+            clock.Advance(interval);
+            wakeDriver!();
+            Assert.True(await Task.Run(() => ended.Wait(TimeSpan.FromSeconds(5), ct), ct));
+        }
 
-        var together = await Task.Run(() => ending.Wait(TimeSpan.FromSeconds(5), ct), ct);
-        var early = run.IsCompleted;
-        _ = release.TrySetResult();
-        var error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         // Assert
-        Assert.True(together);
-        Assert.False(early);
-        Assert.True(finished);
-        var reported = error is AggregateException both
-            ? both.InnerExceptions.Select(static failure => failure.Message)
-            : [$"{error?.Message}", $"{(error?.Data["Portia.CleanupException"] as Exception)?.Message}"];
-        Assert.Equal(["fails", "fails-too"], reported.Order(StringComparer.Ordinal));
+        Assert.Equal([10, 8, 6, 4, 2, 0, 0, 0], offered);
+    }
+
+    /// <summary>Time that one membership change used up is available again for the next one, and for the stop.</summary>
+    [Fact]
+    public async Task ShouldRestoreTheSaveTimeGivenALaterChange()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        WorkloadIdentity[] identities = [new("first"), new("second"), new("third")];
+        var membership = Partition(identities);
+        using var idle = new CountdownEvent(identities.Length);
+        var offered = Channel.CreateUnbounded<double>();
+        var seen = new List<double>();
+        Action? wakeDriver = null;
+        var run = new ShardDispatch(new PassGate(identities.Length), clock, interval).RunAsync(
+            () => Volatile.Read(ref membership), (_, wake, _) =>
+            {
+                wakeDriver = wake;
+                return new ShardDispatch.Assignment((_, _) =>
+                {
+                    _ = idle.Signal();
+                    return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+                }, saveTime =>
+                {
+                    clock.Advance(saveTime);
+                    _ = offered.Writer.TryWrite(saveTime.TotalSeconds);
+                    return ValueTask.CompletedTask;
+                });
+            }, lifetime.Token);
+        Assert.True(await Task.Run(() => idle.Wait(TimeSpan.FromSeconds(5), ct), ct));
+
+        // Act
+        for (var gone = 1; gone < identities.Length; gone++)
+        {
+            Volatile.Write(ref membership, Partition(identities[gone..]));
+            clock.Advance(interval);
+            wakeDriver!();
+            seen.Add(await offered.Reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        seen.Add(await offered.Reader.ReadAsync(ct));
+
+        // Assert
+        Assert.Equal([10, 10, 10], seen);
+
+        static WorkloadPartition Partition(params WorkloadIdentity[] keys) => new(keys, keys.Contains);
     }
 
     /// <summary>
@@ -162,7 +217,7 @@ public sealed class ShardDispatchTests
                     }
 
                     return new ShardDispatch.Schedule(TimeSpan.FromMinutes(1), WakeOnCommit: true);
-                }, static () => ValueTask.CompletedTask);
+                }, static _ => ValueTask.CompletedTask);
             }, lifetime.Token);
         await reading.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
@@ -262,7 +317,7 @@ public sealed class ShardDispatchTests
                 }
 
                 return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
-            }, () =>
+            }, saveTime =>
             {
                 _ = Interlocked.Increment(ref cleaned);
                 return ValueTask.CompletedTask;
@@ -347,7 +402,7 @@ public sealed class ShardDispatchTests
                 }
 
                 return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
-            }, static () => ValueTask.CompletedTask);
+            }, static _ => ValueTask.CompletedTask);
     }
 
     /// <summary>A notification dropped from the bounded inbox still reaches a durable pass.</summary>
@@ -408,7 +463,7 @@ public sealed class ShardDispatchTests
                     _ = coldScanned.TrySetResult(hotPasses);
 
                 return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan, WakeOnCommit: true));
-            }, static () => ValueTask.CompletedTask);
+            }, static _ => ValueTask.CompletedTask);
         }
     }
 
@@ -430,7 +485,7 @@ public sealed class ShardDispatchTests
         {
             _ = identity == added ? addedRan.TrySetResult() : passes.Release() >= 0;
             return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromSeconds(1)));
-        }, static () => ValueTask.CompletedTask), ct);
+        }, static _ => ValueTask.CompletedTask), ct);
         await passes.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         // Act
@@ -513,7 +568,7 @@ public sealed class ShardDispatchTests
                 }
 
                 return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
-            }, () =>
+            }, saveTime =>
             {
                 if (identity == tenant)
                     disposed = revoked.Task.IsCompletedSuccessfully;
@@ -596,7 +651,7 @@ public sealed class ShardDispatchTests
                 {
                     _ = Interlocked.Increment(ref peerRuns);
                     return ValueTask.FromResult(new ShardDispatch.Schedule(TimeSpan.FromMinutes(1), WakeOnCommit: true));
-                }, static () => ValueTask.CompletedTask);
+                }, static _ => ValueTask.CompletedTask);
             }
 
             _ = Interlocked.Increment(ref assignments);
@@ -604,7 +659,7 @@ public sealed class ShardDispatchTests
             {
                 _ = Interlocked.Increment(ref suspendedRuns);
                 return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
-            }, () =>
+            }, saveTime =>
             {
                 _ = Interlocked.Increment(ref ended);
                 return ValueTask.CompletedTask;
@@ -664,7 +719,7 @@ public sealed class ShardDispatchTests
                 return ValueTask.FromResult(attempts.Count == 1
                     ? new ShardDispatch.Schedule(TimeSpan.FromSeconds(5))
                     : new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
-            }, static () => ValueTask.CompletedTask);
+            }, static _ => ValueTask.CompletedTask);
         }
     }
 }

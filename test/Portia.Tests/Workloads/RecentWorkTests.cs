@@ -234,7 +234,7 @@ public sealed class RecentWorkTests
                     await pass(Interlocked.Increment(ref _passes), identity);
 
                 return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan, WakeOnCommit: true);
-            }, static () => ValueTask.CompletedTask);
+            }, static _ => ValueTask.CompletedTask);
         }
 
         public async ValueTask DisposeAsync()

@@ -195,8 +195,12 @@ public sealed class WorkloadPassCheckpointTests
     }
 
     /// <summary>A stopped worker must release its admission request even if memory pressure never clears.</summary>
-    [Fact]
-    public async Task ShouldBoundHandoffGivenPausedAdmissionAndNoOwnershipLossToken()
+    /// <param name="left">The save time left for the shard, in seconds.</param>
+    /// <param name="limit">The time this projector may use, in seconds.</param>
+    [Theory]
+    [InlineData(10, 2)]
+    [InlineData(1, 1)]
+    public async Task ShouldBoundHandoffGivenPausedAdmissionAndNoOwnershipLossToken(int left, int limit)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -218,8 +222,8 @@ public sealed class WorkloadPassCheckpointTests
         await stopping.CancelAsync();
 
         // Act
-        var end = owner.EndAsync(null).AsTask();
-        clock.Advance(TimeSpan.FromSeconds(2));
+        var end = owner.EndAsync(null, TimeSpan.FromSeconds(left)).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(limit));
         var completed = await Task.WhenAny(end, Task.Delay(TimeSpan.FromSeconds(1), ct));
         gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256, 512, false, false));
         await end.WaitAsync(TimeSpan.FromSeconds(2), ct);
@@ -231,82 +235,27 @@ public sealed class WorkloadPassCheckpointTests
         Assert.Empty(target.CommittedCursors);
     }
 
-    /// <summary>
-    ///     Every projector that saves its skips at handoff shares one time limit. One limit each would add up
-    ///     past the time a shard may take to stop, and that ends the whole worker.
-    /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldStopShardWithinOneLimitGivenManyProjectorsWaitingToSave(bool removed)
+    /// <summary>A stopping shard that has used up its save time leaves the remaining skips for replay.</summary>
+    [Fact]
+    public async Task ShouldEndWithoutSavingGivenNoSaveTimeLeft()
     {
         // Arrange
-        const int Projectors = 8;
         var ct = TestContext.Current.CancellationToken;
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var events = new InMemoryEventStore();
-        await using var provider = CreateProvider(events, new RecordingProjectionTarget());
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
         var id = Uuid.CreateVersion4();
         await events.AppendAsync(new EventStreamAddress("test", "projectors", id.ToString()), 0,
             [DomainEventSeed.Attach(new ValueAudited("skip"), id, 1)], ct);
-        var registration = provider.GetRequiredService<WorkloadRegistration>();
-        var clock = new ManualTestClock();
-        var gate = new WorkerAdmission(Projectors, clock);
-        var runtime = new WorkerRuntime(provider.GetRequiredService<IServiceScopeFactory>(), gate, clock, null, null, null, null);
-        var identities = Enumerable.Range(0, Projectors).Select(index => new WorkloadIdentity($"projector-{index}")).ToHashSet();
-        var membership = new WorkloadPartition([.. identities], identities.Contains);
-        using var idle = new CountdownEvent(Projectors);
-        using var ended = new CountdownEvent(Projectors);
-        var interval = TimeSpan.FromMinutes(1);
-        var limit = TimeSpan.FromSeconds(2);
-        var run = new ShardDispatch(new PassGate(Projectors), clock, interval).RunAsync(() => Volatile.Read(ref membership),
-            (_, _, token) =>
-            {
-                var owner = new OwnedWorkload(runtime, null, registration, new WorkloadIdentity(registration.Name),
-                    new WorkloadOwnership(token));
-                return new ShardDispatch.Assignment(async (woken, passToken) =>
-                {
-                    _ = await owner.StepAsync(woken, passToken);
-                    _ = idle.Signal();
-                    return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
-                }, async () =>
-                {
-                    await owner.EndAsync(null);
-                    _ = ended.Signal();
-                });
-            }, lifetime.Token);
-        Assert.True(await Task.Run(() => idle.Wait(TimeSpan.FromSeconds(5), ct), ct));
-        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+        var owner = Pass(provider);
+        var skipped = await owner.RunAsync(true, ct);
 
         // Act
-        if (removed)
-        {
-            Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
-            clock.Advance(interval);
-        }
-        else
-        {
-            await lifetime.CancelAsync();
-        }
-
-        var limits = 0;
-        _ = await Record.ExceptionAsync(async () =>
-        {
-            while (limits < Projectors)
-            {
-                if (await clock.WaitForDelayAsync(ct).WaitAsync(TimeSpan.FromSeconds(1), ct) == limit)
-                    limits++;
-            }
-        });
-        clock.Advance(limit);
-        _ = await Task.Run(() => ended.Wait(TimeSpan.FromSeconds(2), ct), ct);
-        var waiting = ended.CurrentCount;
-        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256, 512, false, false));
-        await lifetime.CancelAsync();
-        await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await owner.FlushSkippedAsync(TimeProvider.System, TimeSpan.Zero);
 
         // Assert
-        Assert.Equal(0, waiting);
+        Assert.Null(skipped.Failure);
+        Assert.Empty(target.CommittedCursors);
     }
 
     static ServiceProvider CreateProvider(
