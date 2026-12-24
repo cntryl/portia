@@ -24,8 +24,7 @@ public sealed class FitzAppendConnectionTests
         var connection = provider.GetRequiredService<FitzApplicationConnection>();
 
         // Assert
-        Assert.NotSame(connection.Client, connection.Appends);
-        Assert.NotSame(connection.Coordination, connection.Appends);
+        Assert.NotNull(connection.Appends);
     }
 
     /// <summary>A fleet worker already has a coordination connection and must not open a third.</summary>
@@ -44,7 +43,7 @@ public sealed class FitzAppendConnectionTests
 
         // Assert
         Assert.NotSame(connection.Client, connection.Coordination);
-        Assert.Same(connection.Client, connection.Appends);
+        Assert.Null(connection.Appends);
     }
 
     /// <summary>Portia opens no connection of its own beside a borrowed client.</summary>
@@ -61,7 +60,7 @@ public sealed class FitzAppendConnectionTests
         var connection = provider.GetRequiredService<FitzApplicationConnection>();
 
         // Assert
-        Assert.Same(client, connection.Appends);
+        Assert.Null(connection.Appends);
     }
 
     /// <summary>An application that connects Fitz itself keeps the one connection it controls.</summary>
@@ -77,27 +76,91 @@ public sealed class FitzAppendConnectionTests
         var connection = provider.GetRequiredService<FitzApplicationConnection>();
 
         // Assert
-        Assert.Same(connection.Client, connection.Appends);
+        Assert.Null(connection.Appends);
     }
 
-    /// <summary>A failed append connection is a retryable provider fault, not an unknown commit.</summary>
+    /// <summary>
+    ///     Many processes can be refused by the same broker, so one process must not dial again with every write.
+    /// </summary>
     [Fact]
-    public async Task ShouldReportRetryableFailureGivenAppendConnectionUnavailable()
+    public async Task ShouldSpreadAttemptsGivenBrokerKeepsRefusing()
     {
         // Arrange
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IDomainEventSerializer>(Serializer());
-        _ = services.AddPortia().AddFitz(new ClientConfig(Endpoint) { Timeout = TimeSpan.FromMilliseconds(200) });
-        await using var provider = services.BuildServiceProvider();
-        var store = provider.GetRequiredService<IEventStore>();
+        var clock = new ManualTestClock();
+        var attempts = 0;
+        await using var appends = new FitzAppendConnection(() => new FitzClient(new ClientConfig(Endpoint)
+        {
+            TransportFactory = settings =>
+            {
+                _ = Interlocked.Increment(ref attempts);
+                throw new IOException($"{settings.Url} refused the connection.");
+            }
+        }), clock, null);
 
         // Act
-        var error = await Record.ExceptionAsync(() =>
-            store.AppendAsync(Stream, 0, [Event()], TestContext.Current.CancellationToken).AsTask());
+        await WriteOftenAsync(appends);
+        var first = Volatile.Read(ref attempts);
+        clock.Advance(FitzAppendConnection.InitialRetryDelay / 4);
+        await WriteOftenAsync(appends);
+        var early = Volatile.Read(ref attempts);
+        clock.Advance(FitzAppendConnection.InitialRetryDelay);
+        await WriteOftenAsync(appends);
+        var second = Volatile.Read(ref attempts);
 
         // Assert
-        _ = Assert.IsType<TimeoutException>(error);
-        Assert.NotNull(new FitzTransientExceptionClassifier().Classify(error));
+        Assert.Equal((1, 1, 2), (first, early, second));
+        Assert.Null(appends.Current);
+    }
+
+    /// <summary>A client that Fitz rejected never connects again, so a later attempt needs a new one.</summary>
+    [Fact]
+    public async Task ShouldReplaceTheClientGivenItWasClosedForGood()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var created = new List<FitzClient>();
+        await using var appends = new FitzAppendConnection(() =>
+        {
+            var client = new FitzClient(new ClientConfig(Endpoint));
+            created.Add(client);
+            client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            return client;
+        }, clock, null);
+        await WriteOftenAsync(appends);
+        clock.Advance(FitzAppendConnection.MaximumRetryDelay);
+
+        // Act
+        await WriteOftenAsync(appends);
+
+        // Assert
+        Assert.Equal(2, created.Distinct().Count());
+    }
+
+    /// <summary>Stopping the host must not wait for a broker that never answers.</summary>
+    [Fact]
+    public async Task ShouldStopPromptlyGivenAttemptStillRunning()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var dialing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var appends = new FitzAppendConnection(() => new FitzClient(new ClientConfig(Endpoint)
+        {
+            TokenProvider = async token =>
+            {
+                _ = dialing.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return "";
+            }
+        }), TimeProvider.System, null);
+        appends.Open();
+        await dialing.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => appends.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.Null(error);
+        Assert.Null(appends.Current);
     }
 
     /// <summary>Appends use their own connection and ordinary reads stay on the application's.</summary>
@@ -140,7 +203,17 @@ public sealed class FitzAppendConnectionTests
     }
 
     static FitzEventStore Store(Connection reads, Connection appends) => new(reads, Serializer(), null,
-        TimeProvider.System, _ => ValueTask.FromResult<IStreamClient>(appends));
+        TimeProvider.System, () => appends);
+
+    // Asks repeatedly, as a series of writes does, and leaves time for any attempt that starts to finish.
+    static async Task WriteOftenAsync(FitzAppendConnection appends)
+    {
+        for (var write = 0; write < 20; write++)
+        {
+            appends.Open();
+            await Task.Delay(TimeSpan.FromMilliseconds(5), TestContext.Current.CancellationToken);
+        }
+    }
 
     static JsonDomainEventSerializer Serializer() => TestJson.DomainSerializer(
         new DomainEventTypeCatalog().Register<ValueChanged>(1, "test.value.changed"));

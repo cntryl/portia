@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
@@ -180,7 +181,10 @@ public static class FitzPortiaBuilderExtensions
         var ownsCoordination = fitz.CoordinationClient is null && connects;
         return new FitzApplicationConnection(new FitzClient(settings, clock), true,
             ownsCoordination ? new FitzClient(settings, clock) : fitz.CoordinationClient, ownsCoordination, required,
-            connects && !required ? new FitzClient(settings, clock) : null);
+            connects && !required
+                ? new FitzAppendConnection(() => new FitzClient(settings, clock), clock,
+                    provider.GetService<ILogger<FitzAppendConnection>>())
+                : null);
     }
 
     sealed record FitzSetup(object Identity, PortiaFitzBuilder Builder);

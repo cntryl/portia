@@ -90,7 +90,7 @@ public sealed class PortiaFitzBuilder
             var client = connection.Client;
             var store = new FitzEventStore(client.Stream, provider.GetRequiredService<IDomainEventSerializer>(),
                 provider.GetService<ILogger<FitzEventStore>>(),
-                provider.GetService<TimeProvider>() ?? TimeProvider.System, connection.ConnectAppendsAsync);
+                provider.GetService<TimeProvider>() ?? TimeProvider.System, connection.StreamForAppend);
             // A reconnect wakes every subscription, since commits made while disconnected raise none.
             _ = store.WatchConnection(() => client.State);
             return store;

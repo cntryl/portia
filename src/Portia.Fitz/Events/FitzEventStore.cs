@@ -15,7 +15,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
-    readonly Func<CancellationToken, ValueTask<IStreamClient>> _appends;
+    readonly Func<IStreamClient> _appends;
     readonly TimeProvider _clock;
     readonly ILogger<FitzEventStore>? _logger;
     readonly IDomainEventSerializer _serializer;
@@ -74,14 +74,14 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         IDomainEventSerializer serializer,
         ILogger<FitzEventStore>? logger,
         TimeProvider timeProvider,
-        Func<CancellationToken, ValueTask<IStreamClient>>? appends
+        Func<IStreamClient>? appends
     )
     {
         ArgumentNullException.ThrowIfNull(streams);
         ArgumentNullException.ThrowIfNull(serializer);
 
         _streams = streams;
-        _appends = appends ?? (_ => ValueTask.FromResult(streams));
+        _appends = appends ?? (() => streams);
         _serializer = serializer;
         _logger = logger;
         _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -756,7 +756,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     : (_serializer.Serialize(domainEvent), null);
             }
 
-            var appends = await _appends(ct).ConfigureAwait(false);
+            var appends = _appends();
             IStreamSession session;
 
             try

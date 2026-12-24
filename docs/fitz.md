@@ -80,12 +80,16 @@ Fitz serves the requests of one connection in order, so a slow request holds up 
 | Process | First connection | Second connection |
 | --- | --- | --- |
 | Worker that coordinates a fleet | Everything else | Membership, shard leases, and owner probes |
-| Any other process, such as an API | Everything else | Event writes, opened by the first one |
+| Any other process, such as an API | Everything else | Event writes, once it is open |
 
 The second connection keeps lease renewals on time in a worker, and keeps queries from waiting behind
-event commits in an API. It does not make event writes faster. A process that never writes events does
-not open a connection for them. If that connection cannot be opened, the write fails with a retryable
-error and nothing is committed.
+event commits in an API. It does not make event writes faster.
+
+The first event write asks for that connection in the background and does not wait for it. Event writes use
+the first connection until the second one is open, and again whenever it is not. A broker that refuses the
+second connection, for example at its connection limit, therefore costs no writes: queries wait behind
+commits as they would with one connection. Portia logs a warning and tries again after a delay that grows
+to a minute.
 
 `AddFitz(client)` uses only the `FitzClient` you supply, plus one for coordination if you call
 `UseCoordinationClient`. An application that calls `RemoveRequiredDependency("fitz")` connects Fitz

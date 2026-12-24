@@ -19,18 +19,50 @@ public sealed class FitzAppendConnectionIntegrationTests(FitzBrokerFixture broke
         var store = provider.GetRequiredService<IEventStore>();
         var stream = Stream();
         _ = await store.ReadAsync(stream, 0, ct).ToListAsync(ct);
-        var afterRead = connection.Appends.State;
+        var afterRead = connection.Appends!.Current;
 
         // Act
         await store.AppendAsync(stream, 0, [Event(1)], ct);
-        var afterAppend = connection.Appends.State;
+        var opened = await OpenedAsync(connection, ct);
+        await store.AppendAsync(stream, 1, [Event(2)], ct);
         await provider.DisposeAsync();
-        var afterDisposal = connection.Appends.State;
 
         // Assert
-        Assert.Equal(ConnectionState.Disconnected, afterRead);
-        Assert.Equal(ConnectionState.Authenticated, afterAppend);
-        Assert.Equal(ConnectionState.Closed, afterDisposal);
+        Assert.Null(afterRead);
+        Assert.NotSame(connection.Client, opened);
+        Assert.Equal(ConnectionState.Closed, opened.State);
+    }
+
+    /// <summary>
+    ///     The separate connection only makes reads faster. A broker that refuses it, for example at its
+    ///     connection limit, must not cost the application its writes.
+    /// </summary>
+    [Fact]
+    public async Task ShouldWriteGivenBrokerRefusesASecondConnection()
+    {
+        // Arrange
+        using var deadline = Deadline();
+        var ct = deadline.Token;
+        var connections = 0;
+        await using var client = await broker.CreateClientAsync();
+        await using var provider = Build(new ClientConfig(client.Config.Url)
+        {
+            Timeout = TimeSpan.FromSeconds(3),
+            TransportFactory = settings => Interlocked.Increment(ref connections) == 1
+                ? TransportResolver.Resolve(settings with { TransportFactory = null })
+                : throw new IOException("The connection limit was reached.")
+        });
+        await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(ct);
+        var store = provider.GetRequiredService<IEventStore>();
+        var stream = Stream();
+
+        // Act
+        await store.AppendAsync(stream, 0, [Event(1)], ct);
+        await store.AppendAsync(stream, 1, [Event(2)], ct);
+        var stored = await store.ReadAsync(stream, 0, ct).CountAsync(ct);
+
+        // Assert
+        Assert.Equal(2, stored);
     }
 
     /// <summary>A read that starts after an append returns sees its events, although they use different connections.</summary>
@@ -46,6 +78,8 @@ public sealed class FitzAppendConnectionIntegrationTests(FitzBrokerFixture broke
         await using var provider = Build(client.Config);
         await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(ct);
         var store = provider.GetRequiredService<IEventStore>();
+        await store.AppendAsync(Stream(), 0, [Event(1)], ct);
+        _ = await OpenedAsync(provider.GetRequiredService<FitzApplicationConnection>(), ct);
 
         // Act
         var seen = await Task.WhenAll(Enumerable.Range(0, Writers).Select(async _ =>
@@ -64,6 +98,17 @@ public sealed class FitzAppendConnectionIntegrationTests(FitzBrokerFixture broke
 
         // Assert
         Assert.All(seen, static counts => Assert.Equal(Enumerable.Range(1, Appends), counts));
+    }
+
+    static async Task<FitzClient> OpenedAsync(FitzApplicationConnection connection, CancellationToken ct)
+    {
+        while (true)
+        {
+            if (connection.Appends!.Current is { } open)
+                return open;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10), ct);
+        }
     }
 
     static CancellationTokenSource Deadline()

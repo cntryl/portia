@@ -696,8 +696,8 @@ effects remain at-least-once.
 
 `AddFitz(...)` owns its long-lived clients: one for the application, and a second one for fleet
 coordination or event writes. [Connections](fitz.md#connections) Host startup awaits connection
-with a bounded timeout before listeners start. The connection for event writes opens with the first
-write. Worker scopes and RPC registrations are released on shutdown; host disposal releases the owned
+with a bounded timeout before listeners start. The connection for event writes opens in the background
+after the first write. Worker scopes and RPC registrations are released on shutdown; host disposal releases the owned
 connections.
 
 `AddFitz(existingClient, configure)` accepts an already connected client and

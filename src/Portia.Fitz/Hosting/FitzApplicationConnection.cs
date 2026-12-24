@@ -12,7 +12,7 @@ sealed class FitzApplicationConnection(
     FitzClient? coordination = null,
     bool ownsCoordination = false,
     bool requiresCoordination = false,
-    FitzClient? ownedAppends = null) : IAsyncDisposable, IFitzClientAccessor
+    FitzAppendConnection? appends = null) : IAsyncDisposable, IFitzClientAccessor
 {
     int _disposed;
 
@@ -22,7 +22,7 @@ sealed class FitzApplicationConnection(
 
     internal FitzClient Coordination { get; } = coordination ?? client;
 
-    internal FitzClient Appends { get; } = ownedAppends ?? client;
+    internal FitzAppendConnection? Appends { get; } = appends;
 
     internal StartupDependencyStatus Status =>
         Client.IsConnected && (!requiresCoordination || Coordination.IsConnected)
@@ -45,13 +45,17 @@ sealed class FitzApplicationConnection(
         return StartupDependencyStatus.Ready;
     }
 
-    // The first append opens the connection, so a process that never writes events does not hold one.
-    internal async ValueTask<IStreamClient> ConnectAppendsAsync(CancellationToken ct)
+    // The first append asks for the separate connection, so a process that never writes events does not hold
+    // one. While the main connection is down, the broker has enough reconnecting clients to serve.
+    internal IStreamClient StreamForAppend()
     {
-        if (ownedAppends is { IsConnected: false })
-            await ownedAppends.ConnectWhenReadyAsync(ct: ct).ConfigureAwait(false);
+        if (Appends?.Current is { } open)
+            return open.Stream;
 
-        return Appends.Stream;
+        if (Client.IsConnected)
+            Appends?.Open();
+
+        return Client.Stream;
     }
 
     static async ValueTask<StartupDependencyStatus> ConnectOnceAsync(FitzClient client, CancellationToken ct)
@@ -89,8 +93,8 @@ sealed class FitzApplicationConnection(
         {
             try
             {
-                if (ownedAppends is not null)
-                    await ownedAppends.DisposeAsync().ConfigureAwait(false);
+                if (Appends is not null)
+                    await Appends.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
