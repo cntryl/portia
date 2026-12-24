@@ -694,9 +694,11 @@ effects remain at-least-once.
 
 ## Lifetimes and overrides
 
-`AddFitz(...)` owns one long-lived client per host. Host startup awaits connection
-with a bounded timeout before listeners start. Worker scopes and RPC registrations
-are released on shutdown; host disposal releases the owned connection.
+`AddFitz(...)` owns its long-lived clients: one for the application, and a second one for fleet
+coordination or event writes. [Connections](fitz.md#connections) Host startup awaits connection
+with a bounded timeout before listeners start. The connection for event writes opens in the background
+after the first write. Worker scopes and RPC registrations are released on shutdown; host disposal releases the owned
+connections.
 
 `AddFitz(existingClient, configure)` accepts an already connected client and
 neither connects nor disposes it. This allows an application to own the connection

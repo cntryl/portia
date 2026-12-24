@@ -15,6 +15,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
+    readonly Func<IStreamClient> _appends;
     readonly TimeProvider _clock;
     readonly ILogger<FitzEventStore>? _logger;
     readonly IDomainEventSerializer _serializer;
@@ -63,12 +64,24 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         IDomainEventSerializer serializer,
         ILogger<FitzEventStore>? logger,
         TimeProvider timeProvider
+    ) : this(streams, serializer, logger, timeProvider, null)
+    {
+    }
+
+    // Appends can use a connection of their own. Everything else stays on the first one.
+    internal FitzEventStore(
+        IStreamClient streams,
+        IDomainEventSerializer serializer,
+        ILogger<FitzEventStore>? logger,
+        TimeProvider timeProvider,
+        Func<IStreamClient>? appends
     )
     {
         ArgumentNullException.ThrowIfNull(streams);
         ArgumentNullException.ThrowIfNull(serializer);
 
         _streams = streams;
+        _appends = appends ?? (() => streams);
         _serializer = serializer;
         _logger = logger;
         _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -743,11 +756,12 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     : (_serializer.Serialize(domainEvent), null);
             }
 
+            var appends = _appends();
             IStreamSession session;
 
             try
             {
-                session = await _streams.BeginAsync(route, ct: ct).ConfigureAwait(false);
+                session = await appends.BeginAsync(route, ct: ct).ConfigureAwait(false);
             }
             catch (StreamException ex) when (
                 ex.DomainCode == FitzErrorCodes.StreamSessionAlreadyActive)
@@ -809,7 +823,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 var conflict = writeFailure is StreamException { DomainCode: FitzErrorCodes.StreamConcurrencyConflict };
                 var confirmed = !ct.IsCancellationRequested && (conflict || commitRequested) &&
-                                await ConfirmsBatchAsync(route, streamMetadata, expectedStreamPosition, batch, ct)
+                                await ConfirmsBatchAsync(appends, route, streamMetadata, expectedStreamPosition, batch, ct)
                                     .ConfigureAwait(false);
 
                 if (!confirmed)
@@ -851,7 +865,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
     // Read the occupied offsets after releasing the append session. Only the complete encoded
     // batch at those offsets confirms a prior commit. A matching prefix cannot settle the save.
-    async ValueTask<bool> ConfirmsBatchAsync(
+    // Read on the append connection: on another one, the read could overtake a commit still in flight.
+    static async ValueTask<bool> ConfirmsBatchAsync(
+        IStreamClient streams,
         string route,
         byte[] streamMetadata,
         ulong offset,
@@ -866,7 +882,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             while (index < batch.Length)
             {
                 var limit = Math.Min(ReadPageSize, (ulong)(batch.Length - index));
-                var page = await ReadBatchAsync(route, offset, limit, ct: ct).ConfigureAwait(false);
+                var page = await ReadBatchAsync(streams, route, offset, limit, ct: ct).ConfigureAwait(false);
 
                 if (page.Items.Count == 0 || (ulong)page.Items.Count > limit)
                     return false;
@@ -1042,7 +1058,17 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         }
     }
 
-    async ValueTask<StreamReadBatch> ReadBatchAsync(
+    ValueTask<StreamReadBatch> ReadBatchAsync(
+        string route,
+        ulong offset,
+        ulong limit,
+        ulong? maxBytes = null,
+        StreamFilterSet? filter = null,
+        CancellationToken ct = default
+    ) => ReadBatchAsync(_streams, route, offset, limit, maxBytes, filter, ct);
+
+    static async ValueTask<StreamReadBatch> ReadBatchAsync(
+        IStreamClient streams,
         string route,
         ulong offset,
         ulong limit,
@@ -1052,7 +1078,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     )
     {
         var options = new StreamReadOptions { BatchSize = limit, MaxBytes = maxBytes, Filter = filter };
-        return await _streams.ReadAsync(route, offset, StreamReadMode.Replay, options, ct)
+        return await streams.ReadAsync(route, offset, StreamReadMode.Replay, options, ct)
             .FirstAsync(ct).ConfigureAwait(false);
     }
 

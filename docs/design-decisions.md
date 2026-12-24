@@ -204,6 +204,13 @@ constrained fleet qualification checks that renewals continue under CPU and memo
 owned `AddFitz(ClientConfig)` setup gives coordination its own connection. A borrowed `FitzClient`
 shares its connection for coordination unless the application supplies `UseCoordinationClient`.
 
+Portia opens at most two connections in a process. Where there is no fleet to coordinate, the second one
+carries event writes, because queries otherwise wait behind commits. A worker keeps event writes on its main
+connection: giving it a third brought no measurable gain. The connection for event writes is optional.
+Writes use the main one whenever it is not open, so a broker with no room for it loses no writes as more
+processes join. The read that confirms an uncertain commit uses the connection that sent it, so it cannot
+overtake that commit.
+
 ## Tenant scope decides workloads; tenants place shards
 
 Tenant scope decides which logical tenant workloads exist. Placement is tenant-affine: a per-tenant

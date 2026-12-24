@@ -164,5 +164,6 @@ If the event store cannot confirm an attempted commit, it throws
 `EventStreamCommitUnknownException`. Generated HTTP endpoints return `500` with the problem type
 `urn:portia:problem:commit-outcome-unknown`. An MCP tool returns `CommitOutcomeUnknown` in
 `_meta["portia/error"].kind`. The original operation may have committed. Reconcile it using its
-original business operation ID. Repeat the same request only when the application recognizes exact
-retries, as Accounts does with its deposit ID.
+original business operation ID. Finding no events yet does not prove that it failed, because the commit
+can still complete after the read. Do not start over with a new operation ID. Repeat the same request only
+when the application recognizes exact retries, as Accounts does with its deposit ID.
