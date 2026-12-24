@@ -103,6 +103,40 @@ public sealed class FitzKvProjectionStoreTests
         Assert.Equal([1], handler.Values);
     }
 
+    /// <summary>
+    ///     Another worker can save progress after this one loads its checkpoint. That is a conflict to reload
+    ///     from. Reporting lost history would advise a rebuild of a sound projection.
+    /// </summary>
+    [Fact]
+    public async Task ShouldReportAConflictGivenProgressSavedDuringResume()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new TotalsRepository(new FakeKvClient(), "kv://portia/state/orders");
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("tenant", "orders", id.ToString()), 0, [
+            DomainEventSeed.Attach(new ValueChanged(1), id, 1),
+            DomainEventSeed.Attach(new ValueChanged(2), id, 2),
+            DomainEventSeed.Attach(new ValueChanged(3), id, 3)
+        ], ct);
+        var handler = new RecordingProjection();
+        var projector = TestProcessors.Projector(handler, store, Identity.Pattern, Identity.ComponentName);
+        var runner = new ProjectorRunner(events);
+        var loaded = await runner.RunAsync(projector, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { MaxEventsPerPass = 1 }, ct);
+        var saved = await runner.RunAsync(projector, loaded, ct: ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(projector, loaded, ct: ct).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        _ = Assert.IsType<ProjectionConcurrencyException>(failure.InnerException);
+        Assert.Equal([1, 2, 3], handler.Values);
+        Assert.Equal(saved, await store.LoadCheckpointAsync(Identity, ct));
+    }
+
     internal sealed class RecordingProjection : IProjectorHandler<ValueChanged>
     {
         internal List<int> Values { get; } = [];

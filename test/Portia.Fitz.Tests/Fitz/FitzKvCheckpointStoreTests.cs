@@ -53,6 +53,112 @@ public sealed class FitzKvCheckpointStoreTests
         Assert.Equal(saved, await checkpoints.LoadAsync(Identity, ct));
     }
 
+    /// <summary>
+    ///     Another worker can advance the checkpoint while a pass resumes. That is a conflict to reload from,
+    ///     not lost history to rebuild from.
+    /// </summary>
+    [Fact]
+    public async Task ShouldReportAConflictGivenProgressAdvancedDuringResume()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        await using var services = await ServicesAsync(client, ct);
+        client.AfterBatch = async () => _ = await PassAsync(services, ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => PassAsync(services, ct));
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        _ = Assert.IsType<ProjectionConcurrencyException>(failure.InnerException);
+        Assert.Equal([1, 2], services.GetRequiredService<CheckpointBatchReactor>().Values);
+    }
+
+    /// <summary>Evidence is only valid for the checkpoint it was saved with.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportAConflictGivenEvidenceForAnotherCheckpoint(bool reset)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FitzKvCheckpointStore(new FakeKvClient(), "kv://portia/state/checkpoints");
+        var sourceStore = (IReactionCheckpointSourceStore)store;
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        var loaded = new ProjectionCheckpoint(new EventCursor("one"));
+        await sourceStore.SaveAsync(Identity, ProjectionCheckpoint.Start, loaded,
+            new DomainEventPosition(stream, 0, Uuid.CreateVersion4()), ct);
+
+        if (reset)
+        {
+            await store.SaveAsync(Identity, ProjectionCheckpoint.Start, ct);
+        }
+        else
+        {
+            await sourceStore.SaveAsync(Identity, loaded, new ProjectionCheckpoint(new EventCursor("two")),
+                new DomainEventPosition(stream, 1, Uuid.CreateVersion4()), ct);
+        }
+
+        // Act
+        var error = await Record.ExceptionAsync(() => sourceStore.ReadCheckpointSourceAsync(Identity, loaded, ct).AsTask());
+
+        // Assert
+        _ = Assert.IsType<ProjectionConcurrencyException>(error);
+    }
+
+    /// <summary>The checkpoint and its evidence need one read. Progress saved between two reads would split the pair.</summary>
+    [Fact]
+    public async Task ShouldReadEvidenceWithItsCheckpointGivenProgressSavedRightAfter()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = (IReactionCheckpointSourceStore)new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints");
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        var loaded = new ProjectionCheckpoint(new EventCursor("one"));
+        var source = new DomainEventPosition(stream, 0, Uuid.CreateVersion4());
+        await store.SaveAsync(Identity, ProjectionCheckpoint.Start, loaded, source, ct);
+        client.AfterBatch = () => store.SaveAsync(Identity, loaded, new ProjectionCheckpoint(new EventCursor("two")),
+            new DomainEventPosition(stream, 1, Uuid.CreateVersion4()), ct).AsTask();
+
+        // Act
+        var evidence = await store.ReadCheckpointSourceAsync(Identity, loaded, ct);
+
+        // Assert
+        Assert.Equal(source, evidence);
+        Assert.Equal([2], client.BatchRequestCounts);
+    }
+
+    static async Task<ServiceProvider> ServicesAsync(FakeKvClient client, CancellationToken ct)
+    {
+        var events = new InMemoryEventStore();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints"));
+        _ = services.AddSingleton<CheckpointBatchReactor>();
+        _ = services.AddPortia().AddReactor<CheckpointBatchReactor>(Identity.ComponentName, Identity.Pattern);
+        var provider = services.BuildServiceProvider();
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("tenant", "orders", id.ToString());
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(1), id, 1)], ct);
+        _ = await PassAsync(provider, ct);
+        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(2), id, 2)], ct);
+        return provider;
+    }
+
+    // One hosted pass: a fresh scope, the checkpoint hosting loads, and then the registered reactor's pass.
+    static async Task<ProjectionPassResult> PassAsync(ServiceProvider services, CancellationToken ct)
+    {
+        await using var scope = services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<WorkloadContext>()
+            .Initialize(new WorkloadIdentity(Identity.ComponentName), Identity.ComponentName);
+        var descriptor = (IWorkloadDescriptor)services.GetRequiredService<ReactorRegistration>();
+        var checkpoint = await descriptor.LoadCheckpoint(scope.ServiceProvider, ProjectionRunOptions.Default, ct);
+        return await descriptor.RunPass(scope.ServiceProvider, ProjectionRunOptions.Default, checkpoint, ct);
+    }
+
     /// <summary>Resetting a cursor cannot attach an earlier receipt to a new cursor-only write.</summary>
     [Fact]
     public async Task ShouldDiscardSourceEvidenceGivenResetAndReusedReactorCursor()

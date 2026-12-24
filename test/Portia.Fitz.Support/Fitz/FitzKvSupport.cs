@@ -17,6 +17,9 @@ public sealed class FakeKvClient : IKvClient
 
     public List<int> BatchRequestCounts { get; } = [];
 
+    /// <summary>Runs once after the next batched read has its values, as a commit by another worker would.</summary>
+    public Func<Task>? AfterBatch { get; set; }
+
     public Exception? PutFailure { get; set; }
 
     public Func<string, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, Exception?>? RefuseWrite { get; set; }
@@ -92,6 +95,12 @@ public sealed class FakeKvClient : IKvClient
             await using var transaction = await BeginAsync(request.Route, KvMode.ReadOnly, ct)
                 .ConfigureAwait(false);
             results.Add(await transaction.GetAsync(request.Key, ct).ConfigureAwait(false));
+        }
+
+        if (AfterBatch is { } after)
+        {
+            AfterBatch = null;
+            await after().ConfigureAwait(false);
         }
 
         return results;
