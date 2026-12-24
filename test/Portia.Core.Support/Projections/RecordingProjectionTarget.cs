@@ -12,6 +12,8 @@ public sealed class RecordingProjectionTarget : ITestProjectionRepository
 
     public int CheckpointLoads { get; private set; }
 
+    internal Action? BeforeBegin { get; init; }
+
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
         CheckpointIdentity identity,
         CancellationToken ct = default
@@ -29,6 +31,7 @@ public sealed class RecordingProjectionTarget : ITestProjectionRepository
     {
         ct.ThrowIfCancellationRequested();
         Contexts.Add(context);
+        BeforeBegin?.Invoke();
         return ValueTask.FromResult<IProjectionBatch>(
             new RecordingProjectionBatch(Projection, CommittedCursors, checkpoint => _checkpoint = checkpoint));
     }

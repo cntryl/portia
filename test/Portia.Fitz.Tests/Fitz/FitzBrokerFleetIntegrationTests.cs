@@ -34,6 +34,7 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
         var failure = await Record.ExceptionAsync(() => worker.WithLeaseAsync(route, 6, _ => ValueTask.CompletedTask, ct: ct));
         Volatile.Write(ref blockRelease, false);
         var original = (await peer.Lease.ListAsync(route, ct: ct)).Items.Single();
+        var observed = System.Diagnostics.Stopwatch.StartNew();
         var starts = 0;
         var peerStarts = 0;
         Exception? conflict = null;
@@ -43,6 +44,13 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
         await worker.WithLeaseAsync(route, 4, async token =>
         {
             starts++;
+            // Probe beyond the original grant's expiry, when a callback running on its remainder
+            // could overlap work in another session.
+            var remaining = original.ExpiresIn - observed.Elapsed;
+
+            if (remaining > TimeSpan.Zero)
+                await Task.Delay(remaining, token);
+
             renewed = (await peer.Lease.ListAsync(route, ct: token)).Items.Single();
             conflict = await Record.ExceptionAsync(() => competitor.WithLeaseAsync(route, 4, _ =>
             {

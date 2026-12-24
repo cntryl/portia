@@ -193,8 +193,9 @@ that product:
 - One unrelated append can wake 16 projectors and cost zero projection writes. Each still reads its
   checkpoint and scans the source. A later matching batch includes the skipped progress in its commit.
   The worker also saves progress at the first batch boundary after 4,096 consecutive skips, on a
-  cooperative handoff, or when a new version needs the checkpoint for activation. A crash or lost
-  lease can replay the uncommitted skips. [Transaction count and restart tests](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs)
+  cooperative handoff, or when a new version needs the checkpoint for activation. The handoff
+  allows two seconds for admission and the write together. A timeout, crash, or lost lease can
+  leave uncommitted skips for the next worker to replay. [Transaction count and restart tests](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs)
 
 Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
 worker can own a workload before that pass finishes. An event awaiting the first pass stays in

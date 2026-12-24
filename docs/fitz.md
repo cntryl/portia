@@ -59,8 +59,9 @@ See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) fo
 Portia derives Fitz stream filters from generated reactor and projector handlers. It excludes
 an event only when the broker recognizes its exact registered discriminator and schema version
 and the processor cannot handle that type. Untagged records, unknown versions, and brokers
-that lack filtering support use ordinary reads. Versioned projection rebuilds also use ordinary
-reads.
+that lack filtering support use ordinary reads. Versioned projectors verify retained history before
+preparing a rebuild and can use filtered reads during replay. A filtered range separates contiguous
+handler groups. All groups in the page share one projection transaction.
 
 A processor can checkpoint across unrelated records only when Fitz confirms contiguous server
 filtering. Portia commits the source receipt alongside the same cursor that older workers

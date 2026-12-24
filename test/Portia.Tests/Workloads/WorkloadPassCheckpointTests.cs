@@ -153,6 +153,84 @@ public sealed class WorkloadPassCheckpointTests
         Assert.Equal(0, target.Projection.HandlerCount);
     }
 
+    /// <summary>A failed save at the skip limit must be retried even when the source stays idle.</summary>
+    [Fact]
+    public async Task ShouldRetrySkipLimitSaveGivenNoNewEventsAfterTransientFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var attempts = 0;
+        var target = new RecordingProjectionTarget
+        {
+            BeforeBegin = () =>
+            {
+                if (++attempts == 1)
+                    throw new IOException("Store unavailable");
+            }
+        };
+        await using var provider = CreateProvider(events, target, processing: ProjectionRunOptions.Default);
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [.. Enumerable.Range(1, 4_096)
+            .Select(i => DomainEventSeed.Attach(new ValueAudited("skip"), id, (ulong)i))], ct);
+        var owner = Pass(provider);
+        var failed = await owner.RunAsync(true, ct);
+
+        // Act
+        var retry = await owner.RunAsync(false, ct);
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(failed.Failure);
+        Assert.Equal(ProcessorFailureStage.Beginning, failure.Stage);
+        Assert.Equal(ProjectionCheckpoint.Start, failure.Checkpoint);
+        Assert.Equal("Store unavailable", Assert.IsType<IOException>(failure.InnerException).Message);
+        Assert.Null(retry.Failure);
+        Assert.Equal(WorkloadPass.Disposition.WaitForEvents, retry.Next);
+        var tail = await events.GetTailCursorAsync(TestProjector.Source, ct);
+        Assert.Equal(new ProjectionCheckpoint(tail), retry.ConfirmedCheckpoint);
+        Assert.Equal(tail, Assert.Single(target.CommittedCursors));
+        Assert.Equal(2, attempts);
+        Assert.Equal(0, target.Projection.HandlerCount);
+    }
+
+    /// <summary>A stopped worker must release its admission request even if memory pressure never clears.</summary>
+    [Fact]
+    public async Task ShouldBoundHandoffGivenPausedAdmissionAndNoOwnershipLossToken()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        await using var provider = CreateProvider(events, target);
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", id.ToString());
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueAudited("skip"), id, 1)], ct);
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock);
+        var runtime = new WorkerRuntime(provider.GetRequiredService<IServiceScopeFactory>(), gate, clock, null, null, null, null);
+        using var stopping = new CancellationTokenSource();
+        var owner = new OwnedWorkload(runtime, null, registration, new WorkloadIdentity(registration.Name),
+            new WorkloadOwnership(stopping.Token));
+        var first = await owner.StepAsync(true, ct);
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+        await stopping.CancelAsync();
+
+        // Act
+        var end = owner.EndAsync(null).AsTask();
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var completed = await Task.WhenAny(end, Task.Delay(TimeSpan.FromSeconds(1), ct));
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256, 512, false, false));
+        await end.WaitAsync(TimeSpan.FromSeconds(2), ct);
+
+        // Assert
+        Assert.Equal(WorkloadPassTransition.Action.WaitForEvents, first.Next);
+        Assert.Same(end, completed);
+        Assert.Empty(target.Contexts);
+        Assert.Empty(target.CommittedCursors);
+    }
+
     static ServiceProvider CreateProvider(
         InMemoryEventStore events,
         RecordingProjectionTarget target,

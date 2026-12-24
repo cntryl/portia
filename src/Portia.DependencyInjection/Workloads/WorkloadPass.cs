@@ -25,21 +25,24 @@ sealed class WorkloadPass(
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
-    internal async ValueTask FlushSkippedAsync()
+    internal async ValueTask FlushSkippedAsync(TimeProvider clock)
     {
         if (_scan?.Source is null || ownershipLost.IsCancellationRequested)
             return;
 
-        // A cooperative stop has already cancelled the work token. Only loss of the
-        // lease cancels this final, fenced write, which must never invoke a handler.
+        // The work token is already cancelled. Bound admission and the final write together,
+        // even when a single-process worker has no ownership-loss token.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, ownershipLost);
+
         try
         {
-            var result = await RunAsync(true, ownershipLost, flushSkipped: true).ConfigureAwait(false);
+            var result = await RunAsync(true, limit.Token, flushSkipped: true).ConfigureAwait(false);
 
             if (result.Failure is { } failure)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
-        catch (OperationCanceledException) when (ownershipLost.IsCancellationRequested)
+        catch (OperationCanceledException) when (limit.IsCancellationRequested)
         {
             // The next owner resumes from the durable checkpoint.
         }

@@ -90,7 +90,7 @@ sealed class OwnedWorkload
             }
 
             if (failure is null)
-                await _pass.FlushSkippedAsync().ConfigureAwait(false);
+                await _pass.FlushSkippedAsync(_worker.Clock).ConfigureAwait(false);
         }
         catch (Exception exception) when (failure is not null)
         {

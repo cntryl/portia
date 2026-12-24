@@ -127,7 +127,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                     throw new InvalidEventCursorException();
 
                 filtered = true;
-                await ProcessAsync(page.Events, new ProjectionCheckpoint(page.NextCursor), page.Source, page.Scanned)
+                await ProcessAsync(page.Events, new ProjectionCheckpoint(page.NextCursor), page.Source, page.Scanned, page.GroupStarts)
                     .ConfigureAwait(false);
                 processed += page.Scanned;
 
@@ -198,27 +198,34 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             IReadOnlyList<DomainEventRecord> records,
             ProjectionCheckpoint next,
             DomainEventPosition source,
-            int scanned
+            int scanned,
+            IReadOnlyList<int>? groupStarts = null
         )
         {
             ct.ThrowIfCancellationRequested();
 
             if (HasHandler(projector, records))
             {
-                await SaveAsync(records, next, source).ConfigureAwait(false);
+                await SaveAsync(records, next, source, groupStarts).ConfigureAwait(false);
                 return;
             }
 
-            scan.Skip(next, source, scanned, filtered);
-
-            if (scan.LimitReached)
+            // Keep the last page retryable until its checkpoint is confirmed.
+            if (scan.ReachesLimit(scanned))
                 await SaveAsync([], next, source).ConfigureAwait(false);
+            else
+                scan.Skip(next, source, scanned, filtered);
         }
 
-        async ValueTask SaveAsync(IReadOnlyList<DomainEventRecord> records, ProjectionCheckpoint next, DomainEventPosition source)
+        async ValueTask SaveAsync(
+            IReadOnlyList<DomainEventRecord> records,
+            ProjectionCheckpoint next,
+            DomainEventPosition source,
+            IReadOnlyList<int>? groupStarts = null
+        )
         {
             options.ObserveStage?.Invoke("projection_batch");
-            checkpoint = await CommitAsync(projector, records, checkpoint, next, source, filtered, trace, batchSize, ct)
+            checkpoint = await CommitAsync(projector, records, groupStarts, checkpoint, next, source, filtered, trace, batchSize, ct)
                 .ConfigureAwait(false);
             scan.Committed(checkpoint);
             options.RecordProgress?.Invoke();
@@ -284,6 +291,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
     static async ValueTask<ProjectionCheckpoint> CommitAsync(
         Projector projector,
         IReadOnlyList<DomainEventRecord> records,
+        IReadOnlyList<int>? groupStarts,
         ProjectionCheckpoint checkpoint,
         ProjectionCheckpoint nextCheckpoint,
         DomainEventPosition source,
@@ -317,7 +325,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
             if (count > 0)
             {
-                var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct).ConfigureAwait(false);
+                var result = await DispatchAsync(projector, records, groupStarts, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
 
                 if (!result.IsSuccess)
@@ -396,5 +404,37 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             ExceptionDispatchInfo.Capture(failure).Throw();
 
         return confirmed;
+    }
+
+    static async ValueTask<Result> DispatchAsync(
+        Projector projector,
+        IReadOnlyList<DomainEventRecord> records,
+        IReadOnlyList<int>? groupStarts,
+        CancellationToken ct
+    )
+    {
+        var context = new ProjectorContext(projector.Identity);
+
+        if (groupStarts is null)
+            return await projector.ProjectAsync(records, context, ct).ConfigureAwait(false);
+
+        // Each run has its own dispatch boundary, but the entire page shares one write batch.
+        var events = records.ToArray();
+        var start = 0;
+
+        foreach (var next in groupStarts)
+        {
+            var group = new ArraySegment<DomainEventRecord>(events, start, next - start);
+            var result = await projector.ProjectAsync(group, context, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            if (!result.IsSuccess)
+                return result;
+
+            start = next;
+        }
+
+        return await projector.ProjectAsync(new ArraySegment<DomainEventRecord>(events, start, events.Length - start),
+            context, ct).ConfigureAwait(false);
     }
 }

@@ -10,7 +10,7 @@ sealed class ProjectionScan
     internal ProjectionCheckpoint Position { get; private set; }
     internal DomainEventPosition? Source { get; private set; }
     internal bool Filtered { get; private set; }
-    internal bool LimitReached => _skipped >= 4_096;
+    internal bool ReachesLimit(int count) => _skipped + count >= 4_096;
 
     internal void Resume(CheckpointIdentity identity, ProjectionCheckpoint committed)
     {
