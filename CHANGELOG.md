@@ -6,6 +6,24 @@ alerts are as breaking to change as an API.
 
 ## 0.26.5
 
+- **Some Fitz checkpoints saved by 0.26.4 or earlier do not resume.** Fitz stores now need the identity of
+  the last event with every checkpoint. Without it, the processor stops at the `Reading` stage on each
+  attempt, reports that the source record is missing, and handles no events. Check these before you upgrade:
+  - **What is affected.** Fitz projectors and reactors that handle every registered event type, read a single
+    stream, use a custom event serializer, or used a broker without stream filtering. Also any whose
+    checkpoint was last saved before 0.26.0. Other checkpoints resume as before. Cassie stores are not
+    affected.
+  - **Projectors.** Clear the model and its checkpoint, and let the projector rebuild from retained history.
+  - **Reactors.** Saving `ProjectionCheckpoint.Start` with `FitzKvCheckpointStore` replays the whole history.
+    Every effect runs again with the same effect ID, so make sure that repeats are recognized first.
+  - **Code that commits to a `FitzKvProjectionStore` itself.** Stage the last event through
+    `IProjectionSourceStore` in the same batch. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
+- **A batch reactor retries its whole page after a failure.** Groups that already succeeded in that page run
+  again with the same effect IDs. Reactors that handle one event at a time still keep what succeeded.
+- **A stream behavior can enumerate its continuation once.** A second enumeration throws
+  `InvalidOperationException`. A nested request no longer affects the continuation of the request that sent it.
+- Processor lag is measured to the last event that the saved checkpoint covers, even if the processor does
+  not handle that event.
 - **RPC handlers of the same request type can now overlap.** A worker process runs up to 16 calls of each
   callable request type together. Before, it ran one, so a slow call held up every other caller of that
   type. To keep one call at a time, use `UseRpcConcurrency(1)`. Check these before you upgrade:
