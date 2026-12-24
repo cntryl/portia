@@ -38,8 +38,9 @@ sealed record FitzCheckpointReceipt(string Cursor, DomainEventPosition Source)
         CancellationToken ct
     )
     {
-        // Fitz answers one batch from one snapshot. Without the checkpoint in it, progress that another worker
-        // saved after the load would look like missing evidence.
+        // Fitz answers a batch that fits one reply from one snapshot, and this pair is far below that size.
+        // Without the checkpoint in it, progress that another worker saved after the load would look like
+        // missing evidence.
         var stored = await FitzKvCheckpoints.GetAsync(client, route, [FitzKvCheckpoints.Key(identity), Key(identity)], ct)
             .ConfigureAwait(false);
 

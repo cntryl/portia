@@ -13,6 +13,10 @@ public interface IProjectionSourceStore : IProjectionStore
     /// <param name="context">The identity and expected checkpoint being resumed.</param>
     /// <param name="ct">A token that can cancel the read.</param>
     /// <returns>The stored source position, or null when no evidence was committed for that checkpoint.</returns>
+    /// <exception cref="ProjectionConcurrencyException">
+    ///     The stored checkpoint is no longer the expected one, because another worker saved progress. Returning
+    ///     null instead would report lost history.
+    /// </exception>
     ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(ProjectionBatchContext context, CancellationToken ct);
 
     /// <summary>Stages the last source record in the current projection batch, to commit with its checkpoint.</summary>

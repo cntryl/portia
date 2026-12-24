@@ -108,6 +108,29 @@ public sealed class FitzKvCheckpointStoreTests
         _ = Assert.IsType<ProjectionConcurrencyException>(error);
     }
 
+    /// <summary>The checkpoint and its evidence need one read. Progress saved between two reads would split the pair.</summary>
+    [Fact]
+    public async Task ShouldReadEvidenceWithItsCheckpointGivenProgressSavedRightAfter()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = (IReactionCheckpointSourceStore)new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints");
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        var loaded = new ProjectionCheckpoint(new EventCursor("one"));
+        var source = new DomainEventPosition(stream, 0, Uuid.CreateVersion4());
+        await store.SaveAsync(Identity, ProjectionCheckpoint.Start, loaded, source, ct);
+        client.AfterBatch = () => store.SaveAsync(Identity, loaded, new ProjectionCheckpoint(new EventCursor("two")),
+            new DomainEventPosition(stream, 1, Uuid.CreateVersion4()), ct).AsTask();
+
+        // Act
+        var evidence = await store.ReadCheckpointSourceAsync(Identity, loaded, ct);
+
+        // Assert
+        Assert.Equal(source, evidence);
+        Assert.Equal([2], client.BatchRequestCounts);
+    }
+
     static async Task<ServiceProvider> ServicesAsync(FakeKvClient client, CancellationToken ct)
     {
         var events = new InMemoryEventStore();
