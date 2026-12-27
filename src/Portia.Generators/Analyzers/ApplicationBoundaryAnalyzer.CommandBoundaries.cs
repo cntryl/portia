@@ -11,16 +11,28 @@ namespace Cntryl.Portia;
 public sealed partial class ApplicationBoundaryAnalyzer
 {
     static readonly DiagnosticDescriptor MultipleCommits = new("PORTIA218", "Command requests multiple aggregate commits",
-        "Command handler '{0}' requests commits for '{1}' and '{2}' in the same execution path. Commit the first owner's fact and use a reactor to obtain the next owner's outcome.",
-        "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+        "Command handler '{0}' can save more than once on one path (aggregate types: {1}, {2}). Save the aggregate once and use a reactor for follow-up commands.",
+        "PortiaStructure", DiagnosticSeverity.Error, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor ForeignCommit = new("PORTIA219", "Feature requests another feature's aggregate commit",
-        "Feature '{0}' requests a commit for '{1}', owned by feature '{2}'. Send a command to the owning feature.",
+        "Feature '{0}' requests a commit for '{1}', owned by feature '{2}'. Dispatch the owning command at the entry point, or from a reactor after the first owner's commit.",
         "PortiaStructure", DiagnosticSeverity.Warning, true);
 
     static readonly DiagnosticDescriptor RawEventStream = new("PORTIA220", "Application accesses a raw event stream",
         "{0}", "PortiaStructure", DiagnosticSeverity.Warning, true,
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    static readonly DiagnosticDescriptor CommandDispatch = new("PORTIA221", "Command handler dispatches another command",
+        "A command handler dispatches another command. Dispatch the owning command at the entry point, or from a reactor after the first owner's commit.",
+        "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    static readonly DiagnosticDescriptor UnusedOutcome = new("PORTIA222", "Operation result is ignored",
+        "The result of '{0}' is ignored. Return the outcome or handle failure explicitly.",
+        "PortiaStructure", DiagnosticSeverity.Warning, true);
+
+    static readonly DiagnosticDescriptor RepeatedCommit = new("PORTIA223", "Command can repeat an aggregate commit in a loop",
+        "This loop can reach the aggregate save again in the same command execution. Save once or fan out separate commands from a reactor or queue.",
+        "PortiaStructure", DiagnosticSeverity.Error, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     sealed class CommandBoundaryChecks(Compilation compilation, ApplicationProject project, HydrationCallGraph calls)
     {
@@ -33,10 +45,14 @@ public sealed partial class ApplicationBoundaryAnalyzer
         readonly INamedTypeSymbol? _typedResult = compilation.GetTypeByMetadataName("Cntryl.Portia.Result`1");
         readonly INamedTypeSymbol? _requestError = compilation.GetTypeByMetadataName("Cntryl.Portia.RequestError");
         readonly INamedTypeSymbol? _readOnly = compilation.GetTypeByMetadataName("Cntryl.Portia.IReadOnlyRequest");
+        readonly INamedTypeSymbol? _requestBus = compilation.GetTypeByMetadataName("Cntryl.Portia.IRequestBus");
+        readonly INamedTypeSymbol? _busExtensions = compilation.GetTypeByMetadataName("Cntryl.Portia.RequestBusExtensions");
+        readonly INamedTypeSymbol? _valueTask = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1");
         readonly ConcurrentDictionary<SyntaxTree, string?> _featureByTree = new();
         readonly ConcurrentDictionary<INamedTypeSymbol, string?> _ownerByType = new(SymbolEqualityComparer.Default);
         readonly ConcurrentBag<CommitRequest> _commits = [];
         readonly ConcurrentBag<(IMethodSymbol Caller, SyntaxNode Site)> _replays = [];
+        readonly ConcurrentBag<(IMethodSymbol Caller, SyntaxNode Site)> _dispatches = [];
         readonly ConcurrentBag<SyntaxNode> _appends = [];
         readonly ConcurrentDictionary<IMethodSymbol, IMethodBodyOperation> _bodies = new(SymbolEqualityComparer.Default);
         readonly string _application = ApplicationName(compilation, project);
@@ -55,6 +71,21 @@ public sealed partial class ApplicationBoundaryAnalyzer
                 ? method.ExplicitInterfaceImplementations.FirstOrDefault()?.Name ?? method.Name
                 : method.Name;
 
+            var executes = name == "ExecuteAsync" && Implements(method, _executor, name);
+            var dispatches = IsCommandDispatch(invocation, name);
+
+            if ((executes || dispatches) && Feature(invocation.Syntax.SyntaxTree) is not null
+                && IgnoresOutcome(invocation, context.CancellationToken))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(UnusedOutcome, invocation.Syntax.GetLocation(), name));
+            }
+
+            if (dispatches && Caller(context, invocation) is { } dispatcher)
+            {
+                _dispatches.Add((dispatcher, invocation.Syntax));
+                RememberBody(dispatcher, invocation);
+            }
+
             if (name == "ReadAsync" && Implements(method, _reader, name) && Caller(context, invocation) is { } reader)
             {
                 _replays.Add((reader, invocation.Syntax));
@@ -72,7 +103,7 @@ public sealed partial class ApplicationBoundaryAnalyzer
             }
 
             var disposition = name == "SaveAsync" && Implements(method, _writer, name) ? CommitDisposition.Commit
-                : name == "ExecuteAsync" && Implements(method, _executor, name) ? Disposition(invocation) : CommitDisposition.Unknown;
+                : executes ? Disposition(invocation) : CommitDisposition.Unknown;
 
             if (disposition == CommitDisposition.Unknown)
                 return;
@@ -88,6 +119,68 @@ public sealed partial class ApplicationBoundaryAnalyzer
                 _commits.Add(new CommitRequest(command, invocation.Syntax, aggregate));
                 RememberBody(command, invocation);
             }
+        }
+
+        bool IsCommandDispatch(IInvocationOperation invocation, string name)
+        {
+            var method = invocation.TargetMethod;
+
+            if (!(name == "SendAsync" && Same((method.ReducedFrom ?? method).ContainingType, _busExtensions)
+                || name == "DispatchAsync" && Implements(method, _requestBus, name)))
+            {
+                return false;
+            }
+
+            var request = name == "DispatchAsync"
+                ? invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == 0)?.Value
+                : invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "request")?.Value;
+
+            while (request is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion)
+                request = conversion.Operand;
+
+            return request?.Type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } type
+                && IsClosed(type) && !IsReadOnly(type);
+        }
+
+        bool IsReadOnly(ITypeSymbol type) => _readOnly is not null && type.AllInterfaces.Contains(_readOnly, SymbolEqualityComparer.Default);
+
+        bool IgnoresOutcome(IInvocationOperation invocation, CancellationToken ct)
+        {
+            IOperation operation = invocation;
+
+            if (operation.Parent is IInvocationOperation { TargetMethod.Name: "ConfigureAwait" } configure
+                && configure.Instance == operation && Same(configure.TargetMethod.ContainingType.OriginalDefinition, _valueTask))
+            {
+                operation = configure;
+            }
+
+            if (operation.Parent is not IAwaitOperation { Type.OriginalDefinition: { } result } awaited
+                || !(Same(result, _result) || Same(result, _typedResult)))
+            {
+                return false;
+            }
+
+            if (awaited.Parent is IExpressionStatementOperation
+                or ISimpleAssignmentOperation { Target: IDiscardOperation, Parent: IExpressionStatementOperation })
+            {
+                return true;
+            }
+
+            var local = awaited.Parent switch
+            {
+                IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator } => declarator.Symbol,
+                ISimpleAssignmentOperation { Target: ILocalReferenceOperation reference, Parent: IExpressionStatementOperation } => reference.Local,
+                _ => null
+            };
+
+            if (local?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(ct).FirstAncestorOrSelf<BlockSyntax>() is not { } scope
+                || invocation.SemanticModel is not { } model)
+            {
+                return false;
+            }
+
+            var flow = model.AnalyzeDataFlow(scope);
+            return flow is { Succeeded: true } && !flow.ReadInside.Contains(local, SymbolEqualityComparer.Default);
         }
 
         void RememberBody(IMethodSymbol method, IOperation operation)
@@ -283,90 +376,92 @@ public sealed partial class ApplicationBoundaryAnalyzer
                     "Core feature code calls the raw event append API. Commit through the owning aggregate."));
             }
 
-            if (_commits.IsEmpty && _replays.IsEmpty)
+            if (_commits.IsEmpty && _replays.IsEmpty && _dispatches.IsEmpty)
                 return;
 
-            var commitCandidates = CommitCandidates(context.CancellationToken);
-            var replayCandidates = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-            var pending = new Queue<ISymbol>(_replays.Select(replay => replay.Caller));
+            var commitCandidates = CallingMethods(_commits.Select(commit => (ISymbol)commit.Caller), context.CancellationToken);
+            var replays = FindCallSites(_replays, context.CancellationToken);
+            var dispatches = FindCallSites(_dispatches, context.CancellationToken);
+
+            if (!replays.Candidates.Any(CouldImplementHandler) && !dispatches.Candidates.Any(CouldImplementHandler)
+                && !commitCandidates.Any(CouldImplementHandler))
+            {
+                return;
+            }
+
+            var proof = new BoundaryProof(compilation, commitCandidates, _bodies, _commits, context.CancellationToken);
+
+            foreach (var (handler, method, command) in Entries(context.CancellationToken))
+            {
+                if (command && commitCandidates.Contains(method))
+                {
+                    var (pair, repeated) = proof.CommitPaths(method);
+
+                    if (pair is { } saves)
+                    {
+                        var sameSite = Key(saves.First.Request.Site) == Key(saves.Second.Request.Site);
+                        context.ReportDiagnostic(Diagnostic.Create(MultipleCommits, method.Locations[0],
+                            [(sameSite ? saves.First.Call : saves.First.Request.Site).GetLocation(),
+                             (sameSite ? saves.Second.Call : saves.Second.Request.Site).GetLocation()], properties: null,
+                            handler.Name, saves.First.Request.Aggregate.Name, saves.Second.Request.Aggregate.Name));
+                    }
+
+                    if (repeated is not null)
+                        context.ReportDiagnostic(Diagnostic.Create(RepeatedCommit, repeated.GetLocation()));
+                }
+
+                foreach (var read in proof.ReachableCalls(method, replays))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(RawEventStream, read.GetLocation(),
+                        "A unary request handler reaches the raw event replay API. Use a read model for query data or hydrate an aggregate for a decision."));
+                }
+
+                if (command)
+                {
+                    foreach (var dispatch in proof.ReachableCalls(method, dispatches))
+                        context.ReportDiagnostic(Diagnostic.Create(CommandDispatch, dispatch.GetLocation()));
+                }
+            }
+        }
+
+        CallSites FindCallSites(IEnumerable<(IMethodSymbol Caller, SyntaxNode Site)> sites, CancellationToken ct)
+        {
+            var starts = new List<ISymbol>();
+            var remaining = new HashSet<(SyntaxTree Tree, TextSpan Span)>();
+
+            foreach (var (caller, site) in sites)
+            {
+                ct.ThrowIfCancellationRequested();
+                remaining.Add(Key(site));
+                starts.Add(caller);
+            }
+
+            return new CallSites(CallingMethods(starts, ct), remaining);
+        }
+
+        HashSet<ISymbol> CallingMethods(IEnumerable<ISymbol> starts, CancellationToken ct)
+        {
+            var candidates = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+            var pending = new Queue<ISymbol>(starts);
 
             while (pending.Count != 0)
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
                 var method = pending.Dequeue();
 
-                if (!replayCandidates.Add(method) || calls.Callers(method) is not { } callers)
+                if (!candidates.Add(method) || calls.Callers(method) is not { } callers)
                     continue;
 
                 foreach (var caller in callers)
                     pending.Enqueue(caller);
             }
 
-            if (!replayCandidates.Any(CouldImplementHandler)
-                && !commitCandidates.Any(candidate => candidate.Value is null && CouldImplementHandler(candidate.Key)))
-            {
-                return;
-            }
-
-            var proof = new BoundaryProof(compilation, commitCandidates, replayCandidates, _bodies, _commits, _replays,
-                context.CancellationToken);
-
-            foreach (var (handler, method, command) in Entries(context.CancellationToken))
-            {
-                if (command && commitCandidates.TryGetValue(method, out var onlyTarget) && onlyTarget is null
-                    && proof.CommitPair(method) is { } pair)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(MultipleCommits, method.Locations[0],
-                        [pair.First.Site.GetLocation(), pair.Second.Site.GetLocation()], properties: null,
-                        handler.Name, pair.First.Aggregate.Name, pair.Second.Aggregate.Name));
-                }
-
-                if (replayCandidates.Contains(method))
-                {
-                    foreach (var read in proof.Replays(method))
-                    {
-                        context.ReportDiagnostic(Diagnostic.Create(RawEventStream, read.GetLocation(),
-                            "A unary request handler reaches the raw event replay API. Use a read model for query data or hydrate an aggregate for a decision."));
-                    }
-                }
-            }
+            return candidates;
         }
 
         static bool CouldImplementHandler(ISymbol symbol) => symbol is IMethodSymbol method
             && (method.Name == "HandleAsync" || method.MethodKind == MethodKind.ExplicitInterfaceImplementation
                 && method.ExplicitInterfaceImplementations.Any(member => member.Name == "HandleAsync"));
-
-        Dictionary<ISymbol, INamedTypeSymbol?> CommitCandidates(CancellationToken ct)
-        {
-            // This graph is an inexpensive candidate filter. Null means at least two distinct types. It
-            // deliberately ignores branches and binding details, which the proof checks before reporting.
-            var candidates = new Dictionary<ISymbol, INamedTypeSymbol?>(SymbolEqualityComparer.Default);
-            var pending = new Queue<(ISymbol Method, INamedTypeSymbol? Aggregate)>(_commits.Select(commit => ((ISymbol)commit.Caller, (INamedTypeSymbol?)commit.Aggregate)));
-
-            while (pending.Count != 0)
-            {
-                ct.ThrowIfCancellationRequested();
-                var (method, aggregate) = pending.Dequeue();
-
-                if (candidates.TryGetValue(method, out var previous))
-                {
-                    if (previous is null || Same(previous, aggregate))
-                        continue;
-
-                    aggregate = null;
-                }
-
-                candidates[method] = aggregate;
-
-                if (calls.Callers(method) is not { } callers)
-                    continue;
-
-                foreach (var caller in callers)
-                    pending.Enqueue((caller, aggregate));
-            }
-
-            return candidates;
-        }
 
         IEnumerable<(INamedTypeSymbol Handler, IMethodSymbol Method, bool Command)> Entries(CancellationToken ct)
         {
@@ -376,8 +471,11 @@ public sealed partial class ApplicationBoundaryAnalyzer
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (type.IsAbstract || !type.DeclaringSyntaxReferences.Any(declaration => Feature(declaration.SyntaxTree) is not null))
+                if (type.IsAbstract || type.AllInterfaces.IsEmpty
+                    || !type.DeclaringSyntaxReferences.Any(declaration => Feature(declaration.SyntaxTree) is not null))
+                {
                     continue;
+                }
 
                 foreach (var contract in type.AllInterfaces)
                 {
@@ -388,8 +486,7 @@ public sealed partial class ApplicationBoundaryAnalyzer
                     }
 
                     var request = contract.TypeArguments[0];
-                    var command = ApplicationProject.IsContractIn(request, "Commands")
-                        && (_readOnly is null || !request.AllInterfaces.Contains(_readOnly, SymbolEqualityComparer.Default));
+                    var command = ApplicationProject.IsContractIn(request, "Commands") && !IsReadOnly(request);
 
                     foreach (var member in contract.GetMembers("HandleAsync"))
                     {
@@ -418,40 +515,169 @@ public sealed partial class ApplicationBoundaryAnalyzer
 
         sealed record CommitRequest(IMethodSymbol Caller, SyntaxNode Site, INamedTypeSymbol Aggregate);
 
+        readonly record struct CommitStep(CommitRequest Request, SyntaxNode Call);
+
+        sealed record CallSites(HashSet<ISymbol> Candidates, HashSet<(SyntaxTree Tree, TextSpan Span)> Remaining)
+        {
+            public HashSet<IMethodSymbol> Visited { get; } = [with(SymbolEqualityComparer.Default)];
+        }
+
+        static (SyntaxTree Tree, TextSpan Span) Key(SyntaxNode node) => (node.SyntaxTree, node.Span);
+
         sealed class BoundaryProof(
             Compilation compilation,
-            Dictionary<ISymbol, INamedTypeSymbol?> commitCandidates,
-            HashSet<ISymbol> replayCandidates,
+            HashSet<ISymbol> commitCandidates,
             IReadOnlyDictionary<IMethodSymbol, IMethodBodyOperation> boundBodies,
             IEnumerable<CommitRequest> commits,
-            IEnumerable<(IMethodSymbol Caller, SyntaxNode Site)> replays,
             CancellationToken ct
         )
         {
             readonly Dictionary<(SyntaxTree Tree, TextSpan Span), CommitRequest> _commits = commits.ToDictionary(commit => Key(commit.Site));
-            readonly HashSet<(SyntaxTree Tree, TextSpan Span)> _replays = [.. replays.Select(replay => Key(replay.Site))];
             readonly Dictionary<IMethodSymbol, ControlFlowGraph?> _graphs = [with(SymbolEqualityComparer.Default)];
-            readonly Dictionary<IMethodSymbol, (CommitRequest? First, CommitRequest? Second)> _forwarded = [with(SymbolEqualityComparer.Default)];
-            readonly HashSet<IMethodSymbol> _replayVisited = [with(SymbolEqualityComparer.Default)];
+            readonly Dictionary<IMethodSymbol, (CommitStep? First, CommitStep? Second)> _forwarded = [with(SymbolEqualityComparer.Default)];
 
-            public (CommitRequest First, CommitRequest Second)? CommitPair(IMethodSymbol method)
+            public ((CommitStep First, CommitStep Second)? Pair, SyntaxNode? Repeated) CommitPaths(IMethodSymbol method)
             {
-                if (boundBodies.TryGetValue(method, out var body) && body.BlockBody is { } blockBody
-                    && HasSingleTargetReturns(blockBody))
+                if (boundBodies.TryGetValue(method, out var body)
+                    && (body.BlockBody is { } blockBody && HasSingleTargetReturns(blockBody) || HasAtMostOneCommit(body, allowCommit: true)))
                 {
-                    return null;
+                    return default;
                 }
+
+                var firstByBlock = new Dictionary<BasicBlock, CommitStep>();
+                (CommitStep First, CommitStep Second)? pair = null;
+                SyntaxNode? repeated = null;
 
                 foreach (var block in Blocks(method))
                 {
                     var proof = Commits(block, 0);
 
-                    if (proof is ({ } first, { } second))
-                        return (first, second);
+                    if (proof.First is not { } first)
+                        continue;
+
+                    firstByBlock.Add(block, first);
+
+                    if (pair is null && proof.Second is { } second)
+                        pair = (first, second);
+
+                    if (repeated is null)
+                    {
+                        var loopCall = InRepeatableLoop(first.Call) ? first.Call
+                            : proof.Second is { } next && InRepeatableLoop(next.Call) ? next.Call : null;
+
+                        if (loopCall is not null && CanRepeat(block))
+                            repeated = loopCall;
+                    }
+                }
+
+                if (pair is null && firstByBlock.Count > 1)
+                {
+                    // Walk the graph once to see which blocks can be reached before any save. A merge
+                    // may require an earlier save even when a different call ran on each incoming path.
+                    var beforeFirstCommit = BeforeFirstCommit(method, firstByBlock);
+
+                    foreach (var save in firstByBlock)
+                    {
+                        if (EarlierCommit(save.Key, firstByBlock, unconditional: beforeFirstCommit.Contains(save.Key)) is not { } earlier)
+                            continue;
+
+                        pair = (earlier, save.Value);
+                        break;
+                    }
+                }
+
+                return (pair, repeated);
+            }
+
+            CommitStep? EarlierCommit(BasicBlock block, Dictionary<BasicBlock, CommitStep> firstByBlock, bool unconditional)
+            {
+                var visited = new HashSet<BasicBlock> { block };
+                var pending = new Stack<BasicBlock>();
+                pending.Push(block);
+
+                while (pending.Count > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    foreach (var edge in pending.Pop().Predecessors)
+                    {
+                        var source = edge.Source;
+
+                        if (!CanFollow(edge) || unconditional && source.ConditionKind != ControlFlowConditionKind.None
+                            && source.BranchValue?.ConstantValue.HasValue != true
+                            || !visited.Add(source))
+                        {
+                            continue;
+                        }
+
+                        if (firstByBlock.TryGetValue(source, out var save))
+                            return save;
+
+                        pending.Push(source);
+                    }
                 }
 
                 return null;
             }
+
+            HashSet<BasicBlock> BeforeFirstCommit(IMethodSymbol method, Dictionary<BasicBlock, CommitStep> firstByBlock)
+            {
+                var visited = new HashSet<BasicBlock>();
+                // Exception handling regions may have no explicit incoming control-flow edge.
+                var pending = new Stack<BasicBlock>(Graph(method)!.Blocks.Where(block => block.IsReachable && block.Predecessors.IsEmpty));
+
+                while (pending.Count > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var current = pending.Pop();
+
+                    if (!visited.Add(current) || firstByBlock.ContainsKey(current))
+                        continue;
+
+                    PushSuccessors(current, pending);
+                }
+
+                return visited;
+            }
+
+            bool CanRepeat(BasicBlock start)
+            {
+                var visited = new HashSet<BasicBlock>();
+                var pending = new Stack<BasicBlock>();
+                pending.Push(start);
+
+                while (pending.Count > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var block = pending.Pop();
+
+                    if (!visited.Add(block))
+                    {
+                        if (block == start)
+                            return true;
+
+                        continue;
+                    }
+
+                    PushSuccessors(block, pending);
+                }
+
+                return false;
+            }
+
+            static void PushSuccessors(BasicBlock block, Stack<BasicBlock> pending)
+            {
+                if (CanFollow(block.ConditionalSuccessor))
+                    pending.Push(block.ConditionalSuccessor!.Destination!);
+
+                if (CanFollow(block.FallThroughSuccessor))
+                    pending.Push(block.FallThroughSuccessor!.Destination!);
+            }
+
+            static bool CanFollow(ControlFlowBranch? edge) => edge is { Source.IsReachable: true, Destination.IsReachable: true }
+                && (edge.Source.ConditionKind == ControlFlowConditionKind.None
+                    || edge.Source.BranchValue?.ConstantValue.Value is not bool condition
+                    || edge.IsConditionalSuccessor == (condition == (edge.Source.ConditionKind == ControlFlowConditionKind.WhenTrue)));
 
             bool HasSingleTargetReturns(IBlockOperation body)
             {
@@ -467,39 +693,40 @@ public sealed partial class ApplicationBoundaryAnalyzer
                     if (body.Operations[index] is not IConditionalOperation { WhenFalse: null } guard
                         || (guard.WhenTrue is IBlockOperation { Operations.Length: 1 } earlyBlock ? earlyBlock.Operations[0] : guard.WhenTrue)
                             is not IReturnOperation early
-                        || !HasAtMostOneTarget(guard.Condition, allowCommit: false) || !HasAtMostOneTarget(early, allowCommit: true))
+                        || !HasAtMostOneCommit(guard.Condition, allowCommit: false) || !HasAtMostOneCommit(early, allowCommit: true))
                     {
                         return false;
                     }
                 }
 
-                return HasAtMostOneTarget(last, allowCommit: true);
+                return HasAtMostOneCommit(last, allowCommit: true);
             }
 
-            bool HasAtMostOneTarget(IOperation operation, bool allowCommit)
+            bool HasAtMostOneCommit(IOperation operation, bool allowCommit)
             {
-                INamedTypeSymbol? first = null;
+                var hasCommit = false;
 
                 foreach (var call in operation.DescendantsAndSelf().OfType<IInvocationOperation>())
                 {
-                    INamedTypeSymbol? aggregate;
+                    var (first, second) = CommitCall(call, 0);
 
-                    if (_commits.TryGetValue(Key(call.Syntax), out var direct))
-                        aggregate = direct.Aggregate;
-                    else if (Target(call) is not { } target || !commitCandidates.TryGetValue(target, out aggregate))
+                    if (first is null)
                         continue;
 
-                    if (!allowCommit || aggregate is null || first is not null && !Same(first, aggregate))
+                    if (!allowCommit || hasCommit || second is not null || InRepeatableLoop(call.Syntax))
                         return false;
 
-                    first ??= aggregate;
+                    hasCommit = true;
                 }
 
                 return true;
             }
 
-            public IEnumerable<SyntaxNode> Replays(IMethodSymbol method)
+            public IEnumerable<SyntaxNode> ReachableCalls(IMethodSymbol method, CallSites sites)
             {
+                if (sites.Remaining.Count == 0 || !sites.Candidates.Contains(method))
+                    yield break;
+
                 var pending = new Stack<IMethodSymbol>();
                 pending.Push(method);
 
@@ -508,50 +735,66 @@ public sealed partial class ApplicationBoundaryAnalyzer
                     ct.ThrowIfCancellationRequested();
                     var current = pending.Pop();
 
-                    if (!_replayVisited.Add(current))
+                    if (!sites.Visited.Add(current))
                         continue;
 
                     foreach (var invocation in Blocks(current).SelectMany(Invocations))
                     {
-                        if (_replays.Remove(Key(invocation.Syntax)))
+                        if (sites.Remaining.Remove(Key(invocation.Syntax)))
                             yield return invocation.Syntax;
 
-                        if (Target(invocation) is { } target && replayCandidates.Contains(target))
+                        if (Target(invocation) is { } target && sites.Candidates.Contains(target))
                             pending.Push(target);
                     }
                 }
             }
 
-            (CommitRequest? First, CommitRequest? Second) Commits(BasicBlock block, int depth)
+            (CommitStep? First, CommitStep? Second) Commits(BasicBlock block, int depth)
             {
-                CommitRequest? first = null;
+                CommitStep? first = null;
 
                 foreach (var invocation in Invocations(block))
                 {
                     ct.ThrowIfCancellationRequested();
 
-                    if (!CompletesInSequence(invocation.Syntax) || InRetryOrExceptionRegion(invocation.Syntax))
+                    var (reached, second) = CommitCall(invocation, depth);
+
+                    if (reached is null)
                         continue;
 
-                    var proof = _commits.TryGetValue(Key(invocation.Syntax), out var direct) ? (direct, null)
-                        : Target(invocation) is { } target && commitCandidates.ContainsKey(target) ? Forwarded(target, depth) : default;
-
-                    if (proof.Item1 is not { } reached)
-                        continue;
-
-                    if (first is not null && !Same(first.Aggregate, reached.Aggregate))
+                    if (first is not null)
                         return (first, reached);
 
-                    first ??= reached;
+                    first = reached;
 
-                    if (proof.Item2 is { } second)
+                    if (second is not null)
                         return (first, second);
                 }
 
                 return (first, null);
             }
 
-            (CommitRequest? First, CommitRequest? Second) Forwarded(IMethodSymbol method, int depth)
+            (CommitStep? First, CommitStep? Second) CommitCall(IInvocationOperation invocation, int depth)
+            {
+                var site = invocation.Syntax;
+                _commits.TryGetValue(Key(site), out var direct);
+                var target = direct is null ? Target(invocation) : null;
+
+                if (direct is null && (target is null || !commitCandidates.Contains(target)))
+                    return default;
+
+                if (!CompletesInSequence(site) || InExceptionRegion(site))
+                    return default;
+
+                if (direct is not null)
+                    return (new CommitStep(direct, site), null);
+
+                var (first, second) = Forwarded(target!, depth);
+                return (first is { } earlier ? earlier with { Call = site } : null,
+                    second is { } later ? later with { Call = site } : null);
+            }
+
+            (CommitStep? First, CommitStep? Second) Forwarded(IMethodSymbol method, int depth)
             {
                 // Limit search on pathological forwarding chains. Cache fully examined helpers and break cycles
                 // before descending. The root still checks the actual call path and every commit site it reports.
@@ -643,12 +886,33 @@ public sealed partial class ApplicationBoundaryAnalyzer
                 }
             }
 
-            static bool InRetryOrExceptionRegion(SyntaxNode syntax) => syntax.Ancestors()
-                .TakeWhile(ancestor => ancestor is not (BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax))
-                .Any(ancestor => ancestor is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax
-                    or DoStatementSyntax or TryStatementSyntax);
+            static bool InExceptionRegion(SyntaxNode syntax)
+            {
+                for (var node = syntax.Parent; node is not (null or BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax); node = node.Parent)
+                {
+                    if (node is TryStatementSyntax)
+                        return true;
+                }
 
-            static (SyntaxTree Tree, TextSpan Span) Key(SyntaxNode syntax) => (syntax.SyntaxTree, syntax.Span);
+                return false;
+            }
+
+            static bool InRepeatableLoop(SyntaxNode syntax)
+            {
+                for (var node = syntax.Parent; node is not (null or BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax); node = node.Parent)
+                {
+                    switch (node)
+                    {
+                        case CommonForEachStatementSyntax { Expression: ImplicitArrayCreationExpressionSyntax { Initializer.Expressions.Count: <= 1 } }:
+                        case CommonForEachStatementSyntax { Expression: ArrayCreationExpressionSyntax { Initializer.Expressions.Count: <= 1 } }:
+                            break;
+                        case CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or ForStatementSyntax { Condition: null }:
+                            return true;
+                    }
+                }
+
+                return false;
+            }
         }
     }
 }

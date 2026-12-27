@@ -2,7 +2,7 @@
 ;
 ; Rules are listed in ID order. The 0xx band reports contracts the compiler must enforce for a
 ; build to be sound; the 1xx band reports general design warnings and the 2xx band reports
-; opt-in application structure warnings.
+; opt-in application structure diagnostics.
 ;
 ; Retired IDs, never to be reused: PORTIA001, PORTIA002, PORTIA003, PORTIA004, PORTIA005, PORTIA006,
 ; PORTIA007, PORTIA008, PORTIA009, PORTIA010, PORTIA014, PORTIA017, PORTIA025, PORTIA030, PORTIA032,
@@ -22,9 +22,12 @@
 -----------|----------|----------|------
  PORTIA112 | Portia | Warning | Projectors, reactors and request handlers depend on application port interfaces, not concrete projection store classes.
  PORTIA217 | PortiaStructure | Warning | Shared Host setup owns application port bindings and projector identities.
- PORTIA218 | PortiaStructure | Warning | A command requests commits for two concrete aggregate types in one straight-line region.
+ PORTIA218 | PortiaStructure | Error | A command execution path reaches multiple aggregate saves.
  PORTIA219 | PortiaStructure | Warning | A Core feature requests a commit on another feature's aggregate.
  PORTIA220 | PortiaStructure | Warning | A Core feature appends directly or a unary handler opens raw event replay.
+ PORTIA221 | PortiaStructure | Warning | A unary command handler dispatches another command through the request bus.
+ PORTIA222 | PortiaStructure | Warning | Core feature code ignores an awaited command or aggregate execution result.
+ PORTIA223 | PortiaStructure | Error | A command can reach the same aggregate save again in a loop.
 
 ### Removed Rules
 

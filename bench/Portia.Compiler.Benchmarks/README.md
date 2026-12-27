@@ -102,7 +102,7 @@ each query call site.
 50 to 1,000 command handlers, shared helpers, alternate branches and unrelated calls. Use the
 `command-boundaries-handler-edit` and `command-boundaries-helper-edit` cases for compiler reuse
 after changing one source document. All three use inputs whose findings are identical in the baseline
-and candidate. `command-boundaries-findings` verifies the three new findings independently of paired
+and candidate. `command-boundaries-findings` verifies the six findings independently of paired
 timing. Run A/A calibration first and apply the [performance budgets](../../docs/compiler-benchmarks.md#comparisons-and-decision-rules).
 
 The `analyzers/<component>/active` and `analyzers/<component>/irrelevant` cases share Common and Core

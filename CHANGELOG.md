@@ -4,6 +4,15 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.7
+
+- An opted-in command may request one aggregate save per execution. `PORTIA218` now reports an
+  error for two saves on a supported execution path, including writes to the same stream.
+  `PORTIA223` reports an error when a loop can repeat a save. Mutually exclusive branches and
+  switch arms can each save once.
+- `PORTIA221` flags a command handler dispatching another command. `PORTIA222` flags an ignored
+  command or aggregate execution result. [Rule scope](docs/project-structure.md#command-and-stream-boundaries)
+
 ## 0.26.6
 
 - Opt in to `PortiaCommandBoundaries` alongside `PortiaProjectStructure` to detect multiple commit

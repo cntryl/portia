@@ -54,7 +54,7 @@ public sealed partial class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature,
-            AdapterComposition, MultipleCommits, ForeignCommit, RawEventStream];
+            AdapterComposition, MultipleCommits, ForeignCommit, RawEventStream, CommandDispatch, UnusedOutcome, RepeatedCommit];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
