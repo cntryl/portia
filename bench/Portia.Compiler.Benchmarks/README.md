@@ -98,6 +98,13 @@ source helpers. The repeated-call fixture also makes 256 calls from one query ha
 aggregate-hydrating helper. Verification checks the hydration warning at
 each query call site.
 
+`analyzers/ApplicationBoundaryAnalyzer/command-boundaries` measures opted-in full analysis with
+50 to 1,000 command handlers, shared helpers, alternate branches and unrelated calls. Use the
+`command-boundaries-handler-edit` and `command-boundaries-helper-edit` cases for compiler reuse
+after changing one source document. All three use inputs whose findings are identical in the baseline
+and candidate. `command-boundaries-findings` verifies the three new findings independently of paired
+timing. Run A/A calibration first and apply the [performance budgets](../../docs/compiler-benchmarks.md#comparisons-and-decision-rules).
+
 The `analyzers/<component>/active` and `analyzers/<component>/irrelevant` cases share Common and Core
 inputs. `all` runs the suite concurrently and `compiler` collects compiler diagnostics on the same
 inputs. The suppression cases use deterministic CA1716, IL2026 and IL3050 producers with positive

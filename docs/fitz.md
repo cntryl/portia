@@ -228,6 +228,8 @@ A durable schedule definition produces live, non-backlogged Fitz firing deliveri
 add reservations, acknowledgment and redelivery, with best-effort persistence in Fitz.
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
+For scheduled work that dispatches several owner commands, use the
+[scheduled reconciliation and fan-out recipe](agent-recipes.md#fan-out-scheduled-commands).
 
 For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,

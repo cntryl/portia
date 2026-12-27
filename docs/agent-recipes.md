@@ -13,7 +13,7 @@ to show where the rule is enforced and which test proves it. Run the single-prov
 | [Application design](../skills/portia-application-design/SKILL.md) | Route a Portia feature, repair, review, or test to the smallest necessary set of component skills. |
 | [Aggregate design](../skills/portia-aggregate-design/SKILL.md) | Choose an invariant owner and stream identity, define a lifecycle, or bound a growing history. |
 | [Project structure](../skills/portia-project-structure/SKILL.md) | Place types and projects by ownership across Common, Core, adapters, hosts, features, roles, and tests. |
-| [Command design](../skills/portia-command-design/SKILL.md) | Define a caller's action, inputs, authorization, and retry result. |
+| [Command design](../skills/portia-command-design/SKILL.md) | Define a caller's action, inputs, authorization, retry result, or scheduled fan-out. |
 | [Event design](../skills/portia-event-design/SKILL.md) | Define a committed business fact, its stable payload and discriminator, metadata, replay use, or schema evolution. |
 | [Request authorization](../skills/portia-request-authorization/SKILL.md) | Classify actors and authorize commands, queries, retries, and entry points by tenant and resource. |
 | [Validation authority](../skills/portia-validation-authority/SKILL.md) | Distinguish advisory checks from authoritative participant outcomes and explicit resolution. |
@@ -357,6 +357,51 @@ replay cannot grant a second submission. A replay repeats the claim's request ID
 answers from its recorded state, never from that ID. The reactor's `Result` reports whether processing is complete; the
 aggregate holds the send's business status. The sample limits a send to three attempts, which
 bounds its stream at eight facts. Decide who resolves unknown and abandoned sends.
+
+## Fan out scheduled commands
+
+For independently due work, schedule a reconciliation command that reads one bounded page of
+candidates and enqueues a typed command per owner through `IRequestQueuePublisher`. For example,
+`ReconcileDueReservations` finds reservations due for expiry and enqueues `ExpireReservation`
+with the reservation and expected expiry. Carry the sweep's causal context and use the application's
+queue credential. The queue worker runs the usual authorization. The reservation owner checks
+whether the expiry still applies before committing. Use the same operation ID for the same reservation
+and expiry, and keep it discoverable until it reaches a terminal outcome. The next sweep also finds
+work that became due during a missed firing.
+
+For a child command with a fixed queue route, the sweep's publication loop can use the causal
+enqueue overload directly. The page carries each child's stable operation ID.
+
+```csharp
+foreach (var reservation in page)
+{
+    await queue.EnqueueAsync(
+        new ExpireReservation(reservation.Id, reservation.DueAt, reservation.OperationId),
+        RequestRouteValues.None, workerCredential, context, ct);
+}
+```
+
+Pass concrete route values for a child route with wildcard segments.
+
+Use `EnqueueOnFiring` when the sweep itself should run as ordinary queue work. The sweep's schedule
+handoff and the sweep's child publications are separate operations. Use a fresh request ID per recurring
+firing by default. Keep each child's operation ID stable across sweeps and redeliveries.
+[Schedule queue handoff](fitz.md#hand-off-single-schedule-firings-to-a-queue)
+
+If the caller needs a batch outcome, give each run or bounded page its own identity and commit its
+intent. A reactor sends the owner commands from that committed intent and records their outcomes
+through the batch owner. Give each child a stable operation ID derived from the run and child
+identity. Keep unknown outcomes pending, and record the business resolution for refusals. If child
+outcomes arrive as later events, let the reactor finish each trigger's work and handle those outcomes
+as separate triggers. Keep required work recoverable from durable state even if a queue handoff
+was acknowledged. [Fitz delivery](fitz.md#queue-acceptance-and-crash-recovery) · [Validation authority]
+
+Use a typed owner command for every child. Advisory discovery can be stale, so a child checks its
+current state at its own commit boundary.
+The [command boundary analyzers](project-structure.md#command-and-stream-boundaries) apply to scheduled
+commands as well. They check direct commits and stream access. Test recovery by missing a firing,
+interrupting between child commits, and losing an acknowledgment after a child commits. For a
+tracked batch, assert that it stays pending until the required outcomes are recorded.
 
 ## Run startup business logic
 

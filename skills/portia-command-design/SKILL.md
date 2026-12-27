@@ -85,6 +85,13 @@ Authorization runs before guards. A guard is advisory for business invariants an
 before the handler checks for replay. Keep mutable business preflight in the handler when a
 committed retry must still recover its result after surrounding state changes.
 
+The command handler requests a decision from its owning aggregate. Cross-feature aggregate reads
+through `IAggregateReader` and read-model queries are valid advisory preflight. Ask another feature
+to change its state by dispatching its command through Portia. When a workflow depends on that
+change, commit the first owner's intent and use a reactor to obtain the participant's committed
+decision. Keep the operation pending until the required outcomes are durable. Moving a write to a
+helper still leaves it on the command's execution path.
+
 ## Evaluate the request in this order
 
 | Check | Result |
@@ -97,17 +104,36 @@ committed retry must still recover its result after surrounding state changes.
 Put the final identity check in the same `IAggregateExecutor` decision that decides whether to
 append. A preflight refusal applies only if that hydrated owner still has no outcome for this ID.
 
-## Good example — post one deposit
+## Fan out scheduled work
+
+Use a scheduled reconciliation command to find a bounded page of due work. When records can
+finish independently, enqueue a typed command per owner using a stable operation ID derived from
+the target and its due window. The queue worker runs the owner's authorization and decision. The
+owner checks whether it is still due and confirms exact replays. Keep unfinished work discoverable
+until the owner records a terminal outcome. [Scheduled fan-out recipe](../../docs/agent-recipes.md#fan-out-scheduled-commands)
+
+When a caller needs a batch outcome, commit the intent in a bounded run or page aggregate. Let a
+reactor dispatch the participant commands with stable child IDs. Keep the batch pending until the
+required committed outcomes arrive, and define how a refusal resolves the batch. Fitz firings can
+be missed and queue acceptance is best effort across crashes. Recover required work from its
+durable intent or due state. [Schedule delivery and recovery](../../docs/fitz.md#schedule-declared-work)
+
+## Example — post one deposit
 
 `DepositFunds` carries the domain deposit ID in `RequestId`, serialized as `deposit_id`. The handler
-uses it to select the transaction stream within the tenant and commit one `TransactionPosted`.
-The account stream owns opening and ownership. The balance projector derives the balance from
-postings. An exact retry with the same deposit ID, account, amount, and actor confirms the original
-posting. A different amount under that ID conflicts. A pause can block a new deposit while an
-authorized exact retry confirms its recorded posting. If the posting commits during a denied
-preflight, the hydrated decision still confirms that exact retry.
-`TransactionPosted.Metadata.Actor` supplies the original actor
-during replay. The `TransactionPosted` payload stays the account ID and amount.
+uses it to select the transaction stream within the tenant. The transaction owns its intent and
+terminal posting outcome. The bounded balance period owns the acceptance or refusal of the posting.
+The account stream supplies the committed opening and ownership. An exact retry with the same
+deposit ID, account, amount, and actor confirms the recorded outcome or resumes pending settlement.
+A different amount under that ID conflicts. A pause can block a new deposit while an authorized
+exact retry confirms an existing one. If a concurrent retry commits during denied preflight,
+the hydrated decision still consults the committed operation first.
+
+Accounts is a deliberate replayable workflow with multiple commits. For the default handoff recipe,
+follow the [Order and Inventory example](../../docs/validation-authority.md#run-the-order-and-inventory-workflow).
+Order commits the placement as pending. A reactor asks Inventory to reserve and then passes the
+committed decision back to Order. An advisory check can pass before Inventory refuses. Replaying
+the same reservation identity recovers the existing outcome after a lost reply.
 
 ## Bad example — replace account state
 
@@ -130,4 +156,6 @@ replacing a published request.
   or race with a commit, test the same ID committing during a denied preflight.
 - For a retry repair on an existing operation, verify that a fact written before the change still
   supplies the evidence needed to confirm the retry.
+- For scheduled fan-out, miss one firing, interrupt a page after some children commit, and lose a
+  child's reply. Assert that the next pass recovers outstanding work and exact retries add no facts.
 - Report the owner, the committed evidence, and the caller's result after a refusal or lost reply.

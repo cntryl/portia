@@ -33,7 +33,7 @@ to mirror a database row or collection position.
 Keep entity methods behind aggregate operations. Rehydrate entity state only from the aggregate's
 owned events in `On<TEvent>` handlers. An entity must not load a repository, receive a service,
 query another stream, or append events of its own. The root decides whether an operation is
-allowed, hydrates the relevant entities, applies the entity rule, and raises a committed fact.
+allowed, replays the relevant entities, applies the entity rule, and raises a fact for its atomic commit.
 Two entities that participate in one invariant can coordinate inside the same aggregate decision;
 entities with independent invariants get separate aggregates or streams.
 

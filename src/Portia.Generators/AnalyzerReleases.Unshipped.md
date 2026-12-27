@@ -22,6 +22,9 @@
 -----------|----------|----------|------
  PORTIA112 | Portia | Warning | Projectors, reactors and request handlers depend on application port interfaces, not concrete projection store classes.
  PORTIA217 | PortiaStructure | Warning | Shared Host setup owns application port bindings and projector identities.
+ PORTIA218 | PortiaStructure | Warning | A command requests commits for two concrete aggregate types in one straight-line region.
+ PORTIA219 | PortiaStructure | Warning | A Core feature requests a commit on another feature's aggregate.
+ PORTIA220 | PortiaStructure | Warning | A Core feature appends directly or a unary handler opens raw event replay.
 
 ### Removed Rules
 

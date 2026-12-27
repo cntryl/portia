@@ -1,6 +1,6 @@
 ---
 name: portia-project-structure
-description: Organize a Portia application and place types by ownership across Common, Core, adapters, hosts, features, roles, and test projects. Use when creating projects, moving files, fixing PORTIA200-217 diagnostics, or wiring feature registration.
+description: Organize a Portia application and place types by ownership across Common, Core, adapters, hosts, features, roles, and test projects. Use when creating projects, moving files, fixing PORTIA200-220 diagnostics, or wiring feature registration.
 license: Apache-2.0
 ---
 
@@ -141,8 +141,7 @@ public static class AccountsPortiaExtensions
 
 ## Use analyzer diagnostics and code fixes
 
-Enable `PortiaProjectStructure` for application conventions. Treat structure diagnostics as
-review inputs, not proof of business correctness:
+Enable `PortiaProjectStructure` for application conventions.
 
 | Diagnostic | Meaning |
 | --- | --- |
@@ -154,8 +153,12 @@ review inputs, not proof of business correctness:
 | `PORTIA209` | Common contract behavior restrictions. |
 | `PORTIA210` | Two-part snake_case wire names and explicit positive versions. |
 | `PORTIA211` | Unimplemented command handlers. |
-| `PORTIA212` | Queries/reactors must not directly hydrate aggregates; use reads or commands. |
+| `PORTIA212` | Queries and reactors reach aggregate hydration through statically bound calls in the same compilation. A query uses a read model. A reactor sends the owning command when it needs a decision. |
 | `PORTIA213`-`217` | Supported project roles, internal registration, Core-layer composition, feature ownership, and adapter composition. |
+
+`PortiaCommandBoundaries` adds `PORTIA218` for multiple commit requests, `PORTIA219` for foreign
+aggregate commits, and `PORTIA220` for raw appends and unary replay. Advisory reads remain valid.
+Review the [scope](../../docs/project-structure.md#command-and-stream-boundaries) before enabling errors.
 
 Use code fixes only after reviewing ownership and cross-project references. Analyzer tests prove
 structure mechanics, not business completeness. The review still must prove authorization,
@@ -163,11 +166,9 @@ atomicity, replay, provider behavior, and authoritative outcomes.
 
 ## Examples
 
-Accounts keeps aggregates in Core, events and requests in Common, projections in Core repositories,
-and Fitz/Cassie code in adapters. Shared Host setup binds ports and checkpoint identity; the API
-only routes and authenticates. A handler that opens SQL, a query that hydrates an aggregate, a
-second feature registration file, or a record placed beside its current provider all obscure
-the owner and belong behind the corresponding adapter, repository, or single feature registration.
+Accounts puts aggregates in Core, requests and events in Common, and Fitz/Cassie providers in
+adapters. Shared Host setup binds ports and checkpoint identity. The API routes and authenticates,
+query handlers use read models through repository ports, and each feature registers its components once.
 
 ## Evidence to produce
 

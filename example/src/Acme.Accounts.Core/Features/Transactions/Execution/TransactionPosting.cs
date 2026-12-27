@@ -253,7 +253,9 @@ sealed class TransactionPosting(
         var pattern = EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea);
         var total = BigInteger.Zero;
 
+#pragma warning disable PORTIA220 // One-time adoption reads committed postings before the first balance period opens.
         await foreach (var record in events.ReadAsync(pattern, EventCursor.Start, ct).ConfigureAwait(false))
+#pragma warning restore PORTIA220
         {
             if (record.Event is TransactionPosted posting && posting.Metadata.AggregateVersion == 1 &&
                 posting.AccountId == accountId && record.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId))

@@ -297,6 +297,34 @@ retain their behavior regardless of this opt-in.
 | PORTIA216 | A feature folder is declared in two Core projects with the same root namespace. | Keep each feature in one Core project. |
 | PORTIA217 | An adapter directly binds an application port or creates a checkpoint identity in its hosting extension. | Register the concrete implementation in the adapter and move the port binding or identity creation to shared Host setup. |
 
+### Command and stream boundaries
+
+Core projects can opt in separately by setting `PortiaCommandBoundaries` to `true` along with
+`PortiaProjectStructure`. These warnings support individual Roslyn severity configuration. Review the
+findings on the application's existing commands before enabling them as build errors.
+
+| Diagnostic | Checks | Use instead |
+| --- | --- | --- |
+| PORTIA218 | One unary command handler requests commits for two distinct, concrete aggregate types in the same straight-line region. Both call sites are included. A commit request can return without appending when the aggregate has nothing pending. | Commit the first owner's fact, then let a reactor ask the second owner for an authoritative outcome. |
+| PORTIA219 | Code in one Core feature directly requests a commit on an aggregate owned by a different feature. | Send a command to the owner through the request pipeline. Keep advisory reads through `IAggregateReader`. |
+| PORTIA220 | A Core feature calls the raw append API, or a unary request handler directly or through a statically resolved helper opens a raw event replay. | Use an aggregate to write, or a read model for ordinary query data. |
+
+For example, a handler that awaits `ExecuteAsync(order, o => AggregateOutcome.Commit(o.Place()), …)`
+and then unconditionally awaits a separate `ExecuteAsync(stock, s => AggregateOutcome.Commit(s.Reserve()), …)`
+requests two commits. The order can commit its intent and remain pending until Inventory's owner commits
+acceptance or refusal. An early stock read can still inform preflight. [Validation authority](validation-authority.md)
+
+The command check uses bound calls and a bounded control-flow analysis of candidate methods. It leaves
+uncertain commit dispositions, alternate paths, retry and exception regions, and same-type stream identity
+to review. It follows statically resolved source helpers within the compilation and leaves dynamic or unresolved
+dispatch to review. The ownership check also recognizes explicit conditional commit requests. Exact record lookups,
+tail cursors, read capability declarations, and raw reads reached only from streaming handlers are outside the
+raw replay check.
+
+Scheduled commands have the same write boundaries. A reconciliation handler can discover due work
+with advisory reads and enqueue a bounded page of typed owner commands.
+[Scheduled fan-out recipe](agent-recipes.md#fan-out-scheduled-commands)
+
 Namespaces follow folders, so a feature named after a reserved word of another .NET language, such
 as `Shared`, would trip CA1716. Portia suppresses CA1716 for a feature segment, as in
 `Shop.Core.Features.Shared.Values`; the diagnostic stays when the reserved word is anywhere else.

@@ -21,6 +21,7 @@ skill governs an absent decision.
 | --- | --- | --- |
 | New invariant, aggregate root, entity, stream identity, lifecycle, or growing history | `portia-aggregate-design` | `portia-command-design` for caller input; `portia-event-design` for new facts |
 | New or changed command, retry, refusal, expected revision, or caller outcome | `portia-command-design` | `portia-aggregate-design` for ownership; `portia-request-authorization` for access |
+| Scheduled reconciliation or command fan-out | `portia-command-design` | `portia-request-authorization` for scheduled authority; `portia-reactor-design` and `portia-validation-authority` for a durable batch outcome |
 | New event, payload, discriminator, event schema, or upcaster | `portia-event-design` | `portia-aggregate-design` for the committing decision |
 | New query, read model, absence, freshness, pagination, or change feed | `portia-query-design` | `portia-projector-design` when facts build the model; `portia-request-authorization` for access |
 | Projection, checkpoint, rebuild, native query, or custom storage adapter | `portia-projector-design` | `portia-query-design` for the served promise; `portia-event-design` for fact ordering |

@@ -45,6 +45,10 @@ sealed record CaseSpec(string Kind, string Operation, string Component = "all")
         new("analyzers", "reactors", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "unrelated-types", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "repeated-calls", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries-handler-edit", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries-helper-edit", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries-findings", nameof(ApplicationBoundaryAnalyzer)),
         new("analyzers", "ownership-wide", nameof(ApplicationStructureAnalyzer)),
         new("analyzers", "ownership-hot", nameof(ApplicationStructureAnalyzer)),
         .. FixFixture.Names.SelectMany(name => FixStages
@@ -112,6 +116,8 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             "generators" => PrepareGenerators(spec, size, ct),
             "analyzers" when spec.Operation is "active" or "irrelevant" => PrepareAnalyzerScenario(spec, size, ct),
             "analyzers" when spec.Operation is "ownership-wide" or "ownership-hot" => PrepareOwnershipPublication(spec, size, ct),
+            "analyzers" when spec.Operation.StartsWith("command-boundaries", StringComparison.Ordinal) =>
+                await PrepareCommandBoundariesAsync(spec, size, ct).ConfigureAwait(false),
             "analyzers" => PrepareAnalyzers(spec, size, ct),
             "fixes" => await PrepareFixAsync(spec, size, ct).ConfigureAwait(false),
             _ => throw new ArgumentException("Unknown case kind: " + spec.Kind, nameof(spec))
