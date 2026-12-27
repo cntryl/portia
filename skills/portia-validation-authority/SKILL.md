@@ -36,6 +36,7 @@ complete. Authority comes from the participant's atomic decision and committed o
 1. Start with the local invariant and name the owner that can commit it. Put state-changing
    business validation in that aggregate, not in a guard or projection.
 2. Put proactive checks in the narrowest preflight that can safely reject predictable failures.
+   A handler may read another aggregate through `IAggregateReader` or consult a read model.
    Recheck identity and hydrate the authoritative owner before the final append.
 3. When work depends on another owner's condition, record pending state and send a typed
    participant command under a stable business operation or effect identity.

@@ -94,6 +94,8 @@ static partial class Campaign
 
     public static string FixtureHash(CaseSpec spec, string size) => spec.Kind == "accounts" ? AccountsFixture.Load(spec.Component).Identity :
         spec.Kind == "applications" ? ApplicationFixture.Create(size).Identity :
+        spec.Kind == "analyzers" && spec.Operation.StartsWith("command-boundaries", StringComparison.Ordinal) ?
+            BenchmarkCase.CommandBoundaryInputHash(spec, size) :
         spec.Kind == "analyzers" && spec.Operation is "active" or "irrelevant" ? BenchmarkCase.AnalyzerInputHash(size, spec.Operation == "active") :
         CompilerHost.Hash(string.Join("\n", (spec.Operation is "ownership-wide" or "ownership-hot"
                 ? BenchmarkCase.OwnershipInput(spec, size) : CompilerFixture.Create(size).Compilation).SyntaxTrees

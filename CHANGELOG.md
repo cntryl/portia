@@ -4,6 +4,16 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.6
+
+- Opt in to `PortiaCommandBoundaries` alongside `PortiaProjectStructure` to detect multiple commit
+  requests on a command path (`PORTIA218`), commit requests against another feature's aggregate
+  (`PORTIA219`), and direct event appends or unary replay (`PORTIA220`). Advisory reads and dispatch
+  through the owning feature's commands remain supported. [Rule scope](docs/project-structure.md#command-and-stream-boundaries)
+- Portia's skills and recipes now describe scheduled reconciliation with bounded due-work scans,
+  queued owner commands, and recovery under stable child operation identities.
+  [Scheduled fan-out](docs/agent-recipes.md#fan-out-scheduled-commands)
+
 ## 0.26.5
 
 - **Some Fitz checkpoints saved by 0.26.4 or earlier do not resume.** Fitz stores now need the identity of

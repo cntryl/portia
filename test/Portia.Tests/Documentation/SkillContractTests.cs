@@ -200,6 +200,7 @@ public sealed class SkillContractTests
         "portia-aggregate-design")]
     [InlineData("New or changed command, retry, refusal, expected revision, or caller outcome",
         "portia-command-design")]
+    [InlineData("Scheduled reconciliation or command fan-out", "portia-command-design")]
     [InlineData("Work crossing aggregates or external participants", "portia-validation-authority")]
     [InlineData("Projection, checkpoint, rebuild, native query, or custom storage adapter",
         "portia-projector-design")]

@@ -5,6 +5,7 @@
     <IsPortiaExampleProject>true</IsPortiaExampleProject>
     <RootNamespace>$(MSBuildProjectName)</RootNamespace>
     <PortiaProjectStructure>true</PortiaProjectStructure>
+    <PortiaCommandBoundaries>true</PortiaCommandBoundaries>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
 

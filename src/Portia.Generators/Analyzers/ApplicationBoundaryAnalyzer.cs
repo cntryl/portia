@@ -11,7 +11,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Checks application dependencies, registration ownership, and request execution boundaries.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
+public sealed partial class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor Dependency = new("PORTIA206",
         "Application dependency crosses its project boundary",
@@ -53,7 +53,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature, AdapterComposition];
+        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature,
+            AdapterComposition, MultipleCommits, ForeignCommit, RawEventStream];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -73,6 +74,11 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var hydrationCalls = project.Role == "Core"
                 ? new HydrationCallGraph(start.Compilation.Assembly)
                 : null;
+            var commandBoundaries = hydrationCalls is not null && start.Options.AnalyzerConfigOptionsProvider.GlobalOptions
+                .TryGetValue("build_property.PortiaCommandBoundaries", out var enabled)
+                && string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase)
+                    ? new CommandBoundaryChecks(start.Compilation, project, hydrationCalls)
+                    : null;
             start.RegisterCompilationEndAction(end =>
             {
                 AnalyzeDependencies(end, project);
@@ -86,9 +92,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     ReportSplitFeatures(end, project);
 
                 hydrationCalls?.Report(end);
+                commandBoundaries?.Report(end);
             });
             start.RegisterOperationAction(operation =>
-                    AnalyzeInvocation(operation, project, registrations, registeredHandlers, registeredGroups, hydrationCalls),
+                    AnalyzeInvocation(operation, project, registrations, registeredHandlers, registeredGroups, hydrationCalls, commandBoundaries),
                 OperationKind.Invocation);
 
             if (project.Role == "Adapter")
@@ -370,11 +377,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         ConcurrentBag<(Location Location, string Feature)> registrations,
         ConcurrentBag<INamedTypeSymbol> registeredHandlers,
         ConcurrentBag<INamedTypeSymbol> registeredGroups,
-        HydrationCallGraph? hydrationCalls
+        HydrationCallGraph? hydrationCalls,
+        CommandBoundaryChecks? commandBoundaries
     )
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+        commandBoundaries?.Observe(context, invocation);
 
         if (hydrationCalls is not null && context.ContainingSymbol is IMethodSymbol caller)
         {
@@ -412,6 +421,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         readonly Dictionary<ISymbol, HashSet<ISymbol>> _callersByTarget = [with(SymbolEqualityComparer.Default)];
         readonly HashSet<ISymbol> _reachesHydration = [with(SymbolEqualityComparer.Default)];
         readonly List<(IMethodSymbol Caller, IMethodSymbol Target, SyntaxNode Site, bool Direct)> _readCalls = [];
+
+        public HashSet<ISymbol>? Callers(ISymbol target) => _callersByTarget.TryGetValue(target, out var callers) ? callers : null;
 
         static Dictionary<ISymbol, string> FindReadEntries(Compilation compilation, CancellationToken ct)
         {

@@ -55,8 +55,10 @@ check that production startup rejects that configuration.
 Use enabled analyzers for known boundaries. `PORTIA033` checks actor marker declarations in
 opted-in projects. `PORTIA035` checks that GET mappings use a read-only request or an explicit
 side-effect allowance. `PORTIA212` checks statically bound aggregate calls from queries and
-reactors in the same compilation. Check the application's actual rules and registrations, then
-use code and tests to verify business ownership, history bounds, replayed intent, and I/O cost.
+reactors in the same compilation. With `PortiaCommandBoundaries` enabled, `PORTIA218`–`PORTIA220`
+report proven multiple commit requests, foreign aggregate commits, and direct stream access in their
+documented scope. Follow helpers during review and preserve advisory reads. Check the application's
+rules and registrations, then use code and tests to verify ownership, history bounds, replay, and I/O cost.
 
 ## Adversarial review — trace a failure against each changed guarantee
 

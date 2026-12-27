@@ -133,12 +133,14 @@ static class CompilerHost
     }
 }
 
-sealed class FixtureOptions(string role, bool enabled = true, bool requireRequestActor = false) : AnalyzerConfigOptionsProvider
+sealed class FixtureOptions(string role, bool enabled = true, bool requireRequestActor = false, bool commandBoundaries = false)
+    : AnalyzerConfigOptionsProvider
 {
     readonly Values _values = new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["build_property.PortiaRequireRequestActor"] = requireRequestActor ? "true" : "false",
         ["build_property.PortiaProjectStructure"] = enabled ? "true" : "false",
+        ["build_property.PortiaCommandBoundaries"] = commandBoundaries ? "true" : "false",
         ["build_property.MSBuildProjectDirectory"] = "/benchmark/Bench." + role,
         ["build_property.MSBuildProjectName"] = "Bench." + role,
         ["build_property.RootNamespace"] = "Bench." + role,

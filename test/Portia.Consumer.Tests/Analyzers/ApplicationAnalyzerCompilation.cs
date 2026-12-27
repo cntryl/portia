@@ -18,7 +18,8 @@ static class ApplicationAnalyzerCompilation
         MetadataReference[]? references = null,
         string? assemblyName = null,
         string? projectRole = null,
-        string? editorConfigProjectRole = null
+        string? editorConfigProjectRole = null,
+        bool commandBoundaries = false
     )
     {
         var directory = projectDirectory ?? "/workspace/" + projectName;
@@ -27,7 +28,7 @@ static class ApplicationAnalyzerCompilation
             diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var diagnostics = compilation
             .WithAnalyzers([analyzer], Options(projectName, directory, rootNamespace, enabled, isTest, projectRole,
-                editorConfigProjectRole))
+                editorConfigProjectRole, commandBoundaries))
             .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
         return diagnostics;
@@ -66,12 +67,14 @@ static class ApplicationAnalyzerCompilation
         bool enabled = true,
         bool isTest = false,
         string? projectRole = null,
-        string? editorConfigProjectRole = null
+        string? editorConfigProjectRole = null,
+        bool commandBoundaries = false
     )
     {
         var values = new Dictionary<string, string>
         {
             ["build_property.PortiaProjectStructure"] = enabled ? "true" : "false",
+            ["build_property.PortiaCommandBoundaries"] = commandBoundaries ? "true" : "false",
             ["build_property.MSBuildProjectDirectory"] = directory,
             ["build_property.MSBuildProjectName"] = projectName,
             ["build_property.RootNamespace"] = rootNamespace ?? projectName,
