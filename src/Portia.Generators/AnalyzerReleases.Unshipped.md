@@ -28,6 +28,8 @@
  PORTIA221 | PortiaStructure | Warning | A unary command handler dispatches another command through the request bus.
  PORTIA222 | PortiaStructure | Warning | Core feature code ignores an awaited command or aggregate execution result.
  PORTIA223 | PortiaStructure | Error | A command can reach the same aggregate save again in a loop.
+ PORTIA224 | PortiaStructure | Warning | A command can save twice on one path if a conditional save succeeds.
+ PORTIA225 | PortiaStructure | Warning | A loop can repeat a successful conditional save in one command.
 
 ### Removed Rules
 

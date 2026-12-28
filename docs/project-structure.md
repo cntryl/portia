@@ -305,8 +305,8 @@ events can complete without an append, as on an exact retry. Separate branches o
 each contain a save when a single execution can reach only one of them.
 
 Core projects can opt in separately by setting `PortiaCommandBoundaries` to `true` along with
-`PortiaProjectStructure`. `PORTIA218` and `PORTIA223` are errors when enabled. Each diagnostic
-supports individual Roslyn severity configuration.
+`PortiaProjectStructure`. `PORTIA218` and `PORTIA223` are errors when enabled. The other rules
+default to warnings. Each diagnostic supports individual Roslyn severity configuration.
 
 | Diagnostic | Checks | Use instead |
 | --- | --- | --- |
@@ -316,19 +316,59 @@ supports individual Roslyn severity configuration.
 | PORTIA221 | A unary command handler dispatches another command through the request bus, directly or through a statically resolved source helper. | Commit the first owner's fact and let a reactor dispatch the next command. A handler that only forwards a command can route the entry point to the owning command. |
 | PORTIA222 | Core feature code awaits a command dispatch or aggregate execution and ignores its result. | Return the outcome, handle failure, or pass it to the code responsible for resolving it. |
 | PORTIA223 | A loop in a unary command handler can return to an aggregate save. | Save once or fan out typed owner commands from a reactor or through a queue. |
+| PORTIA224 | A command path can save twice when at least one save depends on `CommitOnSuccess`. The warning includes both calls. | Keep one owner's changes together. Have a reactor request the next owner's decision. |
+| PORTIA225 | A loop can return to a `CommitOnSuccess` call after it succeeds. | Give independent operations their own commands and stable identities. |
 
 For example, a handler that awaits `ExecuteAsync(order, o => AggregateOutcome.Commit(o.Place()), …)`
 and then unconditionally awaits a separate `ExecuteAsync(stock, s => AggregateOutcome.Commit(s.Reserve()), …)`
 requests two commits. The order can commit its intent and remain pending until Inventory's owner commits
 acceptance or refusal. An early stock read can still inform preflight. [Validation authority](validation-authority.md)
 
-The save checks use bound calls and control flow. They follow statically resolved, straight-line
-source helpers. The loop check covers `foreach`, `while`, `do`, and `for` without a condition. A
-loop that always returns or breaks at its save cannot repeat that call site. The checks leave
-uncertain commit dispositions, correlated conditions, exception regions, counted `for` loops,
-and unresolved dispatch to review. The ownership check also recognizes explicit conditional commit
-requests. Exact record lookups, tail cursors, read capability declarations, and raw reads reached
-only from streaming handlers are outside the raw replay check.
+The checks count save requests even when there are no pending events. They treat `SaveAsync`,
+`Commit` and a visibly successful `CommitOnSuccess` as definite requests. They skip `Discard` and
+`CommitOnSuccess` with an explicit failure. When an aggregate method supplies the result,
+`CommitOnSuccess` usually depends on a decision made at runtime. The analyzer reports one
+pair and one repeatable save at most per handler. A definite pair takes precedence over a
+conditional pair, and the same priority applies to loops.
+
+```csharp
+// PORTIA224 points to both calls. Reaching the second means the first succeeded.
+var placed = await executor.ExecuteAsync(order, o => AggregateOutcome.CommitOnSuccess(o.Place()), context, ct);
+if (!placed.IsSuccess)
+    return placed;
+
+return await executor.ExecuteAsync(stock, s => AggregateOutcome.CommitOnSuccess(s.Reserve()), context, ct);
+```
+
+If the second decision refuses, the caller sees that failure and the first owner's committed
+events remain available for replay. Keep the order pending until Inventory records acceptance
+or refusal. On replay, use the same reservation identity to recover that outcome.
+
+The reverse guard, `if (placed.IsSuccess) return placed;`, reaches a fallback only after
+`CommitOnSuccess` discarded the first decision. That path stays quiet. A loop that exits on success
+can likewise retry after a discard. A plain `Commit` can persist a refusal, so the same guard
+cannot rule out a second save there.
+
+The save checks follow statically resolved, straight-line source helpers. They recognize a direct
+`IsSuccess` check or its negation on the awaited result or a local just assigned that result,
+including through a helper that returns it unchanged. More complex guards can produce warnings.
+The loop checks cover `foreach`, `while`, `do`, and `for` without a condition. A loop that always
+returns or breaks at its save cannot repeat that call site. Review opaque callbacks, correlated
+conditions, exception regions, counted `for` loops and unresolved calls separately. The ownership
+check also recognizes conditional commits. Exact record lookups, tail cursors, read capability
+declarations, and raw reads reached only from streaming handlers are outside the raw replay check.
+
+To adopt the conditional checks in a project that treats warnings as errors, start with
+suggestions in `.editorconfig`. Review the findings, then change each severity to `error` when
+ready. For a reviewed exception, document why only one save can commit and scope a
+`#pragma warning disable` and `restore` to the handler declaration for `PORTIA224` or the loop's
+save call for `PORTIA225`.
+
+```ini
+[*.cs]
+dotnet_diagnostic.PORTIA224.severity = suggestion
+dotnet_diagnostic.PORTIA225.severity = suggestion
+```
 
 `PORTIA221` also reports a handler that only forwards a command. It covers `SendAsync` and
 `DispatchAsync` when the dispatched request has a concrete static type. A read-only request or

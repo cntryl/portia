@@ -4,6 +4,23 @@ namespace Cntryl.Portia.Consumer;
 
 public sealed class CompilerBenchmarkHarnessTests
 {
+    [Theory]
+    [InlineData("command-boundaries-conditional", 0)]
+    [InlineData("command-boundaries-conditional-findings", 50)]
+    public async Task ShouldExerciseConditionalSavesGivenCommandBoundaryWorkload(string workload, int findings)
+    {
+        // Arrange
+        var scenario = new CaseSpec("analyzers", workload, nameof(ApplicationBoundaryAnalyzer));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var sample = await BenchmarkCase.MeasureAsync(scenario, "minimal", 0, ct: ct);
+
+        // Assert
+        Assert.Contains(scenario, CaseSpec.All());
+        Assert.Equal(findings, sample.Evidence.Diagnostics);
+    }
+
     [Fact]
     public void ShouldRejectDifferentAnalyzerAssemblyGivenCalibrationWithIdenticalHarness()
     {

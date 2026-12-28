@@ -156,8 +156,10 @@ Enable `PortiaProjectStructure` for application conventions.
 | `PORTIA212` | Queries and reactors reach aggregate hydration through statically bound calls in the same compilation. A query uses a read model. A reactor sends the owning command when it needs a decision. |
 | `PORTIA213`-`217` | Supported project roles, internal registration, Core-layer composition, feature ownership, and adapter composition. |
 
-`PortiaCommandBoundaries` adds `PORTIA218` for multiple commit requests, `PORTIA219` for foreign
-aggregate commits, and `PORTIA220` for raw appends and unary replay. Advisory reads remain valid.
+`PortiaCommandBoundaries` checks multiple saves on one path and repeated saves in loops.
+Definite saves use `PORTIA218` and `PORTIA223`. Conditional saves use `PORTIA224` and `PORTIA225`.
+`PORTIA219`–`PORTIA222` cover foreign commits, raw streams, nested dispatch and ignored results.
+Advisory reads remain valid.
 Review the [scope](../../docs/project-structure.md#command-and-stream-boundaries) before enabling errors.
 
 Use code fixes only after reviewing ownership and cross-project references. Analyzer tests prove

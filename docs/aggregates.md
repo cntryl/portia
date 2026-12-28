@@ -83,6 +83,8 @@ aggregates.ExecuteAsync(transaction,
 `AggregateOutcome.CommitOnSuccess(result)` covers the usual decision. Use
 `AggregateOutcome.Commit(result)` or `AggregateOutcome.Discard(result)` when the recorded
 outcome and the result returned to the caller require different policies.
+The optional [command boundary checks](project-structure.md#command-and-stream-boundaries)
+warn when a successful `CommitOnSuccess` can lead to multiple saves in one command.
 
 During `ExecuteAsync`, Portia captures actor, cause, correlation, execution ID, and trace once.
 Each raised fact sees that attribution in `Apply` and on replay. The default metadata factory takes

@@ -102,8 +102,15 @@ each query call site.
 50 to 1,000 command handlers, shared helpers, alternate branches and unrelated calls. Use the
 `command-boundaries-handler-edit` and `command-boundaries-helper-edit` cases for compiler reuse
 after changing one source document. All three use inputs whose findings are identical in the baseline
-and candidate. `command-boundaries-findings` verifies the six findings independently of paired
-timing. Run A/A calibration first and apply the [performance budgets](../../docs/compiler-benchmarks.md#comparisons-and-decision-rules).
+and candidate. `command-boundaries-findings` verifies all eight findings independently of timing.
+
+Use `command-boundaries-conditional` to measure clean `CommitOnSuccess` handlers, including
+mutually exclusive branches, a fallback after refusal, and a loop that exits on success.
+`command-boundaries-conditional-findings` scales the number of warnings with the handler count.
+Half of the handlers have a guarded pair (`PORTIA224`) and half can repeat a successful save
+(`PORTIA225`). Compare this case only between revisions that report both warnings. The evidence
+hash includes the two call sites for each pair. Run A/A calibration first and apply the
+[performance budgets](../../docs/compiler-benchmarks.md#comparisons-and-decision-rules).
 
 The `analyzers/<component>/active` and `analyzers/<component>/irrelevant` cases share Common and Core
 inputs. `all` runs the suite concurrently and `compiler` collects compiler diagnostics on the same

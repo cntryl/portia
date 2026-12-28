@@ -9,6 +9,8 @@ public sealed class CommandBoundaryAnalyzerTests
     const string First = "await executor.ExecuteAsync(new Order(), order => AggregateOutcome.Commit(order.Change()), context, ct)";
     const string FirstOnOrder = "await executor.ExecuteAsync(order, value => AggregateOutcome.Commit(value.Change()), context, ct)";
     const string Second = "await executor.ExecuteAsync(new Stock(), stock => AggregateOutcome.Commit(stock.Change()), context, ct)";
+    const string ConditionalOrder = "await executor.ExecuteAsync(new Order(), order => AggregateOutcome.CommitOnSuccess(order.Change()), context, ct)";
+    const string ConditionalStock = "await executor.ExecuteAsync(new Stock(), stock => AggregateOutcome.CommitOnSuccess(stock.Change()), context, ct)";
     const string Send = "requests.SendAsync(new ReconcileChild(Uuid.Empty), context, ct)";
 
     [Theory]
@@ -171,6 +173,246 @@ public sealed class CommandBoundaryAnalyzerTests
     }
 
     [Theory]
+    [InlineData(ConditionalOrder, ConditionalStock, "if (!placed.IsSuccess) return placed;")]
+    [InlineData(ConditionalOrder, ConditionalStock, "")]
+    [InlineData(ConditionalOrder, Second, "")]
+    [InlineData(First, ConditionalStock, "")]
+    [InlineData(First, ConditionalStock, "if (!placed.IsSuccess) return placed;")]
+    [InlineData(First, ConditionalStock, "if (placed.IsSuccess) return placed;")]
+    [InlineData(ConditionalOrder, Second, "if (!placed.IsSuccess) return placed;")]
+    [InlineData(ConditionalOrder, Second, "placed = Result.Failure(RequestError.Conflict(\"Other\")); if (placed.IsSuccess) return placed;")]
+    [InlineData(ConditionalOrder, ConditionalOrder, "if (!placed.IsSuccess) return placed;")]
+    public void ShouldWarnAtBothSitesGivenAPossibleSecondSave(string first, string second, string guard)
+    {
+        // Arrange
+        var body = $"var placed = {first}.ConfigureAwait(false); {guard} var reserved = {second}; return placed.IsSuccess ? reserved : placed;";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA224", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Equal("HandleAsync", Source(diagnostic.Location));
+        Assert.Equal([first[6..], second[6..]], diagnostic.AdditionalLocations.Select(Source));
+    }
+
+    [Theory]
+    [InlineData(ConditionalOrder, ConditionalStock)]
+    [InlineData(ConditionalOrder, Second)]
+    [InlineData(First, ConditionalStock)]
+    public void ShouldPreserveBothSitesGivenADirectSuccessGuard(string first, string second)
+    {
+        // Arrange
+        var body = $"var a = {first}; if (!a.IsSuccess) return a; return {second}.ConfigureAwait(false);";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA224", diagnostic.Id);
+        Assert.Equal([first[6..], second[6..]], diagnostic.AdditionalLocations.Select(Source));
+    }
+
+    [Fact]
+    public void ShouldStillReportAnUnusedResultGivenADifferentGuardedResult()
+    {
+        // Arrange
+        const string body = $"var a = {ConditionalOrder}; var b = {ConditionalStock}; if (!b.IsSuccess) return b; return Result.Success;";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var unused = Assert.Single(diagnostics, item => item.Id == "PORTIA222");
+        Assert.Equal(ConditionalOrder[6..], Source(unused.Location));
+        _ = Assert.Single(diagnostics, item => item.Id == "PORTIA224");
+    }
+
+    [Fact]
+    public void ShouldReportBothWarningsGivenAnIgnoredResultBeforeAConditionalSave()
+    {
+        // Arrange
+        const string body = $"{First}; return {ConditionalStock};";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        Assert.Equal(["PORTIA222", "PORTIA224"], diagnostics.Select(item => item.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("while (context.Request.First)")]
+    [InlineData("foreach (var id in context.Request.Due ?? [])")]
+    [InlineData("for (;;)")]
+    public void ShouldWarnAtTheConditionalSaveGivenALoopThatContinuesOnSuccess(string loop)
+    {
+        // Arrange
+        var body = $"{loop} {{ var result = {ConditionalOrder}; if (!result.IsSuccess) return result; }} return Result.Success;";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA225", diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Equal(ConditionalOrder[6..], Source(diagnostic.Location));
+    }
+
+    [Theory]
+    [InlineData($"if (context.Request.First) return {ConditionalOrder}; return {ConditionalStock};")]
+    [InlineData($"return context.Request.First switch {{ true => {ConditionalOrder}, false => {Second} }};")]
+    [InlineData($"var placed = {ConditionalOrder}.ConfigureAwait(false); if (placed.IsSuccess) return placed; return {ConditionalStock};")]
+    [InlineData($"Result placed; placed = {ConditionalOrder}; if (!placed.IsSuccess) return {Second}; return placed;")]
+    [InlineData($"if (({ConditionalOrder}).IsSuccess) return Result.Success; return {Second};")]
+    [InlineData($"while (context.Request.First) {{ var result = {ConditionalOrder}; if (result.IsSuccess) break; }} return Result.Success;")]
+    [InlineData($"Result result; do {{ result = {ConditionalOrder}; }} while (!result.IsSuccess); return result;")]
+    [InlineData($"foreach (var id in context.Request.Due ?? []) {{ return {ConditionalOrder}; }} return Result.Success;")]
+    [InlineData($"do {{ var result = {ConditionalOrder}; if (!result.IsSuccess) return result; }} while (false); return Result.Success;")]
+    [InlineData($"var a = {ConditionalOrder}; if (!a.IsSuccess) return a; return await executor.ExecuteAsync(new Stock(), s => AggregateOutcome.Discard(s.Change()), context, ct);")]
+    [InlineData($"var a = {ConditionalOrder}; if (!a.IsSuccess) return a; return await executor.ExecuteAsync(new Stock(), s => {{ s.Change(); return AggregateOutcome.CommitOnSuccess(Result.Failure(RequestError.Conflict(\"No\"))); }}, context, ct);")]
+    public void ShouldKeepQuietGivenAtMostOneSuccessfulConditionalSave(string body)
+    {
+        // Arrange
+        var source = body;
+
+        // Act
+        var diagnostics = Analyze(source);
+
+        // Assert
+        Assert.Empty(diagnostics);
+    }
+
+    [Fact]
+    public void ShouldKeepThePairWarningGivenASuppressedLoopWarning()
+    {
+        // Arrange
+        const string body = $$"""
+            var first = {{ConditionalOrder}};
+            if (!first.IsSuccess) return first;
+            foreach (var id in context.Request.Due ?? [])
+            {
+                #pragma warning disable PORTIA225
+                var next = {{ConditionalStock}};
+                #pragma warning restore PORTIA225
+                if (!next.IsSuccess) return next;
+            }
+            return Result.Success;
+            """;
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA224", diagnostic.Id);
+        Assert.Equal([ConditionalOrder[6..], ConditionalStock[6..]], diagnostic.AdditionalLocations.Select(Source));
+    }
+
+    [Fact]
+    public void ShouldKeepBothCertainSitesGivenAnEarlierConditionalSave()
+    {
+        // Arrange
+        const string body = $"var a = {ConditionalOrder}; if (!a.IsSuccess) return a; var b = {First}; if (!b.IsSuccess) return b; return {Second};";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA218", diagnostic.Id);
+        Assert.Equal([First[6..], Second[6..]], diagnostic.AdditionalLocations.Select(Source));
+    }
+
+    [Fact]
+    public void ShouldWarnAtTheTwoCallsGivenOneConditionalSaveHelper()
+    {
+        // Arrange
+        const string helper = "ValueTask<Result> Save(Order order, IExecutionContext parent, CancellationToken token) => executor.ExecuteAsync(order, o => AggregateOutcome.CommitOnSuccess(o.Change()), parent, token);";
+        const string body = "var a = await Save(new Order(), context, ct); if (!a.IsSuccess) return a; return await Save(new Order(), context, default);";
+
+        // Act
+        var diagnostics = Analyze(body, helper);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA224", diagnostic.Id);
+        Assert.Equal(["Save(new Order(), context, ct)", "Save(new Order(), context, default)"], diagnostic.AdditionalLocations.Select(Source));
+    }
+
+    [Theory]
+    [InlineData("return await", "", false)]
+    [InlineData("var result = await", "return RequestError.Conflict(result.IsSuccess.ToString());", true)]
+    public void ShouldDistinguishRefusalGivenAHelperThatCanChangeTheResult(string prefix, string suffix, bool warns)
+    {
+        // Arrange
+        var helper = $$"""
+            async ValueTask<Result> Place(IRequestContext<Place> context, CancellationToken ct)
+            {
+                {{prefix}} executor.ExecuteAsync(new Order(), o => AggregateOutcome.CommitOnSuccess(o.Change()), context, ct).ConfigureAwait(false);
+                {{suffix}}
+            }
+            """;
+        const string body = $"var a = await Place(context, ct); if (a.IsSuccess) return a; return {Second};";
+
+        // Act
+        var diagnostics = Analyze(body, helper);
+
+        // Assert
+        Assert.Equal(warns, diagnostics.Any(item => item.Id == "PORTIA224"));
+    }
+
+    [Theory]
+    [InlineData("if (!a.IsSuccess) return a.Error;", true)]
+    [InlineData("if (a.IsSuccess) return Result.Success;", false)]
+    public void ShouldFollowSuccessGivenATypedConditionalResult(string guard, bool warns)
+    {
+        // Arrange
+        var body = $"var a = await executor.ExecuteAsync(new Order(), o => AggregateOutcome.CommitOnSuccess(o.TryChange()), context, ct); {guard} return {Second};";
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        Assert.Equal(warns, diagnostics.Any(item => item.Id == "PORTIA224"));
+    }
+
+    [Fact]
+    public void ShouldKeepTheCertainLoopErrorGivenTwoDifferentRepeatableSaves()
+    {
+        // Arrange
+        const string body = $$"""
+            if (context.Request.First)
+            {
+                foreach (var id in context.Request.Due ?? [])
+                {
+                    var a = {{ConditionalOrder}};
+                    if (!a.IsSuccess) return a;
+                }
+                return Result.Success;
+            }
+            foreach (var id in context.Request.Due ?? [])
+            {
+                var b = {{Second}};
+                if (!b.IsSuccess) return b;
+            }
+            return Result.Success;
+            """;
+
+        // Act
+        var diagnostics = Analyze(body);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA223", diagnostic.Id);
+        Assert.Equal(Second[6..], Source(diagnostic.Location));
+    }
+
+    [Theory]
     [InlineData($"var order = new Order(); {FirstOnOrder}; return {FirstOnOrder};")]
     [InlineData($"var placed = {First}; if (!placed.IsSuccess) return placed; return {Second};")]
     [InlineData($"switch (context.Request.First) {{ case true: {First}; goto default; default: return {Second}; }}")]
@@ -284,7 +526,6 @@ public sealed class CommandBoundaryAnalyzerTests
     [InlineData($"if (context.Request.First) {{ {First}; }} if (!context.Request.First) return {Second}; return Result.Success;")]
     [InlineData($"return {First};\n#pragma warning disable CS0162\nreturn {Second};")]
     [InlineData($"{First}; return await executor.ExecuteAsync(new Stock(), stock => AggregateOutcome.Discard(stock.Change()), context, ct);")]
-    [InlineData($"{First}; return await executor.ExecuteAsync(new Stock(), stock => AggregateOutcome.CommitOnSuccess(stock.Change()), context, ct);")]
     [InlineData($"try {{ {First}; }} catch (EventStreamConcurrencyException) {{ return {Second}; }} return Result.Success;")]
     [InlineData($"while (context.Request.First) {{ return {First}; }} return {Second};")]
     [InlineData($"if (context.Request.First) return Result.Success; {First}; return await executor.ExecuteAsync(new Stock(), _ => AggregateOutcome.Commit(Result.Success), context, ct);")]
@@ -299,7 +540,7 @@ public sealed class CommandBoundaryAnalyzerTests
         var diagnostics = Analyze(source);
 
         // Assert
-        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA218");
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA218" or "PORTIA224");
     }
 
     [Fact]
@@ -586,13 +827,14 @@ public sealed class CommandBoundaryAnalyzerTests
     public void ShouldKeepNewRulesQuietGivenAnIneligibleProject(bool commandBoundaries, bool layout, bool isTest, string role)
     {
         // Arrange
-        const string body = $"writer.AppendAsync(default, 0, [], ct); await {Send}; {First}; return {Second};";
+        const string body = $"writer.AppendAsync(default, 0, [], ct); await {Send}; while (context.Request.First) {{ {ConditionalOrder}; }} {First}; return {Second};";
 
         // Act
         var diagnostics = Analyze(body, commandBoundaries: commandBoundaries, layout: layout, isTest: isTest, role: role);
 
         // Assert
-        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA218" or "PORTIA219" or "PORTIA220" or "PORTIA221");
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA218" or "PORTIA219" or "PORTIA220" or "PORTIA221"
+            or "PORTIA222" or "PORTIA223" or "PORTIA224" or "PORTIA225");
     }
 
     static string Source(Location location) => location.SourceTree!.GetText().ToString(location.SourceSpan);
@@ -649,6 +891,7 @@ public sealed class CommandBoundaryAnalyzerTests
         public sealed class {{aggregate}}(string streamId = "{{aggregate}}") : Aggregate(Uuid.Empty, new EventStreamAddress("r", "a", streamId))
         {
             public Result Change() => Result.Success;
+            public Result<bool> TryChange() => Result<bool>.Success(true);
         }
         """;
 }
