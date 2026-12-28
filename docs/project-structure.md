@@ -299,30 +299,77 @@ retain their behavior regardless of this opt-in.
 
 ### Command and stream boundaries
 
+A command execution can save one aggregate at most once. That save can append several events,
+and each committed event can feed multiple reactors and projectors. A decision with no pending
+events can complete without an append, as on an exact retry. Separate branches or switch arms can
+each contain a save when a single execution can reach only one of them.
+
 Core projects can opt in separately by setting `PortiaCommandBoundaries` to `true` along with
-`PortiaProjectStructure`. These warnings support individual Roslyn severity configuration. Review the
-findings on the application's existing commands before enabling them as build errors.
+`PortiaProjectStructure`. `PORTIA218` and `PORTIA223` are errors when enabled. Each diagnostic
+supports individual Roslyn severity configuration.
 
 | Diagnostic | Checks | Use instead |
 | --- | --- | --- |
-| PORTIA218 | One unary command handler requests commits for two distinct, concrete aggregate types in the same straight-line region. Both call sites are included. A commit request can return without appending when the aggregate has nothing pending. | Commit the first owner's fact, then let a reactor ask the second owner for an authoritative outcome. |
-| PORTIA219 | Code in one Core feature directly requests a commit on an aggregate owned by a different feature. | Send a command to the owner through the request pipeline. Keep advisory reads through `IAggregateReader`. |
+| PORTIA218 | One supported path through a unary command handler requests two saves, including to the same aggregate. Both call sites are included. | Record all events for one owner's decision in a single save. Use a reactor to ask any additional owner for an authoritative outcome. |
+| PORTIA219 | Code in one Core feature directly requests a commit on an aggregate owned by a different feature. | Dispatch the owning command at the entry point, or let a reactor dispatch it after the first owner's commit. Keep advisory reads through `IAggregateReader`. |
 | PORTIA220 | A Core feature calls the raw append API, or a unary request handler directly or through a statically resolved helper opens a raw event replay. | Use an aggregate to write, or a read model for ordinary query data. |
+| PORTIA221 | A unary command handler dispatches another command through the request bus, directly or through a statically resolved source helper. | Commit the first owner's fact and let a reactor dispatch the next command. A handler that only forwards a command can route the entry point to the owning command. |
+| PORTIA222 | Core feature code awaits a command dispatch or aggregate execution and ignores its result. | Return the outcome, handle failure, or pass it to the code responsible for resolving it. |
+| PORTIA223 | A loop in a unary command handler can return to an aggregate save. | Save once or fan out typed owner commands from a reactor or through a queue. |
 
 For example, a handler that awaits `ExecuteAsync(order, o => AggregateOutcome.Commit(o.Place()), …)`
 and then unconditionally awaits a separate `ExecuteAsync(stock, s => AggregateOutcome.Commit(s.Reserve()), …)`
 requests two commits. The order can commit its intent and remain pending until Inventory's owner commits
 acceptance or refusal. An early stock read can still inform preflight. [Validation authority](validation-authority.md)
 
-The command check uses bound calls and a bounded control-flow analysis of candidate methods. It leaves
-uncertain commit dispositions, alternate paths, retry and exception regions, and same-type stream identity
-to review. It follows statically resolved source helpers within the compilation and leaves dynamic or unresolved
-dispatch to review. The ownership check also recognizes explicit conditional commit requests. Exact record lookups,
-tail cursors, read capability declarations, and raw reads reached only from streaming handlers are outside the
-raw replay check.
+The save checks use bound calls and control flow. They follow statically resolved, straight-line
+source helpers. The loop check covers `foreach`, `while`, `do`, and `for` without a condition. A
+loop that always returns or breaks at its save cannot repeat that call site. The checks leave
+uncertain commit dispositions, correlated conditions, exception regions, counted `for` loops,
+and unresolved dispatch to review. The ownership check also recognizes explicit conditional commit
+requests. Exact record lookups, tail cursors, read capability declarations, and raw reads reached
+only from streaming handlers are outside the raw replay check.
+
+`PORTIA221` also reports a handler that only forwards a command. It covers `SendAsync` and
+`DispatchAsync` when the dispatched request has a concrete static type. A read-only request or
+queue publication is allowed. Dispatches whose request type is hidden behind an interface, an
+open generic type, a delegate, or an unresolved call remain for review.
+
+```csharp
+// PORTIA221 in a command handler after the order has committed.
+return await requests.SendAsync(new ReserveStock(orderId, reservationId), context, ct);
+```
+
+```csharp
+// In the reactor for OrderPlacementRequested. Inventory records acceptance or refusal.
+var reservationId = context.CreateEffectId("reserve-stock");
+return await requests.SendAsync(new ReserveStock(context.Trigger.OrderId, reservationId), context, ct);
+```
+
+The order stays pending until it consumes Inventory's recorded outcome. If the inventory command
+fails to record an outcome, the reactor reports the failure and processing stays incomplete.
+
+`PORTIA222` recognizes a bare `await`, an explicit discard, and a local result with no reads in
+its scope. It checks direct awaits, including `ConfigureAwait`, and leaves results returned or
+passed on to the receiving code. Review whether the receiving code handles failure and whether
+overwrites can hide an outcome. `SaveAsync` reports failure by throwing and returns no result value.
+For an intentional best-effort call, use a scoped suppression and document the reason beside it.
+
+```csharp
+// PORTIA222 because the caller would always see success.
+_ = await executor.ExecuteAsync(order, o => AggregateOutcome.Commit(o.Place()), context, ct);
+return Result.Success;
+```
+
+```csharp
+// The caller receives the aggregate execution's outcome.
+return await executor.ExecuteAsync(order, o => AggregateOutcome.Commit(o.Place()), context, ct);
+```
 
 Scheduled commands have the same write boundaries. A reconciliation handler can discover due work
-with advisory reads and enqueue a bounded page of typed owner commands.
+with advisory reads and enqueue a bounded page of typed owner commands. For example, saving each
+order line from a `foreach` can hit `PORTIA223`. Enqueue one `CancelOrderLine` command per line and
+let each owner save its own decision once.
 [Scheduled fan-out recipe](agent-recipes.md#fan-out-scheduled-commands)
 
 Namespaces follow folders, so a feature named after a reserved word of another .NET language, such

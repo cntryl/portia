@@ -7,7 +7,7 @@ namespace Cntryl.Portia.Compiler.Benchmarks;
 
 sealed partial class BenchmarkCase
 {
-    static readonly string[] CommandBoundaryFindings = ["PORTIA218", "PORTIA219", "PORTIA220"];
+    static readonly string[] CommandBoundaryFindings = ["PORTIA218", "PORTIA219", "PORTIA220", "PORTIA221", "PORTIA222", "PORTIA223"];
 
     static async Task<BenchmarkCase> PrepareCommandBoundariesAsync(CaseSpec spec, string size, CancellationToken ct)
     {
@@ -100,13 +100,18 @@ sealed partial class BenchmarkCase
             {
                 body = $"""
                     _ = events.ReadAsync(default(EventStreamAddress), 0, ct);
+                    _ = await requests.SendAsync(new Change1(false), context, ct).ConfigureAwait(false);
                     {first};
                     return await executor.ExecuteAsync(new Stock(), stock => AggregateOutcome.Commit(stock.Confirm(1)), context, ct);
                     """;
             }
 
+            if (index == 1 && spec.Operation == "command-boundaries-findings")
+                body = "foreach (var id in new[] { 1, 2 }) await writer.SaveAsync(new Order(), context, ct); return Result.Success;";
+
             var source = imports + "\n" + $$"""
-                public sealed class Change{{index}}Handler(Writes operations, IDomainEventReader events, IAggregateExecutor executor) : IRequestHandler<Change{{index}}>
+                public sealed class Change{{index}}Handler(Writes operations, IDomainEventReader events, IAggregateExecutor executor,
+                    IRequestBus requests, IAggregateWriter writer) : IRequestHandler<Change{{index}}>
                 {
                     public async ValueTask<Result> HandleAsync(IRequestContext<Change{{index}}> context, CancellationToken ct)
                     {

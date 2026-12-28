@@ -85,12 +85,14 @@ Authorization runs before guards. A guard is advisory for business invariants an
 before the handler checks for replay. Keep mutable business preflight in the handler when a
 committed retry must still recover its result after surrounding state changes.
 
-The command handler requests a decision from its owning aggregate. Cross-feature aggregate reads
-through `IAggregateReader` and read-model queries are valid advisory preflight. Ask another feature
-to change its state by dispatching its command through Portia. When a workflow depends on that
-change, commit the first owner's intent and use a reactor to obtain the participant's committed
-decision. Keep the operation pending until the required outcomes are durable. Moving a write to a
-helper still leaves it on the command's execution path.
+Each execution of a command handler can save its owning aggregate at most once. A single save can
+record several events. Branches and switch arms can have separate save sites when an execution
+can reach only one of them. Cross-feature aggregate reads through `IAggregateReader` and read-model
+queries are valid advisory preflight. Dispatch another feature's owning command at the entry point
+when it owns the entire operation. When a workflow joins multiple decisions, commit the first
+owner's intent and use a reactor to obtain the participant's committed decision. Keep the operation
+pending until the required outcomes are durable. A save inside a helper counts on the command's
+execution path.
 
 ## Evaluate the request in this order
 
