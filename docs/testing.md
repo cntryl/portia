@@ -160,6 +160,15 @@ the final business fact separately, including any later events produced by the p
 - Run the whole unit project as the ordinary local check. In CI, run unit, integration, and
   functional projects in parallel when they have independent resources. Keep targeted crash
   recovery, backup and restore, and load campaigns in dedicated jobs with their own acceptance criteria.
+- Group independent hosted tests into separate xUnit classes. xUnit runs cases in one class
+  serially and can overlap classes. The assembly fixtures bound concurrent environments and keep
+  each test's resources isolated. Use a non-parallel collection for tests that observe process-wide
+  state, such as the [Accounts read-cache metric](../example/test/Acme.Accounts.Functional.Tests/AccountReadCacheTests.cs).
+- For a small isolated Fitz fleet, pass the same settings to every host. The
+  [Accounts host setup](../example/test/Acme.Accounts.Functional.Tests/AccountHostTest.cs)
+  uses `Fitz:ShardCount` of `4` and `Fitz:ReconciliationInterval` of `00:00:00.100` with
+  `Fitz:ApplicationName`. This limits lease setup and shortens the two membership settling
+  intervals. Use the deployment settings for tests of placement, takeover timing, or fleet capacity.
 - Reuse the provider process while isolating test data. Initialize the production schema callbacks
   for the feature and its dependencies in each Cassie database. Exercise full application schema
   composition in a functional test. Allocate a dedicated service when the behavior changes server-wide

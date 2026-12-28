@@ -139,8 +139,8 @@ public sealed class TestProcessorFence
 
     async ValueTask WaitCoreAsync(CancellationToken caller, CancellationToken deadline, CancellationToken ct)
     {
-        var pending = $"processor='{_entries[0].Identity}', checkpoint='unknown'";
-        var pendingIdentity = _entries[0].Identity;
+        var pending = new Pending(_entries[0]);
+        Dictionary<WorkloadIdentity, string>? owners = null;
 
         try
         {
@@ -152,11 +152,7 @@ public sealed class TestProcessorFence
                 {
                     ct.ThrowIfCancellationRequested();
                     var previousPending = pending;
-                    var previousPendingIdentity = pendingIdentity;
-                    pendingIdentity = entry.Identity;
-                    var tenant = entry.Identity.Tenant?.Value ?? "global";
-                    pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{entry.Pattern}', " +
-                              "checkpoint='unknown', owner='unknown', failure='unknown'";
+                    pending = new Pending(entry);
                     await using var scope = _services.CreateAsyncScope();
                     var provider = scope.ServiceProvider;
                     provider.GetRequiredService<WorkloadContext>().Initialize(entry.Identity, entry.Registration.Name);
@@ -180,36 +176,19 @@ public sealed class TestProcessorFence
                         comparer.Compare(pattern, checkpoint.Cursor, entry.Target) >= 0)
                     {
                         pending = previousPending;
-                        pendingIdentity = previousPendingIdentity;
                         continue;
                     }
 
                     complete = false;
-                    pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{pattern}', " +
-                              $"checkpoint='{checkpoint.Cursor.Value ?? "start"}', target='{entry.Target.Value ?? "start"}', " +
-                              $"sourceTail='{sourceTail.Value ?? "start"}', owner='unknown', failure='unknown'";
-                    var ownerEvidence = "unknown";
+                    pending = new Pending(entry, checkpoint.Cursor, sourceTail);
 
-                    try
+                    // A lease query on each poll competes with the worker for broker capacity.
+                    // Ownership is diagnostic. Only the checkpoint and source prove completion.
+                    if (owners?.ContainsKey(entry.Identity) != true && provider.GetService<IProcessorOwnerProbe>() is { } owner)
                     {
-                        if (provider.GetService<IProcessorOwnerProbe>() is { } owner)
-                        {
-                            var observed = await owner.ObserveAsync(entry.Identity, ct).ConfigureAwait(false);
-                            ownerEvidence = observed.Error ?? observed.HasOwner?.ToString() ?? "unknown";
-                        }
+                        owners ??= [];
+                        owners[entry.Identity] = await ObserveOwnerAsync(owner, entry.Identity, ct).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        ownerEvidence = $"unavailable ({ex.GetType().Name})";
-                    }
-
-                    var failureEvidence = provider.GetService<ProcessorRuntimeStatusRegistry>()?.Observe(entry.Identity)?.Reason
-                        ?? "unknown";
-
-                    pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{pattern}', " +
-                              $"checkpoint='{checkpoint.Cursor.Value ?? "start"}', target='{entry.Target.Value ?? "start"}', " +
-                              $"sourceTail='{sourceTail.Value ?? "start"}', " +
-                              $"owner='{ownerEvidence}', failure='{failureEvidence}'";
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -217,23 +196,47 @@ public sealed class TestProcessorFence
                 if (complete)
                     return;
 
-
                 await Task.Delay(PollInterval, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException ex) when (!caller.IsCancellationRequested && deadline.IsCancellationRequested)
         {
-            if (_services.GetService<ProcessorRuntimeStatusRegistry>()?.Observe(pendingIdentity) is { } execution)
+            var entry = pending.Entry;
+            var execution = _services.GetService<ProcessorRuntimeStatusRegistry>()?.Observe(entry.Identity);
+            var owner = owners?.GetValueOrDefault(entry.Identity) ?? "owner='unknown'";
+            var details = $"processor='{entry.Registration.Name}', tenant='{entry.Identity.Tenant?.Value ?? "global"}', " +
+                          $"source='{entry.Pattern}', checkpoint='{Describe(pending.Checkpoint)}', target='{Describe(entry.Target)}', " +
+                          $"sourceTail='{Describe(pending.SourceTail)}', {owner}, failure='{execution?.Reason ?? "unknown"}'";
+
+            if (execution is not null)
             {
-                pending += $", phase='{execution.Phase}', stage='{execution.Stage ?? "unknown"}', holdsPermit={execution.HoldsPermit}";
+                details += $", phase='{execution.Phase}', stage='{execution.Stage ?? "unknown"}', holdsPermit={execution.HoldsPermit}";
 
                 if (execution.WorkerAdmission is { } worker)
-                    pending += $", workerInFlight={worker.InFlight}, workerQueued={worker.Queued}, workerTarget={worker.Target}";
+                    details += $", workerInFlight={worker.InFlight}, workerQueued={worker.Queued}, workerTarget={worker.Target}";
             }
 
-            throw new TimeoutException($"Processor fence timed out: {pending}.", ex);
+            throw new TimeoutException($"Processor fence timed out: {details}.", ex);
         }
     }
+
+    static string Describe(EventCursor? cursor) => cursor is { } position ? position.Value ?? "start" : "unknown";
+
+    static async ValueTask<string> ObserveOwnerAsync(IProcessorOwnerProbe owner, WorkloadIdentity identity, CancellationToken ct)
+    {
+        try
+        {
+            var observed = await owner.ObserveAsync(identity, ct).ConfigureAwait(false);
+            var evidence = observed.Error ?? observed.HasOwner?.ToString() ?? "unknown";
+            return $"owner='{evidence}', ownerObservedAt='{observed.ObservedAt:O}'";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return $"owner='unavailable ({ex.GetType().Name})'";
+        }
+    }
+
+    readonly record struct Pending(Entry Entry, EventCursor? Checkpoint = null, EventCursor? SourceTail = null);
 
     sealed record Entry(WorkloadRegistration Registration, WorkloadIdentity Identity,
         EventStreamPattern Pattern, EventCursor Target);

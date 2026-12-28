@@ -81,6 +81,90 @@ public sealed class FitzConfigurationTests
         Assert.Contains(services, item => item.ServiceType.Name == "FitzApplicationConnection");
     }
 
+    [Theory]
+    [InlineData(null, 1000)]
+    [InlineData("00:00:00.100", 100)]
+    public void ShouldUseReconciliationIntervalGivenNamedApplication(string? interval, int expectedMilliseconds)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var configuration = Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"),
+            ("ApplicationName", "orders"), ("ReconciliationInterval", interval));
+
+        // Act
+        var error = Record.Exception(() => services.AddPortia().AddFitz(configuration, fitz =>
+            fitz.UseFleet(new FleetRunOptions
+            {
+                MembershipSelector = "lease://orders/portia-members/*",
+                ReconciliationInterval = TimeSpan.FromMilliseconds(expectedMilliseconds)
+            })));
+
+        // Assert
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData("orders", "00:00:00")]
+    [InlineData("orders", "-00:00:01")]
+    [InlineData("orders", "50.00:00:00")]
+    [InlineData("orders", "invalid")]
+    [InlineData(null, "00:00:00.100")]
+    public void ShouldRejectInvalidReconciliationIntervalGivenConfiguration(string? name, string interval)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var configuration = Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"),
+            ("ApplicationName", name), ("ReconciliationInterval", interval));
+
+        // Act
+        var error = Record.Exception(() => services.AddPortia().AddFitz(configuration));
+
+        // Assert
+        Assert.Contains("Fitz:ReconciliationInterval", Assert.IsType<ArgumentException>(error).Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(services, item => item.ServiceType.Name == "FitzApplicationConnection");
+    }
+
+    [Theory]
+    [InlineData(null, 256)]
+    [InlineData("1", 1)]
+    [InlineData("4", 4)]
+    [InlineData("65536", 65536)]
+    public void ShouldUseConfiguredFleetSizeGivenNamedApplication(string? count, int expected)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var configuration = Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"),
+            ("ApplicationName", "orders"), ("ShardCount", count));
+
+        // Act
+        var error = Record.Exception(() => services.AddPortia().AddFitz(configuration, fitz =>
+            fitz.UseFleet(new FleetRunOptions { MembershipSelector = "lease://orders/portia-members/*", ShardCount = expected })));
+
+        // Assert
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData("orders", "0")]
+    [InlineData("orders", "65537")]
+    [InlineData("orders", "invalid")]
+    [InlineData("orders", "")]
+    [InlineData(null, "4")]
+    public void ShouldRejectInvalidFleetSizeGivenConfiguration(string? name, string count)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var configuration = Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"),
+            ("ApplicationName", name), ("ShardCount", count));
+
+        // Act
+        var error = Record.Exception(() => services.AddPortia().AddFitz(configuration));
+
+        // Assert
+        Assert.Contains("Fitz:ShardCount", Assert.IsType<ArgumentException>(error).Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(services, item => item.ServiceType.Name == "FitzApplicationConnection");
+    }
+
     [Fact]
     public void ShouldRejectSecondConnectionGivenDifferentSettings()
     {

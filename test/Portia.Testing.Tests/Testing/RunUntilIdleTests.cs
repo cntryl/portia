@@ -108,6 +108,8 @@ public sealed class RunUntilIdleTests
         await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
             [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
+        var owner = new CountingOwnerProbe();
+        _ = services.AddSingleton<IProcessorOwnerProbe>(owner);
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddScoped<ITestProjectionRepository>(_ => target);
         var runtime = new ProcessorRuntimeStatusRegistry();
@@ -120,7 +122,7 @@ public sealed class RunUntilIdleTests
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
         // Act
-        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken).AsTask());
+        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         var timeout = Assert.IsType<TimeoutException>(error);
@@ -129,6 +131,21 @@ public sealed class RunUntilIdleTests
         Assert.Contains("stream://test/projectors", timeout.Message, StringComparison.Ordinal);
         Assert.Contains("phase='waiting_for_admission'", timeout.Message, StringComparison.Ordinal);
         Assert.Contains("stage='pass'", timeout.Message, StringComparison.Ordinal);
+        Assert.True(target.CheckpointLoads > 1);
+        Assert.Equal(1, owner.Observations);
+        Assert.Contains("owner='True'", timeout.Message, StringComparison.Ordinal);
+    }
+
+    sealed class CountingOwnerProbe : IProcessorOwnerProbe
+    {
+        public int Observations { get; private set; }
+
+        public ValueTask<ProcessorOwnerStatus> ObserveAsync(WorkloadIdentity identity, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Observations++;
+            return ValueTask.FromResult(new ProcessorOwnerStatus(true, DateTimeOffset.UtcNow, "test"));
+        }
     }
 
     /// <summary>
