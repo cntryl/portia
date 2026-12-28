@@ -7,7 +7,8 @@ namespace Cntryl.Portia.Compiler.Benchmarks;
 
 sealed partial class BenchmarkCase
 {
-    static readonly string[] CommandBoundaryFindings = ["PORTIA218", "PORTIA219", "PORTIA220", "PORTIA221", "PORTIA222", "PORTIA223"];
+    static readonly string[] CommandBoundaryFindings =
+        ["PORTIA218", "PORTIA219", "PORTIA220", "PORTIA221", "PORTIA222", "PORTIA223", "PORTIA224", "PORTIA225"];
 
     static async Task<BenchmarkCase> PrepareCommandBoundariesAsync(CaseSpec spec, string size, CancellationToken ct)
     {
@@ -28,7 +29,13 @@ sealed partial class BenchmarkCase
         {
             var errors = input.Compilation.GetDiagnostics(ct).Where(item => item.Severity == DiagnosticSeverity.Error);
             var actual = diagnostics.Select(item => item.Id).Order(StringComparer.Ordinal);
-            var expected = spec.Operation == "command-boundaries-findings" ? CommandBoundaryFindings : [];
+            var expected = spec.Operation switch
+            {
+                "command-boundaries-findings" => CommandBoundaryFindings,
+                "command-boundaries-conditional-findings" => Enumerable.Repeat("PORTIA224", input.Handlers / 2)
+                    .Concat(Enumerable.Repeat("PORTIA225", input.Handlers / 2)),
+                _ => Array.Empty<string>()
+            };
 
             if (errors.Any() || !actual.SequenceEqual(expected))
                 throw new InvalidOperationException(string.Join("\n", errors.Concat(diagnostics)));
@@ -40,12 +47,12 @@ sealed partial class BenchmarkCase
 
     internal static string CommandBoundaryInputHash(CaseSpec spec, string size)
     {
-        var (compilation, original) = CommandBoundaryInput(spec, size, default);
+        var (compilation, original, _) = CommandBoundaryInput(spec, size, default);
         return CompilerHost.Hash(string.Join("\n", (original?.SyntaxTrees ?? []).Concat(compilation.SyntaxTrees)
             .Select(tree => tree.FilePath + "|" + tree.GetText())));
     }
 
-    static (CSharpCompilation Compilation, CSharpCompilation? Original) CommandBoundaryInput(CaseSpec spec, string size, CancellationToken ct)
+    static (CSharpCompilation Compilation, CSharpCompilation? Original, int Handlers) CommandBoundaryInput(CaseSpec spec, string size, CancellationToken ct)
     {
         var handlers = size switch
         {
@@ -57,6 +64,8 @@ sealed partial class BenchmarkCase
         };
         const string first = "await operations.Update(new Order(), context, ct)";
         const string second = "await operations.Update(new Draft(), context, ct)";
+        const string conditional = "await executor.ExecuteAsync(new Order(), o => AggregateOutcome.CommitOnSuccess(o.Confirm(1)), context, ct)";
+        const string conditionalDraft = "await executor.ExecuteAsync(new Draft(), d => AggregateOutcome.CommitOnSuccess(d.Confirm(1)), context, ct)";
         var commands = string.Join("\n", Enumerable.Range(0, handlers).Select(index => $"public sealed record Change{index}(bool First) : IRequest;"));
         var trees = new List<SyntaxTree>
         {
@@ -109,6 +118,24 @@ sealed partial class BenchmarkCase
             if (index == 1 && spec.Operation == "command-boundaries-findings")
                 body = "foreach (var id in new[] { 1, 2 }) await writer.SaveAsync(new Order(), context, ct); return Result.Success;";
 
+            if (spec.Operation == "command-boundaries-conditional")
+            {
+                body = (index % 4) switch
+                {
+                    0 => $"var result = {conditional}; if (result.IsSuccess) return result; return {second};",
+                    1 => $"foreach (var id in new[] {{ 1, 2 }}) {{ var result = {conditional}; if (result.IsSuccess) return result; }} return Result.Success;",
+                    2 => $"if (context.Request.First) return {conditional}; return {second};",
+                    _ => $"return {conditional};"
+                };
+            }
+
+            if (spec.Operation == "command-boundaries-conditional-findings" || spec.Operation == "command-boundaries-findings" && index is 2 or 3)
+            {
+                body = index % 2 == 0
+                    ? $"var result = {conditional}; if (!result.IsSuccess) return result; return {(index % 4 == 0 ? second : conditionalDraft)};"
+                    : $"foreach (var id in new[] {{ 1, 2 }}) {{ var result = {conditional}; if (!result.IsSuccess) return result; }} return Result.Success;";
+            }
+
             var source = imports + "\n" + $$"""
                 public sealed class Change{{index}}Handler(Writes operations, IDomainEventReader events, IAggregateExecutor executor,
                     IRequestBus requests, IAggregateWriter writer) : IRequestHandler<Change{{index}}>
@@ -135,16 +162,16 @@ sealed partial class BenchmarkCase
             CompilerHost.CompilationOptions);
 
         if (edited is not null)
-            return (compilation.ReplaceSyntaxTree(trees[5], edited), compilation);
+            return (compilation.ReplaceSyntaxTree(trees[5], edited), compilation, handlers);
 
         if (spec.Operation == "command-boundaries-helper-edit")
         {
             var helper = Parse("Work/Execution/Writes.cs", trees[4].GetText(ct).ToString()
                 .Replace("Confirm(1)", "Confirm(2)", StringComparison.Ordinal));
-            return (compilation.ReplaceSyntaxTree(trees[4], helper), compilation);
+            return (compilation.ReplaceSyntaxTree(trees[4], helper), compilation, handlers);
         }
 
-        return (compilation, null);
+        return (compilation, null, handlers);
 
         SyntaxTree Parse(string path, string source) => CSharpSyntaxTree.ParseText(source, CompilerHost.ParseOptions,
             "/benchmark/Bench.Core/Features/" + path, cancellationToken: ct);

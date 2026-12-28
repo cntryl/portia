@@ -4,6 +4,16 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.9
+
+- Core projects using `PortiaCommandBoundaries` now get two warnings for
+  `CommitOnSuccess`. `PORTIA224` points to both calls when a command can save twice
+  on one path. `PORTIA225` points to a loop that can repeat a successful save.
+  A direct success check lets the analyzer distinguish a fallback after refusal
+  from a second save after success. Projects that treat warnings as errors can
+  configure each rule separately during adoption.
+  [Rule scope and adoption](docs/project-structure.md#command-and-stream-boundaries)
+
 ## 0.26.8
 
 - Fitz and Cassie test fixtures refresh `:latest` on the first start and reuse that image ID

@@ -49,6 +49,8 @@ sealed record CaseSpec(string Kind, string Operation, string Component = "all")
         new("analyzers", "command-boundaries-handler-edit", nameof(ApplicationBoundaryAnalyzer)),
         new("analyzers", "command-boundaries-helper-edit", nameof(ApplicationBoundaryAnalyzer)),
         new("analyzers", "command-boundaries-findings", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries-conditional", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "command-boundaries-conditional-findings", nameof(ApplicationBoundaryAnalyzer)),
         new("analyzers", "ownership-wide", nameof(ApplicationStructureAnalyzer)),
         new("analyzers", "ownership-hot", nameof(ApplicationStructureAnalyzer)),
         .. FixFixture.Names.SelectMany(name => FixStages
