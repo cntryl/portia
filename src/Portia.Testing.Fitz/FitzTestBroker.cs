@@ -17,6 +17,8 @@ public sealed class FitzTestBroker : IAsyncDisposable
             .WithEnvironment("FITZ_ADMIN_AUTH_MODE", "open")
             .WithEnvironment("FITZ_AUTH_REQUIRED", "false")
             .WithEnvironment("FITZ_HTTP_PORT", "4090")
+            // Leave time for Fitz to release its storage lease before Docker's stop deadline.
+            .WithEnvironment("FITZ_DRAIN_GRACE_SECONDS", "1")
             .WithEnvironment("FITZ_STORAGE_MODE", "local")
             .WithEnvironment("FITZ_STORAGE_PATH", "/tmp/fitz")
             .WithEnvironment("FITZ_TCP_ENABLED", "false")
@@ -34,7 +36,9 @@ public sealed class FitzTestBroker : IAsyncDisposable
 
         try
         {
-            await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(_timeout), ct).ConfigureAwait(false);
+            var readiness = new ConnectWhenReadyOptions(_timeout,
+                Backoff: TimeSpan.FromMilliseconds(50), MaxBackoff: TimeSpan.FromMilliseconds(100));
+            await client.ConnectWhenReadyAsync(readiness, ct).ConfigureAwait(false);
             return client;
         }
         catch (Exception error)

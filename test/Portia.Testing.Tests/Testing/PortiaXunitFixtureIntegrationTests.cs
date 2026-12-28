@@ -70,6 +70,10 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Act
         await server.RestartAsync(TestContext.Current.CancellationToken);
         await broker.RestartAsync(TestContext.Current.CancellationToken);
+        // A forced stop can still recover after the storage lease expires. Check the actual exit too.
+        var brokerExit = await DockerAsync(TestContext.Current.CancellationToken, "events", "--since", "5m", "--until", "0s",
+            "--filter", "type=container", "--filter", "event=die", "--filter", "label=cntryl.portia.fixture=" + fitz.InstanceId,
+            "--format", "{{.Actor.Attributes.exitCode}}");
         long count;
 
         await using (var source = new CassieDataSource(cassieEndpoint))
@@ -94,6 +98,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
 
         // Assert
         Assert.Equal(1L, count);
+        Assert.Equal("0", brokerExit.Trim());
         Assert.Equal(new byte[] { 7 }, value switch { KvFound found => found.Value.ToArray(), _ => [] });
         _ = Assert.IsType<ObjectDisposedException>(afterReturn);
     }

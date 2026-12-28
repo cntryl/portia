@@ -163,6 +163,8 @@ await server.RestartAsync(ct);
 ```
 
 Use `FitzTestBroker.RestartAsync` to restart Fitz at the same endpoint with its data intact.
+The fixture sets a one-second session drain so Fitz can release its local storage lease
+before Docker stops the container. Setup and restart wait for an authenticated SDK connection.
 `CassieTestServer.RestartAsync` uses the same address. A Cassie server started with
 `persistent: true` keeps its data, and a memory server starts empty.
 Portia's provider conformance tests also accept `FITZ_TEST_ENDPOINT` to target a running

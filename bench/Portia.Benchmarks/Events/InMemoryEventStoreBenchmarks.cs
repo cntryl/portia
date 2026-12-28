@@ -41,6 +41,26 @@ public class InMemoryEventStoreBenchmarks
     [Benchmark]
     public ValueTask<int> EmptyRealmRead() => ReadAsync(Realm, _realmTail);
 
+    /// <summary>Replays an area in bounded passes, resuming from each page's last cursor.</summary>
+    [Benchmark]
+    public async Task ReplayInPages()
+    {
+        var cursor = EventCursor.Start;
+
+        while (cursor != _areaTail)
+        {
+            var count = 0;
+
+            await foreach (var record in _store.ReadAsync(Area, cursor, default))
+            {
+                cursor = record.NextCursor;
+
+                if (++count == 32)
+                    break;
+            }
+        }
+    }
+
     async ValueTask<int> ReadAsync(EventStreamPattern pattern, EventCursor cursor)
     {
         var count = 0;

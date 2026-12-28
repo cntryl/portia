@@ -9,6 +9,48 @@ namespace Cntryl.Portia;
 /// <summary>Exercises the application schema plan against Cassie.</summary>
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>A fresh database can publish a schema receipt without waiting for a competing writer.</summary>
+    [Fact]
+    public async Task ShouldPrepareWithoutPollingGivenAnEmptyDatabase()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var cassie = new CassieTestFixture();
+        await using var resources = new TestResources();
+        await cassie.AddDatabaseAsync(resources, ct);
+        await using var source = new CassieDataSource(resources.Settings["ConnectionStrings:Cassie"]);
+        using var database = new CassieProjectionDatabase(source);
+        var clock = new PreparationClock();
+        var schema = new CassieManagedSchema(1, async (session, token) =>
+        {
+            await using var create = session.CreateCommand("CREATE TABLE orders (id TEXT PRIMARY KEY)");
+            _ = await create.ExecuteNonQueryAsync(token);
+        });
+
+        // Act
+        await CassieManagedSchemaPreparation.PrepareAsync(database, "orders", schema, clock, ct);
+
+        // Assert
+        Assert.Equal(0, clock.Polls);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var query = connection.CreateCommand();
+        query.CommandText = $"SELECT prepared FROM {CassieProjectionDatabase.SchemaPreparations} WHERE name = 'orders'";
+        Assert.Equal(1L, await query.ExecuteScalarAsync(ct));
+        query.CommandText = "SELECT COUNT(*) FROM orders";
+        Assert.Equal(0L, await query.ExecuteScalarAsync(ct));
+    }
+
+    sealed class PreparationClock : TimeProvider
+    {
+        public int Polls { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Polls++;
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
     /// <summary>A read-only startup can observe metadata created by a writable peer without rebuilding its host.</summary>
     [Fact]
     public async Task ShouldWaitForMetadataGivenReadOnlyHostStartsBeforeWriter()
