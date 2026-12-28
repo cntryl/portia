@@ -9,7 +9,7 @@ public sealed class FitzTestBroker : IAsyncDisposable
     readonly ManagedTestContainer _container;
     readonly TimeSpan _timeout;
 
-    internal FitzTestBroker(string image, string fixtureId, TimeSpan timeout)
+    internal FitzTestBroker(TestContainerImage image, string fixtureId, TimeSpan timeout)
     {
         _timeout = timeout;
         _container = new ManagedTestContainer(ManagedTestContainer.Builder(image, fixtureId, Port)
@@ -20,7 +20,7 @@ public sealed class FitzTestBroker : IAsyncDisposable
             .WithEnvironment("FITZ_STORAGE_MODE", "local")
             .WithEnvironment("FITZ_STORAGE_PATH", "/tmp/fitz")
             .WithEnvironment("FITZ_TCP_ENABLED", "false")
-            .Build(), Port);
+            .Build(), image, Port);
     }
 
     /// <summary>Gets the broker's WebSocket endpoint.</summary>
