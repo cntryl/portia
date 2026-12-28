@@ -9,6 +9,17 @@ namespace Cntryl.Portia.Consumer;
 
 static class GeneratorCompilation
 {
+    static readonly MetadataReference[] PlatformReferences = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+        .Split(Path.PathSeparator)
+        .Append(typeof(Aggregate).Assembly.Location)
+        .Distinct(StringComparer.Ordinal)
+        .Select(TestReferences.For)
+        .ToArray();
+    static readonly MetadataReference[] RequestReferences = PlatformReferences
+        .Append(TestReferences.For(typeof(IRemoteRequestSender).Assembly.Location))
+        .Distinct()
+        .ToArray();
+
     // Bytes the calling thread allocates running a generator once. Roslyn holds the nodes of long statement
     // lists weakly and rebuilds the ones a collection drops, which would add an arbitrary share of the tree
     // to the measurement. Every node is therefore built and held first, so the run only finds them.
@@ -27,11 +38,7 @@ static class GeneratorCompilation
     public static IReadOnlyList<Diagnostic> WarningsAsErrorsDiagnostics(string source)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+        var references = RequestReferences;
         var compilation = CSharpCompilation.Create(
             "WarningsAsErrors_" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(source, parseOptions, "ConsumerScenario.cs")],
@@ -54,12 +61,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path))
-            .Concat(additionalReferences);
+        var references = RequestReferences.Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("Diagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "DiagnosticScenario.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -82,11 +84,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+        var references = RequestReferences;
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             specificDiagnosticOptions: new[] { KeyValuePair.Create(diagnosticId, severity) });
         var compilation = CSharpCompilation.Create("Diagnostics", [
@@ -104,11 +102,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+        var references = RequestReferences;
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             specificDiagnosticOptions: severities);
         var compilation = CSharpCompilation.Create("Diagnostics", [
@@ -128,12 +122,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path))
-            .Concat(additionalReferences);
+        var references = RequestReferences.Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("Diagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "DiagnosticScenario.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -154,12 +143,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path))
-            .Concat(additionalReferences);
+        var references = RequestReferences.Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("OutputDiagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "OutputDiagnosticScenario.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -185,10 +169,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+        var references = PlatformReferences;
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             nullableContextOptions: NullableContextOptions.Enable);
 
@@ -236,12 +217,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path))
-            .Concat(additionalReferences);
+        var references = RequestReferences.Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("GeneratedSource",
             [CSharpSyntaxTree.ParseText(source, parseOptions)], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -271,12 +247,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path))
-            .Concat(additionalReferences);
+        var references = RequestReferences.Concat(additionalReferences);
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [CSharpSyntaxTree.ParseText(source, parseOptions, "ReferenceScenario.cs")],
@@ -317,10 +288,7 @@ static class GeneratorCompilation
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Append(typeof(Aggregate).Assembly.Location)
-            .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+        var references = PlatformReferences;
         var compilation = CSharpCompilation.Create("TrimWarnings",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "TrimScenario.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));

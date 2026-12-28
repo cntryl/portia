@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Cntryl.Portia.Testing;
@@ -10,16 +11,11 @@ namespace Cntryl.Portia.Testing;
 public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore, IDomainEventProgressReader, IProjectionRebuildSource
 {
     readonly TimeProvider _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    readonly Dictionary<(string Realm, string Area), ulong> _areaOffsets = [];
     readonly Lock _gate = new();
     readonly string _instance = Guid.NewGuid().ToString("N");
-    readonly Dictionary<string, ulong> _realmOffsets = [];
-
-    readonly Dictionary<(EventStreamAddress Stream, ulong ResourceOffset), (ulong Area, ulong Realm)>
-        _scopeOffsets = [];
-
-    readonly Dictionary<EventStreamAddress, HashSet<Uuid>> _eventIds = [];
-    readonly Dictionary<EventStreamAddress, List<DomainEventRecord>> _streams = [];
+    readonly Dictionary<EventStreamAddress, StreamHistory> _streams = [];
+    readonly Dictionary<(string Realm, string Area), List<DomainEventRecord>> _areas = [];
+    readonly Dictionary<string, List<DomainEventRecord>> _realms = [];
 
     /// <summary>Creates an in-memory event store using the system clock.</summary>
     public InMemoryEventStore() : this(TimeProvider.System)
@@ -39,12 +35,10 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
 
         lock (_gate)
         {
-            var records = _streams.TryGetValue(stream, out var committedRecords)
-                ? committedRecords
-                : [];
+            var records = CollectionsMarshal.AsSpan(_streams.GetValueOrDefault(stream)?.Records);
 
-            readBuffer = fromOffset <= (ulong)records.Count
-                ? [.. records.Skip((int)fromOffset)]
+            readBuffer = fromOffset <= (ulong)records.Length
+                ? records[(int)fromOffset..].ToArray()
                 : throw new InvalidOperationException(
                     $"Offset '{fromOffset}' is beyond the end of aggregate stream '{stream}'.");
         }
@@ -60,8 +54,8 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
 
         lock (_gate)
         {
-            return ValueTask.FromResult(_streams.TryGetValue(stream, out var records) && offset < (ulong)records.Count
-                ? records[(int)offset]
+            return ValueTask.FromResult(_streams.TryGetValue(stream, out var history) && offset < (ulong)history.Records.Count
+                ? history.Records[(int)offset]
                 : null);
         }
     }
@@ -79,27 +73,28 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
             throw new ArgumentException("Bind the source pattern's tenant before reading events.", nameof(pattern));
 
         ct.ThrowIfCancellationRequested();
+        var route = pattern.ToString();
+        var fromOffset = Decode(cursor, route);
         DomainEventRecord[] readBuffer;
 
         lock (_gate)
         {
-            var fromOffset = Decode(cursor, pattern.ToString());
+            var records = CollectionsMarshal.AsSpan(GetRecords(pattern));
 
-            if (fromOffset > GetHead(pattern))
+            if (fromOffset > (ulong)records.Length)
                 throw new InvalidEventCursorException();
 
-            readBuffer =
-            [
-                .. _streams
-                    .Where(pair => Matches(pair.Key, pattern))
-                    .SelectMany(pair => pair.Value)
-                    .Where(record => GetPatternOffset(record, pattern) >= fromOffset)
-                    .OrderBy(record => GetPatternOffset(record, pattern))
-                    .Select(record => record with
-                    {
-                        NextCursor = Encode(pattern.ToString(), checked(GetPatternOffset(record, pattern) + 1))
-                    })
-            ];
+            readBuffer = records[(int)fromOffset..].ToArray();
+        }
+
+        // The snapshot holds the original resource records. Wider patterns issue their own
+        // cursors from the position in the selected history, outside the append lock.
+        if (readBuffer.Length != 0 && pattern.Scope != EventStreamPatternScope.Resource)
+        {
+            var binding = Binding(route);
+
+            for (var index = 0; index < readBuffer.Length; index++)
+                readBuffer[index] = readBuffer[index] with { NextCursor = Cursor(binding, fromOffset + (ulong)index + 1) };
         }
 
         return new BufferedAsyncEnumerable<DomainEventRecord>(readBuffer, ct);
@@ -130,7 +125,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            var head = GetHead(pattern);
+            var head = (ulong)(GetRecords(pattern)?.Count ?? 0);
             return ValueTask.FromResult(head == 0 ? EventCursor.Start : Encode(pattern.ToString(), head));
         }
     }
@@ -158,7 +153,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         var offset = Decode(position, pattern.ToString());
         lock (_gate)
         {
-            var head = GetHead(pattern);
+            var head = (ulong)(GetRecords(pattern)?.Count ?? 0);
             return ValueTask.FromResult(new EventStreamProgress(position, Encode(pattern.ToString(), head),
                 offset <= head ? head - offset : null, offset <= head ? offset == head : null,
                 _clock.GetUtcNow(), offset <= head ? head - offset : null));
@@ -185,64 +180,46 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         DomainEventValidation.ValidateBatch(events);
         lock (_gate)
         {
-            if (!_streams.TryGetValue(stream, out var committedRecords))
-            {
-                committedRecords = [];
-            }
+            var history = _streams.GetValueOrDefault(stream) ?? new StreamHistory();
 
-            if ((ulong)committedRecords.Count != expectedStreamPosition)
+            if ((ulong)history.Records.Count != expectedStreamPosition)
             {
                 throw new EventStreamConcurrencyException(
-                    $"Aggregate stream '{stream}' is at position '{committedRecords.Count}', not expected position '{expectedStreamPosition}'.");
+                    $"Aggregate stream '{stream}' is at position '{history.Records.Count}', not expected position '{expectedStreamPosition}'.");
             }
 
-            _eventIds.TryGetValue(stream, out var committedIds);
-            var batchIds = new HashSet<Uuid>(events.Count);
+            // ValidateBatch already checked metadata and uniqueness within this batch.
+            for (var index = 0; index < events.Count; index++)
+            {
+                var eventId = events[index].Metadata.EventId;
+
+                if (history.EventIds.Contains(eventId))
+                    throw new InvalidOperationException($"Event ID '{eventId}' has already been appended.");
+            }
+
+            var areaKey = (stream.Realm, stream.Area);
+            var area = _areas.GetValueOrDefault(areaKey) ?? [];
+            var realm = _realms.GetValueOrDefault(stream.Realm) ?? [];
+
+            // Finish validation and checked arithmetic before making any part of the batch visible.
+            _ = checked(history.Records.Count + events.Count);
+            _ = checked(area.Count + events.Count);
+            _ = checked(realm.Count + events.Count);
+            var binding = Binding(stream.ToString());
+            _streams[stream] = history;
+            _areas[areaKey] = area;
+            _realms[stream.Realm] = realm;
 
             for (var index = 0; index < events.Count; index++)
             {
                 var ev = events[index];
-                DomainEventValidation.Validate(ev);
-                var eventId = ev.Metadata.EventId;
-
-                if ((committedIds?.Contains(eventId) ?? false) || !batchIds.Add(eventId))
-                {
-                    throw new InvalidOperationException($"Event ID '{eventId}' has already been appended.");
-                }
+                var offset = (ulong)history.Records.Count;
+                var record = new DomainEventRecord(stream, ev, offset, Cursor(binding, offset + 1));
+                _ = history.EventIds.Add(ev.Metadata.EventId);
+                history.Records.Add(record);
+                area.Add(record);
+                realm.Add(record);
             }
-
-            var areaKey = (stream.Realm, stream.Area);
-            var areaOffset = _areaOffsets.GetValueOrDefault(areaKey);
-            var realmOffset = _realmOffsets.GetValueOrDefault(stream.Realm);
-
-            // Finish validation and checked arithmetic before making any part of the batch visible.
-            _ = checked(expectedStreamPosition + (ulong)events.Count);
-            var finalAreaOffset = checked(areaOffset + (ulong)events.Count);
-            var finalRealmOffset = checked(realmOffset + (ulong)events.Count);
-            _streams[stream] = committedRecords;
-
-            if (committedIds is null)
-            {
-                _eventIds[stream] = committedIds = [with(batchIds.Count)];
-            }
-
-            committedIds.UnionWith(batchIds);
-
-            for (var index = 0; index < events.Count; index++)
-            {
-                var resourceOffset = checked(expectedStreamPosition + (ulong)index);
-                var eventAreaOffset = checked(areaOffset + (ulong)index);
-                var eventRealmOffset = checked(realmOffset + (ulong)index);
-                _scopeOffsets.Add((stream, resourceOffset), (eventAreaOffset, eventRealmOffset));
-                committedRecords.Add(new DomainEventRecord(
-                    stream,
-                    events[index],
-                    resourceOffset,
-                    Encode(stream.ToString(), checked(resourceOffset + 1))));
-            }
-
-            _areaOffsets[areaKey] = finalAreaOffset;
-            _realmOffsets[stream.Realm] = finalRealmOffset;
         }
 
         return ValueTask.CompletedTask;
@@ -253,20 +230,12 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         && (pattern.Area is null || stream.Area == pattern.Area)
         && (pattern.Resource is null || stream.Resource == pattern.Resource);
 
-    ulong GetPatternOffset(DomainEventRecord record, EventStreamPattern pattern) => pattern.Scope switch
+    List<DomainEventRecord>? GetRecords(EventStreamPattern pattern) => pattern.Scope switch
     {
-        EventStreamPatternScope.Resource => record.ResourceOffset,
-        EventStreamPatternScope.Area => _scopeOffsets[(record.Stream, record.ResourceOffset)].Area,
-        EventStreamPatternScope.Realm => _scopeOffsets[(record.Stream, record.ResourceOffset)].Realm,
-        _ => throw new ArgumentOutOfRangeException(nameof(pattern))
-    };
-
-    ulong GetHead(EventStreamPattern pattern) => pattern.Scope switch
-    {
-        EventStreamPatternScope.Resource => (ulong)(_streams.GetValueOrDefault(
-            new EventStreamAddress(pattern.Realm, pattern.Area!, pattern.Resource!))?.Count ?? 0),
-        EventStreamPatternScope.Area => _areaOffsets.GetValueOrDefault((pattern.Realm, pattern.Area!)),
-        EventStreamPatternScope.Realm => _realmOffsets.GetValueOrDefault(pattern.Realm),
+        EventStreamPatternScope.Resource => _streams.GetValueOrDefault(
+            new EventStreamAddress(pattern.Realm, pattern.Area!, pattern.Resource!))?.Records,
+        EventStreamPatternScope.Area => _areas.GetValueOrDefault((pattern.Realm, pattern.Area!)),
+        EventStreamPatternScope.Realm => _realms.GetValueOrDefault(pattern.Realm),
         _ => throw new ArgumentOutOfRangeException(nameof(pattern))
     };
 
@@ -275,8 +244,10 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
 
     // Tokens bind this store instance and the pattern route, so another store's or pattern's
     // cursor is rejected instead of resuming at an unrelated offset.
-    EventCursor Encode(string route, ulong offset) =>
-        new($"mem:{Binding(route)}:{offset.ToString(CultureInfo.InvariantCulture)}");
+    EventCursor Encode(string route, ulong offset) => Cursor(Binding(route), offset);
+
+    static EventCursor Cursor(string binding, ulong offset) =>
+        new($"mem:{binding}:{offset.ToString(CultureInfo.InvariantCulture)}");
 
     ulong Decode(EventCursor cursor, string route)
     {
@@ -293,6 +264,12 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
 
     string Binding(string route) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_instance + "\n" + route)).AsSpan(0, 8));
+
+    sealed class StreamHistory
+    {
+        internal List<DomainEventRecord> Records { get; } = [];
+        internal HashSet<Uuid> EventIds { get; } = [];
+    }
 
     sealed class BufferedAsyncEnumerable<T>(T[] items, CancellationToken readCt)
         : IAsyncEnumerable<T>

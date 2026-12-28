@@ -22,6 +22,41 @@ public sealed class EventAssertTests
         Assert.Null(sequence);
     }
 
+    /// <summary>Equal indexed payloads should need neither collection copies nor per-item diagnostic paths.</summary>
+    [Fact]
+    public void ShouldAvoidPerItemAllocationGivenEqualIndexedPayloads()
+    {
+        // Arrange
+        var values = Enumerable.Repeat("tag", 4096).ToArray();
+        var expected = new CriteriaRevised(values, new RevisionDetails([]));
+        var actual = new CriteriaRevised(values.ToArray(), new RevisionDetails([]));
+        EventAssert.Equal(new CriteriaRevised(["tag"], new RevisionDetails([])),
+            new CriteriaRevised(["tag"], new RevisionDetails([])));
+
+        // Act
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        EventAssert.Equal(expected, actual);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.True(allocated < 8192, $"Comparing equal indexed payloads allocated {allocated:N0} bytes.");
+    }
+
+    /// <summary>Multidimensional payloads use enumeration order rather than a single array index.</summary>
+    [Fact]
+    public void ShouldCompareGivenMultidimensionalArray()
+    {
+        // Arrange
+        var expected = new Matrix(new int[,] { { 1, 2 }, { 3, 4 } });
+        var actual = new Matrix(new int[,] { { 1, 2 }, { 3, 5 } });
+
+        // Act
+        var error = Record.Exception(() => EventAssert.Equal(expected, actual));
+
+        // Assert
+        Assert.Contains("Matrix.Values[3]", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A mismatch reports the property and collection index for diagnosis.</summary>
     [Fact]
     public void ShouldReportMismatchGivenNestedCollectionDifference()
@@ -143,6 +178,8 @@ public sealed class EventAssertTests
     }
 
     sealed record NestedFields(FieldValue Details) : DomainEvent;
+
+    sealed record Matrix(int[,] Values) : DomainEvent;
 
     sealed record RevisionDetails(IReadOnlyList<string> Tags);
 
