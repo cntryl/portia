@@ -438,12 +438,12 @@ and the conditions that produced it.
 [Account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
 [GetAccount handler]: ../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/GetAccountHandler.cs
 [Balance verification]: ../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs
-[Deposit during worker restart]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L644
-[Confirmed missing account]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L618
-[Account before the worker starts]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L52
-[Conditional query authorization]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L78
+[Deposit during worker restart]: ../example/test/Acme.Accounts.Functional.Tests/AccountWorkerRestartTests.cs#L61
+[Confirmed missing account]: ../example/test/Acme.Accounts.Functional.Tests/AccountBalanceTests.cs#L230
+[Account before the worker starts]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L96
+[Conditional query authorization]: ../example/test/Acme.Accounts.Functional.Tests/AccountBalanceTests.cs#L22
 [Withdrawal handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
-[Withdrawal freshness test]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L382
+[Withdrawal freshness test]: ../example/test/Acme.Accounts.Functional.Tests/AccountWorkerRestartTests.cs#L17
 [Posting receipt tests]: ../example/test/Acme.Accounts.Core.Tests/PostingReceiptTests.cs
 [send recovery tests]: ../test/Portia.Communications.Tests/Recovery/ShopReceiptRecoveryTests.cs
 [sample aggregate]: ../test/Portia.Communications.Tests/Recovery/ShopReceipt.cs
@@ -466,4 +466,4 @@ and the conditions that produced it.
 [Bounded histories]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs#L52
 [Period rollover]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L504
 [Lost response and reconciliation]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L247
-[Unknown HTTP commit]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L953
+[Unknown HTTP commit]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L199

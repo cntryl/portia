@@ -93,7 +93,8 @@ static class CassieManagedSchemaPreparation
                  prepared BIGINT NOT NULL, owner TEXT NOT NULL, expires BIGINT NOT NULL)
                 """);
             _ = await catalog.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            return false;
+            // Another writer may have created the table and claimed this schema in the meantime.
+            state = await ObserveAsync(connection, name, ct).ConfigureAwait(false);
         }
 
         if (state.Requested > schema.Version)

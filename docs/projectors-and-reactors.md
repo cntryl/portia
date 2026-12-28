@@ -399,7 +399,7 @@ lag or unknown freshness when its account-specific evidence still checks out. An
 account snapshot returns retryable `Unavailable`. [Captured snapshot](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L56) ·
 [Required freshness and absent rows](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L80) ·
 [Tenant and generation matching](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L136) ·
-[Unrelated activity and a verified balance](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L895) ·
+[Unrelated activity and a verified balance](../example/test/Acme.Accounts.Functional.Tests/AccountWorkerRestartTests.cs#L96) ·
 [Unconfirmed projection leaves no intent](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L146)
 
 After a lost reply, an exact retry confirms its durable outcome or resumes a pending intent
@@ -407,7 +407,7 @@ with the original terms and starting period. A retry that finds an empty transac
 runs fresh admission. A competing exact commit can still win during a denied admission check.
 Caught-up evidence describes the selected pattern at the source sample time. A sufficient
 observed balance allows a fresh posting to seek the period ledger's
-committed decision. A later refusal becomes the transaction's terminal refusal. [Retry while behind](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L598) ·
+committed decision. A later refusal becomes the transaction's terminal refusal. [Retry while behind](../example/test/Acme.Accounts.Functional.Tests/AccountWorkerRestartTests.cs#L36) ·
 [Lost reply and one advisory read](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L196) ·
 [Commit during denied admission](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L53)
 

@@ -16,7 +16,7 @@ public sealed record FleetRunOptions
     public TimeSpan LeaseTtl { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Gets the authoritative snapshot reconciliation interval; defaults to one second.</summary>
-    public TimeSpan ReconciliationInterval { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan ReconciliationInterval { get; init; } = DefaultReconciliationInterval;
 
     /// <summary>
     ///     Gets the intervals each worker must stay visible before placement counts it; defaults to two. The
@@ -57,8 +57,10 @@ public sealed record FleetRunOptions
     public int ShardCount { get; init; } = DefaultShardCount;
 
     internal const int DefaultShardCount = 256;
+    internal const int MaximumShardCount = 65_536;
 
-    static readonly TimeSpan MaximumTimerInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+    internal static readonly TimeSpan DefaultReconciliationInterval = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan MaximumTimerInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
     static readonly TimeSpan MaximumLeaseTtl = TimeSpan.FromSeconds(uint.MaxValue / 1000);
 
     internal ulong TtlSeconds => checked((ulong)Math.Ceiling(LeaseTtl.TotalSeconds));
@@ -76,7 +78,7 @@ public sealed record FleetRunOptions
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxVoluntaryReleasesPerReconciliation, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentAcquisitions, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(ShardCount, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(ShardCount, 65_536);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ShardCount, MaximumShardCount);
         // Both are waited on with timers, which cannot represent a longer interval.
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ReconciliationInterval, MaximumTimerInterval);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(PartitionStopTimeout, MaximumTimerInterval);

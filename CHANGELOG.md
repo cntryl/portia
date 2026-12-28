@@ -4,6 +4,23 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.8
+
+- Fitz and Cassie test fixtures refresh `:latest` on the first start and reuse that image ID
+  for the rest of the fixture. Each test keeps its own broker or database. Fixture-owned Fitz
+  brokers check readiness more often and drain for one second so a restart can release the
+  storage lease before Docker stops the container.
+- In-memory event reads capture the history at the start of the read and create cursors as
+  the caller consumes events. Short processor passes avoid copying the remaining history.
+  Processor drains, event assertions and storage fakes also allocate less.
+- Test waits sample fleet ownership once per pending workload and include the sample time
+  in timeout diagnostics. Each poll still checks progress against the captured target.
+- Named Fitz fleets now accept `Fitz:ShardCount` and `Fitz:ReconciliationInterval` through
+  configuration. The defaults remain 256 shards and one second. Use the same settings on
+  every host in an [isolated test fleet](docs/testing.md).
+- Cassie checks schema ownership immediately after creating the tracking table. A fresh
+  database avoids a 100 ms wait. Other hosts still wait for the committed schema version.
+
 ## 0.26.7
 
 - An opted-in command may request one aggregate save per execution. `PORTIA218` now reports an
