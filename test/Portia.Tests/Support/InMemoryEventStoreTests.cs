@@ -292,6 +292,74 @@ public sealed class InMemoryEventStoreTests
         Assert.Equal(new DomainEvent[] { first, fresh }, events);
     }
 
+    /// <summary>Reading an empty suffix should allocate independently of the number of preceding streams.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldAllocateOnlyForSuffixGivenManyCommittedStreams(bool area)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test", area ? "orders" : null);
+        var id = Uuid.CreateVersion4();
+
+        for (var i = 0; i < 4096; i++)
+        {
+            var stream = new EventStreamAddress("test", "orders", i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await store.AppendAsync(stream, 0, [Committed(new ValueChanged(i), id, 1)], ct);
+        }
+
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+        var previous = store.CursorAt(pattern, 4095);
+        _ = store.ReadAsync(pattern, tail, ct);
+
+        // Act
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var empty = store.ReadAsync(pattern, tail, ct);
+        var last = store.ReadAsync(pattern, previous, ct);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.True(allocated < 8192, $"Reading the last record and the empty tail allocated {allocated:N0} bytes.");
+        Assert.Empty(await empty.ToListAsync(ct));
+        Assert.Equal(tail, Assert.Single(await last.ToListAsync(ct)).NextCursor);
+    }
+
+    /// <summary>Each read captures a stable prefix and can resume at the cursor it returned.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldPreserveSnapshotGivenInterleavedAppends(bool area)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryEventStore();
+        var first = new EventStreamAddress("test", "orders", "a");
+        var second = new EventStreamAddress("test", "orders", "b");
+        var other = new EventStreamAddress("test", "customers", "c");
+        var pattern = EventStreamPattern.ForPattern("test", area ? "orders" : null);
+        var id = Uuid.CreateVersion4();
+        await store.AppendAsync(first, 0, [Committed(new ValueChanged(1), id, 1)], ct);
+        await store.AppendAsync(other, 0, [Committed(new ValueChanged(2), id, 1)], ct);
+        await store.AppendAsync(second, 0, [Committed(new ValueChanged(3), id, 1)], ct);
+        var snapshot = store.ReadAsync(pattern, EventCursor.Start, ct);
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+        await store.AppendAsync(first, 1, [Committed(new ValueChanged(4), id, 2)], ct);
+
+        // Act
+        var captured = await snapshot.ToListAsync(ct);
+        var resumed = await store.ReadAsync(pattern, captured[^1].NextCursor, ct).ToListAsync(ct);
+
+        // Assert
+        Assert.Equal(area ? [first, second] : new[] { first, other, second }, captured.Select(record => record.Stream));
+        Assert.Equal(tail, captured[^1].NextCursor);
+        var next = Assert.Single(resumed);
+        Assert.Equal(first, next.Stream);
+        Assert.Equal(1UL, next.ResourceOffset);
+        Assert.Equal(await store.GetTailCursorAsync(pattern, ct), next.NextCursor);
+    }
+
     /// <summary>Verifies seeding one stream by individual appends allocates near-linearly, not quadratically.</summary>
     [Fact]
     public async Task ShouldAllocateNearLinearlyGivenSeedingOneStreamByIndividualAppends()

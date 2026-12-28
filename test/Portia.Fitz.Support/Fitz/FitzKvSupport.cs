@@ -210,25 +210,43 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         ct.ThrowIfCancellationRequested();
         var start = query.StartKey is { } first ? Encoding.UTF8.GetString(first.Span) : null;
         var end = query.EndKey is { } last ? Encoding.UTF8.GetString(last.Span) : null;
-        Dictionary<string, byte[]> committed;
+        var limit = query.Limit is { } size ? (int)Math.Min(size, int.MaxValue) : int.MaxValue;
+        var pairs = new List<KvPair>();
 
         lock (client.Committed)
         {
-            committed = new Dictionary<string, byte[]>(client.Committed, StringComparer.Ordinal);
+            var keys = new List<string>(client.Committed.Count + _staged.Count);
+
+            foreach (var key in client.Committed.Keys)
+            {
+                if (!_staged.ContainsKey(key) && InRange(key))
+                    keys.Add(key);
+            }
+
+            foreach (var (key, value) in _staged)
+            {
+                if (value is not null && InRange(key))
+                    keys.Add(key);
+            }
+
+            keys.Sort(StringComparer.Ordinal);
+
+            if (query.Reverse)
+                keys.Reverse();
+
+            for (var index = 0; index < Math.Min(limit, keys.Count); index++)
+            {
+                var key = keys[index];
+                var value = _staged.TryGetValue(key, out var staged) ? staged! : client.Committed[key];
+                pairs.Add(new KvPair(Encoding.UTF8.GetBytes(key), value));
+            }
+
+            return Task.FromResult(new KvScanResult(pairs, keys.Count > limit));
         }
 
-        var keys = committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
-            .Where(key => (start is null || StringComparer.Ordinal.Compare(key, start) >= (query.StartExclusive ? 1 : 0))
-                          && (end is null || StringComparer.Ordinal.Compare(key, end) < 0))
-            .Order(StringComparer.Ordinal);
-
-        var pairs = (query.Reverse ? keys.Reverse() : keys).Select(key =>
-            (Key: key, Value: _staged.GetValueOrDefault(key, committed.GetValueOrDefault(key))))
-            .Where(pair => pair.Value is not null)
-            .Select(pair => new KvPair(Encoding.UTF8.GetBytes(pair.Key), pair.Value!))
-            .ToArray();
-        var limit = query.Limit is { } size ? (int)Math.Min(size, int.MaxValue) : pairs.Length;
-        return Task.FromResult(new KvScanResult(pairs.Take(limit).ToArray(), pairs.Length > limit));
+        bool InRange(string key) =>
+            (start is null || StringComparer.Ordinal.Compare(key, start) >= (query.StartExclusive ? 1 : 0))
+            && (end is null || StringComparer.Ordinal.Compare(key, end) < 0);
     }
 
     public Task CommitAsync(KvDurability durability, CancellationToken ct = default)

@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Cntryl.Portia.Testing;
 
 /// <summary>An in-memory implementation for exercising tenant-scoped object storage behavior.</summary>
@@ -101,37 +103,55 @@ public sealed class FakeObjectStorage(TimeProvider timeProvider) : IObjectStorag
             EnsureActive(GetUpload(session), _clock.GetUtcNow());
         }
 
-        using var memory = new MemoryStream();
-        var buffer = new byte[64 * 1024];
-
-        while (true)
-        {
-            var read = await contents.ReadAsync(buffer, ct).ConfigureAwait(false);
-
-            if (read == 0)
-            {
-                break;
-            }
-
-
-            if (memory.Length + read > ObjectStorageLimits.MaximumObjectLength)
-            {
-                throw new InvalidDataException("Part exceeds the maximum object length.");
-            }
-
-            await memory.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-        }
-
-
+        var content = await ReadPartAsync(contents, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var receipt = Guid.NewGuid().ToString("N");
-        var content = memory.ToArray();
         lock (_sync)
         {
             var upload = GetUpload(session);
             EnsureActive(upload, _clock.GetUtcNow());
             upload.Parts[partNumber] = (receipt, content);
             return new ObjectPartReceipt(partNumber, receipt);
+        }
+    }
+
+    static async ValueTask<byte[]> ReadPartAsync(Stream contents, CancellationToken ct)
+    {
+        // A plain MemoryStream exposes the exact remaining length. Subclasses can override
+        // reads, so leave them on the streaming path.
+        if (contents.GetType() == typeof(MemoryStream))
+        {
+            var remaining = Math.Max(0, contents.Length - contents.Position);
+
+            if (remaining > ObjectStorageLimits.MaximumObjectLength)
+                throw new InvalidDataException("Part exceeds the maximum object length.");
+
+            var bytes = new byte[(int)remaining];
+            await contents.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+            return bytes;
+        }
+
+        using var memory = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+
+        try
+        {
+            while (true)
+            {
+                var read = await contents.ReadAsync(buffer, ct).ConfigureAwait(false);
+
+                if (read == 0)
+                    return memory.ToArray();
+
+                if (memory.Length + read > ObjectStorageLimits.MaximumObjectLength)
+                    throw new InvalidDataException("Part exceeds the maximum object length.");
+
+                memory.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
     }
 
@@ -207,25 +227,19 @@ public sealed class FakeObjectStorage(TimeProvider timeProvider) : IObjectStorag
 
             try
             {
-                using var output = new MemoryStream();
+                long length = 0;
 
                 foreach (var part in ordered)
                 {
-                    var bytes = upload.Parts[part.PartNumber].Content;
+                    length += upload.Parts[part.PartNumber].Content.LongLength;
 
-                    if (output.Length + bytes.LongLength > ObjectStorageLimits.MaximumObjectLength ||
-                        output.Length + bytes.LongLength > upload.Expected.Length)
-                    {
+                    if (length > ObjectStorageLimits.MaximumObjectLength || length > upload.Expected.Length)
                         throw new InvalidDataException("Uploaded object exceeds its declared or maximum length.");
-                    }
-
-
-                    output.Write(bytes);
                 }
 
-
-                var content = output.ToArray();
-                var digest = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+                var content = Assemble(upload, ordered, (int)length);
+                var hash = SHA256.HashData(content);
+                var digest = Convert.ToHexStringLower(hash);
 
                 if (content.LongLength != upload.Expected.Length || digest != upload.Expected.Sha256)
                 {
@@ -239,7 +253,7 @@ public sealed class FakeObjectStorage(TimeProvider timeProvider) : IObjectStorag
                 if (tenantObjects.TryGetValue(digest, out var existing))
                 {
                     if (existing.LongLength != content.LongLength ||
-                        !CryptographicOperations.FixedTimeEquals(SHA256.HashData(existing), SHA256.HashData(content)))
+                        !CryptographicOperations.FixedTimeEquals(SHA256.HashData(existing), hash))
                     {
                         throw new InvalidDataException(
                             "An object already exists at the immutable content key but failed verification.");
@@ -252,8 +266,7 @@ public sealed class FakeObjectStorage(TimeProvider timeProvider) : IObjectStorag
 
 
                 _completedUploads.Add(session.Token, new CompletedUpload(upload.TenantId, upload.Expected,
-                    upload.ExpiresAt,
-                    ordered.Select(static part => new ObjectPartReceipt(part.PartNumber, part.Token)).ToArray()));
+                    upload.ExpiresAt, ordered));
                 return ValueTask.CompletedTask;
             }
             finally
@@ -261,6 +274,25 @@ public sealed class FakeObjectStorage(TimeProvider timeProvider) : IObjectStorag
                 _uploads.Remove(session.Token);
             }
         }
+    }
+
+    static byte[] Assemble(Upload upload, ObjectPartReceipt[] ordered, int length)
+    {
+        // Accepted parts are privately owned. The completed object can take the sole part directly.
+        if (ordered.Length == 1)
+            return upload.Parts[ordered[0].PartNumber].Content;
+
+        var content = new byte[length];
+        var offset = 0;
+
+        foreach (var part in ordered)
+        {
+            var bytes = upload.Parts[part.PartNumber].Content;
+            bytes.CopyTo(content, offset);
+            offset += bytes.Length;
+        }
+
+        return content;
     }
 
     /// <inheritdoc />

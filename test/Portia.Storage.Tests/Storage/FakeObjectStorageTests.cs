@@ -34,6 +34,36 @@ public sealed class FakeObjectStorageTests
         Assert.True(await store.HeadAndVerifyAsync(tenantB, digest, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>A single part can become the immutable object without copying it again.</summary>
+    [Fact]
+    public async Task ShouldKeepOneOwnedCopyGivenSinglePartUpload()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FakeObjectStorage();
+        var tenant = new TenantId("tenant-a");
+        var content = new byte[1024 * 1024];
+        content[0] = 42;
+        var digest = Digest(content);
+        var session = await store.CreateUploadAsync(tenant, digest, ct);
+        using var input = new MemoryStream(content);
+        var receipt = await store.AcceptPartAsync(session, 1, input, ct);
+        content[0] = 0;
+        ObjectPartReceipt[] parts = [receipt];
+
+        // Act
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        await store.CompleteUploadAsync(session, parts, ct);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.True(allocated < content.Length, $"Completing a single part allocated {allocated:N0} bytes.");
+        Assert.True(await store.HeadAndVerifyAsync(tenant, digest, ct));
+        await using var read = await store.OpenReadAsync(tenant, digest, ct);
+        Assert.NotNull(read);
+        Assert.Equal(42, read.ReadByte());
+    }
+
     /// <summary>Checks that mismatched uploads fail and discard their session.</summary>
     [Fact]
     public async Task ShouldRejectAndRemoveFailedSessionGivenMismatchedContent()

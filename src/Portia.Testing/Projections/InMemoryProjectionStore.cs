@@ -42,9 +42,16 @@ public class InMemoryProjectionStore : IProjectionStore
             return GetActiveBatch().GetState(create);
     }
 
-    Batch GetActiveBatch() => _active.Count == 1
-        ? _active.Single()
-        : throw new InvalidOperationException("Application projection writes require one active batch per repository.");
+    Batch GetActiveBatch()
+    {
+        if (_active.Count != 1)
+            throw new InvalidOperationException("Application projection writes require one active batch per repository.");
+
+        // Use the set's value-type enumerator on every read and staged write.
+        using var batches = _active.GetEnumerator();
+        _ = batches.MoveNext();
+        return batches.Current;
+    }
 
     /// <inheritdoc />
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(

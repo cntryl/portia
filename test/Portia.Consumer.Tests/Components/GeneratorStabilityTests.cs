@@ -81,6 +81,11 @@ public sealed class GeneratorStabilityTests
     static readonly Assembly[] RoslynAssemblies =
         [typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly];
 
+    static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(LanguageVersion.Preview).WithFeatures(
+        [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
+    static readonly CSharpCompilation EmptyCompilation = CSharpCompilation.Create("Stability",
+        references: References(), options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
     static IIncrementalGenerator[] AllGenerators() => Create<IIncrementalGenerator>();
 
     static DiagnosticAnalyzer[] AllAnalyzers() => Create<DiagnosticAnalyzer>();
@@ -182,14 +187,11 @@ public sealed class GeneratorStabilityTests
     static (GeneratorDriverRunResult Generators, ImmutableArray<Diagnostic> Analyzers, List<string> AnalyzerExceptions)
         Run(string source)
     {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview).WithFeatures(
-            [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
-        var compilation = CSharpCompilation.Create("Stability",
-            [CSharpSyntaxTree.ParseText(source, parseOptions, "Stability.cs")], References(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        // Each edit gets its own syntax tree and driver, sharing only the immutable reference graph.
+        var compilation = EmptyCompilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(source, ParseOptions, "Stability.cs"));
         var driver = CSharpGeneratorDriver.Create(
                 [.. AllGenerators().Select(generator => generator.AsSourceGenerator())],
-                parseOptions: parseOptions)
+                parseOptions: ParseOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
         var exceptions = new List<string>();
         var analyzers = generated.WithAnalyzers([.. AllAnalyzers()], new CompilationWithAnalyzersOptions(

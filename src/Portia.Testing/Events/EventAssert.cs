@@ -8,6 +8,8 @@ namespace Cntryl.Portia.Testing;
 /// <summary>Asserts committed stream contents and compares event payloads independently of Portia metadata.</summary>
 public static class EventAssert
 {
+    static readonly ConditionalWeakTable<Type, PayloadMembers> Members = [];
+
     /// <summary>Expects an exact event type and, optionally, a matching payload or metadata.</summary>
     /// <typeparam name="TEvent">The expected concrete event type.</typeparam>
     /// <param name="predicate">An optional check that receives the event after its type matches.</param>
@@ -88,11 +90,10 @@ public static class EventAssert
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(actual);
-        var difference = Difference(expected, actual, expected.GetType().Name,
-            [with(PairComparer.Instance)]);
+        var difference = Difference(expected, actual, [with(PairComparer.Instance)]);
 
         if (difference is not null)
-            throw new InvalidOperationException($"Event payload differs at {difference}.");
+            throw new InvalidOperationException($"Event payload differs at {expected.GetType().Name}{difference}.");
     }
 
     /// <summary>Asserts that two event sequences have the same payloads in the same order.</summary>
@@ -114,44 +115,46 @@ public static class EventAssert
 
         for (var index = 0; index < expected.Count; index++)
         {
-            var difference = Difference(expected[index], actual[index], $"[{index}].{expected[index]?.GetType().Name}",
-                [with(PairComparer.Instance)]);
+            var difference = Difference(expected[index], actual[index], [with(PairComparer.Instance)]);
 
             if (difference is not null)
-                throw new InvalidOperationException($"Event payload differs at {difference}.");
+                throw new InvalidOperationException($"Event payload differs at [{index}].{expected[index]?.GetType().Name}{difference}.");
         }
     }
 
     [RequiresUnreferencedCode(
         "Structural event assertions require public payload fields and properties to be retained.")]
-    static string? Difference(object? expected, object? actual, string path, HashSet<(object, object)> visited)
+    static string? Difference(object? expected, object? actual, HashSet<(object, object)> visited)
     {
         if (ReferenceEquals(expected, actual))
             return null;
 
         if (expected is null || actual is null || expected.GetType() != actual.GetType())
-            return path;
+            return string.Empty;
 
         var type = expected.GetType();
+
+        if (expected is string)
+            return Equals(expected, actual) ? null : string.Empty;
 
         if (!type.IsValueType && !visited.Add((expected, actual)))
             return null;
 
 
-        if (expected is IEnumerable expectedItems && expected is not string)
+        if (expected is IEnumerable expectedItems)
         {
-            var left = expectedItems.Cast<object?>().ToArray();
-            var right = ((IEnumerable)actual).Cast<object?>().ToArray();
+            var left = Indexed(expectedItems);
+            var right = Indexed((IEnumerable)actual);
 
-            if (left.Length != right.Length)
-                return $"{path}.Count";
+            if (left.Count != right.Count)
+                return ".Count";
 
-            for (var index = 0; index < left.Length; index++)
+            for (var index = 0; index < left.Count; index++)
             {
-                var difference = Difference(left[index], right[index], $"{path}[{index}]", visited);
+                var difference = Difference(left[index], right[index], visited);
 
                 if (difference is not null)
-                    return difference;
+                    return $"[{index}]{difference}";
             }
 
             return null;
@@ -160,41 +163,54 @@ public static class EventAssert
         if (type.IsPrimitive || type.IsEnum || type.Namespace == "System"
             || type.Namespace?.StartsWith("System.", StringComparison.Ordinal) == true)
         {
-            return Equals(expected, actual) ? null : path;
+            return Equals(expected, actual) ? null : string.Empty;
         }
 
-        var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-            .Where(property => property.GetMethod is { IsPublic: true } && property.GetIndexParameters().Length == 0
-                                                                        && property.DeclaringType !=
-                                                                        typeof(DomainEvent))
-            .OrderBy(property => property.Name, StringComparer.Ordinal)
-            .ToArray();
-        var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public)
-            .OrderBy(field => field.Name, StringComparer.Ordinal).ToArray();
+        var members = Members.GetValue(type, static payload => new PayloadMembers(payload));
 
-        if (properties.Length == 0 && fields.Length == 0)
-            return Equals(expected, actual) ? null : path;
+        if (members.Properties.Length == 0 && members.Fields.Length == 0)
+            return Equals(expected, actual) ? null : string.Empty;
 
-
-        foreach (var property in properties)
+        foreach (var property in members.Properties)
         {
-            var difference = Difference(property.GetValue(expected), property.GetValue(actual),
-                $"{path}.{property.Name}", visited);
+            var difference = Difference(property.GetValue(expected), property.GetValue(actual), visited);
 
             if (difference is not null)
-                return difference;
+                return $".{property.Name}{difference}";
         }
 
-        foreach (var field in fields)
+        foreach (var field in members.Fields)
         {
-            var difference = Difference(field.GetValue(expected), field.GetValue(actual),
-                $"{path}.{field.Name}", visited);
+            var difference = Difference(field.GetValue(expected), field.GetValue(actual), visited);
 
             if (difference is not null)
-                return difference;
+                return $".{field.Name}{difference}";
         }
 
         return null;
+    }
+
+    static IList Indexed(IEnumerable items) =>
+        items is IList list && (items is not Array || items.GetType().IsSZArray)
+            ? list
+            : items.Cast<object?>().ToArray();
+
+    sealed class PayloadMembers
+    {
+        [RequiresUnreferencedCode("Structural event assertions require public payload fields and properties to be retained.")]
+        internal PayloadMembers(Type type)
+        {
+            Properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                .Where(property => property.GetMethod is { IsPublic: true } && property.GetIndexParameters().Length == 0
+                    && property.DeclaringType != typeof(DomainEvent))
+                .OrderBy(property => property.Name, StringComparer.Ordinal)
+                .ToArray();
+            Fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public)
+                .OrderBy(field => field.Name, StringComparer.Ordinal).ToArray();
+        }
+
+        internal PropertyInfo[] Properties { get; }
+        internal FieldInfo[] Fields { get; }
     }
 
     sealed class PairComparer : IEqualityComparer<(object, object)>

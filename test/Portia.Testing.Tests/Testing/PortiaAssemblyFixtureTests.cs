@@ -263,6 +263,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Act
         Exception? startup;
         Exception? disposal;
+        Task disposing;
         Task<PortiaTest> next;
         bool permitHeld;
 
@@ -273,7 +274,9 @@ public sealed class PortiaAssemblyFixtureTests
             await cancel.CancelAsync();
             startup = await Record.ExceptionAsync(() => starting.WaitAsync(ct));
             await state.Draining.Task.WaitAsync(ct);
-            disposal = await Record.ExceptionAsync(() => test.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct));
+            // The service is blocked on ReleaseDrain, so the caller's deadline can expire immediately.
+            disposing = test.DisposeAsync().AsTask();
+            disposal = await Record.ExceptionAsync(() => disposing.WaitAsync(TimeSpan.Zero, ct));
             next = fixture.CreateTestAsync(ct: ct).AsTask();
             permitHeld = !next.IsCompleted;
         }
@@ -282,13 +285,14 @@ public sealed class PortiaAssemblyFixtureTests
             state.ReleaseDrain.TrySetResult();
         }
 
-        await state.Drained.Task.WaitAsync(ct);
+        await disposing.WaitAsync(ct);
         await using var recovered = await next.WaitAsync(ct);
 
         // Assert
         _ = Assert.IsAssignableFrom<OperationCanceledException>(startup);
         _ = Assert.IsType<TimeoutException>(disposal);
         Assert.True(permitHeld);
+        Assert.True(state.Drained.Task.IsCompletedSuccessfully);
 
         if (service == typeof(DrainingHostedService))
             Assert.Equal(1, state.StopCalls);

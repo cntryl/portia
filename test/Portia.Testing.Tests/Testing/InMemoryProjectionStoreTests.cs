@@ -55,8 +55,35 @@ public sealed class InMemoryProjectionStoreTests
         Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(identity, ct));
     }
 
+    /// <summary>Repeated repository access within a batch reuses its staged state.</summary>
+    [Fact]
+    public async Task ShouldReuseBatchStateGivenRepeatedReads()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new JournaledStore("initial");
+        var identity = new CheckpointIdentity("orders", EventStreamPattern.ForPattern("test"));
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
+        var initial = store.State();
+        var same = true;
+
+        // Act
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        for (var index = 0; index < 4096; index++)
+            same &= ReferenceEquals(initial, store.State());
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.True(same);
+        Assert.True(allocated < 8192, $"Batch state lookups allocated {allocated:N0} bytes.");
+    }
+
     sealed class JournaledStore(string initial) : InMemoryProjectionStore
     {
+        internal object State() => GetBatchState(static () => new object());
+
         string _value = initial;
 
         public void StageTestWrite(string value, Action? traceUndo = null, bool fail = false)
