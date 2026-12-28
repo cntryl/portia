@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,11 +22,12 @@ public static class FitzPortiaBuilderExtensions
     public static PortiaBuilder AddFitz(this PortiaBuilder application, IConfiguration configuration) =>
         application.AddFitz(configuration, static _ => { });
 
-    /// <summary>Configures an owned client from Endpoint and optional Token and ApplicationName settings.</summary>
+    /// <summary>Configures an owned client and optional named fleet.</summary>
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="configuration">
     ///     The <c>Fitz</c> configuration section, supplying <c>Endpoint</c> and
-    ///     optionally <c>Token</c> and <c>ApplicationName</c>.
+    ///     optionally <c>Token</c> and <c>ApplicationName</c>. A named fleet can specify
+    ///     <c>ShardCount</c> and <c>ReconciliationInterval</c>.
     /// </param>
     /// <param name="configure">Selects which workers run and how the fleet is composed.</param>
     /// <returns>The same composition root, for chaining.</returns>
@@ -45,24 +47,51 @@ public static class FitzPortiaBuilderExtensions
                 nameof(configuration));
         }
 
-
         var token = configuration["Token"];
+        var fleet = ReadFleet(configuration);
         var settings = new ClientConfig(uri) { TokenProvider = token is null ? null : _ => ValueTask.FromResult(token) };
         return Register(application, builder =>
         {
-            if (configuration["ApplicationName"] is { } name)
-            {
-                if (!FleetRunOptions.IsSegment(name))
-                {
-                    throw new ArgumentException("Fitz:ApplicationName must be an exact route segment.",
-                        nameof(configuration));
-                }
-
-                _ = builder.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://{name}/portia-members/*" });
-            }
+            if (fleet is not null)
+                _ = builder.UseFleet(fleet);
 
             configure(builder);
         }, (provider, fitz) => Owned(settings, provider, fitz), (uri, token));
+    }
+
+    static FleetRunOptions? ReadFleet(IConfiguration configuration)
+    {
+        var name = configuration["ApplicationName"];
+        var shardCount = FleetRunOptions.DefaultShardCount;
+        var interval = FleetRunOptions.DefaultReconciliationInterval;
+
+        if (name is not null && !FleetRunOptions.IsSegment(name))
+            throw new ArgumentException("Fitz:ApplicationName must be an exact route segment.", nameof(configuration));
+
+        if (configuration["ShardCount"] is { } count &&
+            (name is null || !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out shardCount)
+                || shardCount is < 1 or > FleetRunOptions.MaximumShardCount))
+        {
+            throw new ArgumentException(
+                $"Fitz:ShardCount requires Fitz:ApplicationName and an integer from 1 to {FleetRunOptions.MaximumShardCount}.",
+                nameof(configuration));
+        }
+
+        if (configuration["ReconciliationInterval"] is { } duration &&
+            (name is null || !TimeSpan.TryParseExact(duration, "c", CultureInfo.InvariantCulture, out interval)
+                || interval <= TimeSpan.Zero || interval > FleetRunOptions.MaximumTimerInterval))
+        {
+            throw new ArgumentException(
+                "Fitz:ReconciliationInterval requires Fitz:ApplicationName and a positive timer interval in TimeSpan constant format.",
+                nameof(configuration));
+        }
+
+        return name is null ? null : new FleetRunOptions
+        {
+            MembershipSelector = $"lease://{name}/portia-members/*",
+            ShardCount = shardCount,
+            ReconciliationInterval = interval
+        };
     }
 
     /// <summary>Configures an owned client, including an optional rotating backend token provider.</summary>

@@ -577,6 +577,11 @@ Component workloads require either
 request-only listeners and workloads using an application-supplied coordinator do not. The
 application name separates applications sharing a broker. Keep it identical across the
 application's replicas and distinct between independently deployed applications.
+For a named fleet, `Fitz:ShardCount` accepts 1 through 65,536 and defaults to 256.
+`Fitz:ReconciliationInterval` accepts a positive .NET TimeSpan in constant format, such as
+`00:00:00.100` for 100 milliseconds. The default is one second. A shorter interval increases
+membership refresh traffic. The environment overrides are `Fitz__ShardCount` and
+`Fitz__ReconciliationInterval`.
 Optional `fitz.UseFleet(...)` configures membership timing and an explicit membership
 selector. Set a stable, unique `WorkerId` for each replica when the deployment can supply one.
 The same ID preserves placement across reconnects, and every cancelled assignment needs a fresh

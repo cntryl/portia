@@ -32,7 +32,7 @@ public sealed partial class AccountHostTests
         var serving = CheckpointIdentity.ForVersion(AccountsPortiaExtensions.ProjectorName, pattern, CassieAccountRepository.SchemaVersion);
         var period = BalancePeriod.StreamFor(tenant, account, 0);
         var transaction = Transaction.StreamFor(tenant, postingId);
-        await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
+        await using var test = await Fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
         await using var api = await test.StartWebHostAsync<AccountsApi>("api", CassieSettings, ct);
         using var client = AuthenticatedClient(api, account);
         using var otherClient = AuthenticatedClient(api, otherAccount);
