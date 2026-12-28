@@ -1,24 +1,28 @@
 using Docker.DotNet.Models;
 using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Images;
 
 namespace Cntryl.Portia.Testing;
 
-sealed class ManagedTestContainer(IContainer container, int port) : IAsyncDisposable
+sealed class ManagedTestContainer(IContainer container, TestContainerImage image, int port) : IAsyncDisposable
 {
     TestPortForwarder? _forwarder;
 
     internal int EndpointPort => _forwarder?.Port ?? container.GetMappedPublicPort(port);
     internal string EndpointHost => _forwarder is null ? container.Hostname : "127.0.0.1";
 
-    internal static ContainerBuilder Builder(string image, string fixtureId, int port) =>
-        new ContainerBuilder(image)
-            .WithImagePullPolicy(image.EndsWith(":latest", StringComparison.Ordinal) ? PullPolicy.Always : PullPolicy.Missing)
+    internal static ContainerBuilder Builder(TestContainerImage image, string fixtureId, int port) =>
+        new ContainerBuilder(image.Reference)
+            .WithImagePullPolicy(image.IsLatest ? _ => image.Id is null : PullPolicy.Missing)
             .WithLabel("cntryl.portia.fixture", fixtureId)
             .WithPortBinding(port, true)
             .WithCreateParameterModifier(parameters =>
             {
+                if (image.Id is { } id)
+                    parameters.Image = id;
+
                 parameters.HostConfig ??= new HostConfig();
                 parameters.HostConfig.PortBindings ??= new Dictionary<string, IList<PortBinding>>(StringComparer.Ordinal);
                 parameters.HostConfig.PortBindings[$"{port}/tcp"] = [new PortBinding { HostIP = "127.0.0.1", HostPort = "" }];
@@ -27,10 +31,22 @@ sealed class ManagedTestContainer(IContainer container, int port) : IAsyncDispos
 
     internal async Task StartAsync(bool restartable, CancellationToken ct)
     {
-        await container.StartAsync(ct).ConfigureAwait(false);
+        if (!await image.TryResolveAsync(StartAndInspectAsync, ct).ConfigureAwait(false))
+            await container.StartAsync(ct).ConfigureAwait(false);
 
         if (restartable)
             _forwarder = new TestPortForwarder(container.GetMappedPublicPort(port));
+    }
+
+    async Task<string> StartAndInspectAsync(CancellationToken ct)
+    {
+        // Let Testcontainers handle the pull and registry credentials. Inspect the actual
+        // container so a concurrent retag cannot change which image the fixture reuses.
+        await container.StartAsync(ct).ConfigureAwait(false);
+        using var client = TestcontainersSettings.OS.DockerEndpointAuthConfig
+            .GetDockerClientBuilder(ResourceReaper.DefaultSessionId).Build();
+        var created = await client.Containers.InspectContainerAsync(container.Id, ct).ConfigureAwait(false);
+        return created.Image;
     }
 
     readonly Lock _gate = new();

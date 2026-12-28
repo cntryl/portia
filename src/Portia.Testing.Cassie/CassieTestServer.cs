@@ -11,7 +11,7 @@ public sealed class CassieTestServer : IAsyncDisposable
     readonly ManagedTestContainer _container;
     readonly TimeSpan _timeout;
 
-    internal CassieTestServer(string image, string fixtureId, bool persistent, TimeSpan timeout)
+    internal CassieTestServer(TestContainerImage image, string fixtureId, bool persistent, TimeSpan timeout)
     {
         _timeout = timeout;
         _container = new ManagedTestContainer(ManagedTestContainer.Builder(image, fixtureId, Port)
@@ -19,7 +19,7 @@ public sealed class CassieTestServer : IAsyncDisposable
             .WithEnvironment("CASSIE_STORAGE_PATH", "/data/cassie")
             .WithEnvironment("CASSIE_ROOT_PASSWORD", _password)
             .WithEnvironment("CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN", "1")
-            .Build(), Port);
+            .Build(), image, Port);
     }
 
     /// <summary>Gets the connection string for the server's default database.</summary>

@@ -126,6 +126,42 @@ public sealed class PortiaXunitFixtureIntegrationTests
         Assert.True(string.IsNullOrWhiteSpace(await ContainersAsync(fitz.InstanceId, ct)));
     }
 
+    /// <summary>Concurrent starts use the first broker's image even if the tag moves.</summary>
+    [Fact]
+    public async Task ShouldPinImageGivenConcurrentBrokerStarts()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var image = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") is { Length: > 0 } configured
+            ? configured
+            : "ghcr.io/cntryl/fitz:latest";
+        await using var fitz = new FitzTestFixture(2, TimeSpan.FromMinutes(2), image);
+        await using var first = new TestResources();
+        await using var second = new TestResources();
+
+        // Act
+        await Task.WhenAll(fitz.AddBrokerAsync(first, ct).AsTask(), fitz.AddBrokerAsync(second, ct).AsTask());
+        var containers = (await ContainersAsync(fitz.InstanceId, ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var inspection = await DockerAsync(ct, ["inspect", "--format", "{{.Config.Image}} {{.Image}}", .. containers]);
+
+        // Assert
+        var images = inspection.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, images.Length);
+        Assert.Equal(2, fitz.Starts);
+
+        if (image.EndsWith(":latest", StringComparison.Ordinal))
+        {
+            var firstImage = Assert.Single(images, entry => entry.StartsWith(image + " ", StringComparison.Ordinal));
+            var id = firstImage[(image.Length + 1)..];
+            Assert.StartsWith("sha256:", id, StringComparison.Ordinal);
+            Assert.Contains($"{id} {id}", images);
+        }
+        else
+        {
+            Assert.All(images, entry => Assert.StartsWith(image + " ", entry, StringComparison.Ordinal));
+        }
+    }
+
     /// <summary>Two overlapping environments isolate a fixed global Fitz KV route.</summary>
     [Fact]
     public async Task ShouldIsolateGlobalDataGivenConcurrentTests()
@@ -212,13 +248,16 @@ public sealed class PortiaXunitFixtureIntegrationTests
         Assert.Equal(2, fitz.Starts);
     }
 
-    static async Task<string> ContainersAsync(string fixtureId, CancellationToken ct)
+    static Task<string> ContainersAsync(string fixtureId, CancellationToken ct) =>
+        DockerAsync(ct, "ps", "-aq", "--filter", "label=cntryl.portia.fixture=" + fixtureId);
+
+    static async Task<string> DockerAsync(CancellationToken ct, params string[] arguments)
     {
         var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("ps");
-        start.ArgumentList.Add("-aq");
-        start.ArgumentList.Add("--filter");
-        start.ArgumentList.Add("label=cntryl.portia.fixture=" + fixtureId);
+
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start docker.");
         var output = await process.StandardOutput.ReadToEndAsync(ct);
         await process.WaitForExitAsync(ct);

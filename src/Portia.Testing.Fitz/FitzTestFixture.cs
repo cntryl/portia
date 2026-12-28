@@ -10,7 +10,7 @@ public sealed class FitzTestFixture : IAsyncDisposable
     const string FitzImage = "ghcr.io/cntryl/fitz:latest";
     readonly TestSuiteBudget _brokers;
     readonly TimeSpan _timeout;
-    readonly string _image;
+    readonly TestContainerImage _image;
     int _starts;
 
     /// <summary>Creates the fixture without starting a broker.</summary>
@@ -23,7 +23,7 @@ public sealed class FitzTestFixture : IAsyncDisposable
     {
         _brokers = new TestSuiteBudget(capacity);
         _timeout = timeout;
-        _image = fitzImage;
+        _image = new TestContainerImage(fitzImage);
     }
 
     internal string InstanceId { get; } = Guid.NewGuid().ToString("N");
@@ -86,7 +86,11 @@ public sealed class FitzTestFixture : IAsyncDisposable
     }
 
     /// <summary>Stops provisioning and waits for the test owners to release their brokers.</summary>
-    public ValueTask DisposeAsync() => _brokers.ShutdownAsync(_timeout);
+    public async ValueTask DisposeAsync()
+    {
+        await _brokers.ShutdownAsync(_timeout).ConfigureAwait(false);
+        _image.Dispose();
+    }
 
     sealed class FixtureClientAccessor(IFitzClient client) : IFitzClientAccessor
     {

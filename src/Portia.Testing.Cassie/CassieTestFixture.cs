@@ -13,7 +13,7 @@ public sealed class CassieTestFixture : IAsyncDisposable
     readonly SemaphoreSlim _catalogGate = new(1, 1);
     readonly string? _catalogConnectionString;
     readonly TimeSpan _timeout;
-    readonly string _image;
+    readonly TestContainerImage _image;
     CassieTestServer? _sharedServer;
     CassieTestCatalog? _catalog;
     Task? _disposal;
@@ -28,7 +28,7 @@ public sealed class CassieTestFixture : IAsyncDisposable
     internal CassieTestFixture(TimeSpan timeout, string? catalogConnectionString, string image = CassieImage)
     {
         _timeout = timeout;
-        _image = image;
+        _image = new TestContainerImage(image);
         _catalogConnectionString = catalogConnectionString;
     }
 
@@ -173,6 +173,7 @@ public sealed class CassieTestFixture : IAsyncDisposable
             await TestCleanup.DisposeAsync(_sharedServer, failures).ConfigureAwait(false);
 
         _catalogGate.Dispose();
+        _image.Dispose();
         TestCleanup.ThrowIfFailed(failures);
     }
 }

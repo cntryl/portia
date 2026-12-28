@@ -24,6 +24,12 @@ variable before starting Compose or a fixture to reproduce a failure with a cand
 | `FITZ_TEST_IMAGE` | `ghcr.io/cntryl/fitz:latest` | `FitzTestFixture` and Compose |
 | `SQRZL_TEST_IMAGE` | `ghcr.io/sqrzl/sqrzl:latest` | Compose |
 
+Each Fitz or Cassie fixture pulls its configured `:latest` image on the first container start.
+Later starts in that fixture use the same image ID, including when tests start concurrently.
+A new fixture checks for the latest image again. If the pull fails, the caller sees the error
+and the next start can retry. For other tags and digests, the fixture pulls only when the image
+is missing locally.
+
 ## Repository tests
 
 Call `cassie.CreateDatabaseAsync` with the same `AddCassieSchema` registrations used by the application.
@@ -158,8 +164,7 @@ await server.RestartAsync(ct);
 
 Use `FitzTestBroker.RestartAsync` to restart Fitz at the same endpoint with its data intact.
 `CassieTestServer.RestartAsync` uses the same address. A Cassie server started with
-`persistent: true` keeps its data, and a memory server starts empty. The provider fixtures pull
-Cassie and Fitz when provisioning a container with a `:latest` reference.
+`persistent: true` keeps its data, and a memory server starts empty.
 Portia's provider conformance tests also accept `FITZ_TEST_ENDPOINT` to target a running
 broker. `FitzTestFixture` always provisions a dedicated broker so tests can reuse the same routes safely.
 
