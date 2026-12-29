@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Cntryl.Portia;
 
 /// <summary>Verifies queue admission, subscription recovery and outcomes for live schedule firings.</summary>
@@ -327,6 +329,97 @@ public sealed class FitzScheduleQueueHandoffTests
         var observed = Assert.IsType<ProcessorScheduleStatus>(status.Observe(route));
         Assert.Equal(1, observed.CompletedFirings);
         Assert.Equal(1, observed.LostFirings);
+    }
+
+    /// <summary>A blocked direct dispatch leaves queue publication available on the same subscription.</summary>
+    /// <param name="stopEarly">Whether host shutdown interrupts the retained direct firings.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldAcceptQueueFiringGivenDirectAdmissionRemainsBlocked(bool stopEarly)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(2, clock, dependencyCapacities: [
+            new WorkerDependencyCapacity(WorkerAdmission.Operations, 1)]);
+        using var busy = await gate.EnterAsync([WorkerAdmission.Operations], false, ct);
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var catalog = QueueHandoffCatalog();
+        var definition = new TestScheduleClient();
+        var scheduler = new FitzRequestScheduler(definition, serializer, catalog);
+        var spec = new RequestScheduleSpec("* * * * *");
+        var payloads = new List<ReadOnlyMemory<byte>>();
+        var route = "";
+
+        for (var i = 1; i <= 7; i++)
+        {
+            route = await scheduler.EnsureAsync(new UniversalAction(i), spec with { EnqueueOnFiring = i == 7 },
+                RequestRouteValues.None, RequestActor.System, ct);
+            payloads.Add(definition.CreatedBody);
+        }
+
+        var publisher = new PausedQueueHandoff(1);
+        publisher.Release.SetResult();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(publisher);
+        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
+        await using var provider = services.BuildServiceProvider();
+        var handler = new UniversalActionHandler();
+        using var bus = TestRequestBus.Create(universalActionHandler: handler);
+        var status = new ScheduleRuntimeStatusRegistry();
+        var source = new TestScheduleClient { Script = Firings };
+        var consumer = new FitzScheduledRequestConsumer(source, serializer, route, catalog,
+            provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status, admission: gate);
+        var runner = new RequestNotificationRunner(consumer,
+            RequestDeliveryScopes.Fixed(bus.Bus, new TestRequestActorValidator()), null, gate, status, clock);
+
+        // Act
+        var run = runner.RunAsync(stop.Token);
+        var blocked = await Record.ExceptionAsync(() => publisher.Full.Task.WaitAsync(TimeSpan.FromSeconds(1), ct));
+        var directBeforeCapacity = handler.HandledValues.Count;
+
+        if (stopEarly)
+            await stop.CancelAsync();
+        else
+            busy.Dispose();
+
+        var ended = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        var observed = status.Observe(route);
+
+        // Assert
+        Assert.Null(blocked);
+        Assert.Equal(0, directBeforeCapacity);
+        Assert.Equal(7, Assert.IsType<UniversalAction>(Assert.Single(publisher.Deliveries).Request).Value);
+        Assert.NotNull(observed);
+        Assert.Equal(3, observed.SkippedFirings);
+
+        if (stopEarly)
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(ended);
+            Assert.Empty(handler.HandledValues);
+            Assert.Equal(1, observed.CompletedFirings);
+            Assert.Equal(3, observed.LostFirings);
+        }
+        else
+        {
+            Assert.Null(ended);
+            Assert.Equal([1, 2, 3], handler.HandledValues);
+            Assert.Equal(4, observed.CompletedFirings);
+            Assert.Equal(0, observed.LostFirings);
+        }
+
+        Assert.Equal(0, gate.ObserveWorker().Queued);
+
+        async IAsyncEnumerable<ScheduleNotification> Firings([EnumeratorCancellation] CancellationToken token)
+        {
+            yield return new ScheduleNotification(route, payloads[0]);
+            _ = await clock.WaitForDelayAsync(token);
+
+            foreach (var payload in payloads.Skip(1))
+                yield return new ScheduleNotification(route, payload);
+        }
     }
 
     static RequestTransportCatalog QueueHandoffCatalog() => new([

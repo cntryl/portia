@@ -15,7 +15,7 @@ sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> depende
     bool _preparing;
     bool _waiting;
 
-    internal string Lane { get; } = string.Join('\n', dependencies.Order(StringComparer.Ordinal));
+    internal string Lane { get; } = string.Join('\0', dependencies.Order(StringComparer.Ordinal));
 
     /// <summary>Whether the step is queued for admission.</summary>
     internal bool Waiting

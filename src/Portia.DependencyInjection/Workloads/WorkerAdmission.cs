@@ -98,14 +98,14 @@ sealed class WorkerAdmission(
         foreach (var permit in stalled ?? [])
             permit.ReleaseStalled();
 
-        TakeAbandoned()?.Abandon!();
+        TakeAbandoned()?.Invoke();
     }
 
     // Projector passes that run without their permit. Each can still hold a connection from a limited pool.
     readonly HashSet<Permit> _detached = [];
 
     // One at a time, because the first to end can be enough for the work that waits.
-    Permit? TakeAbandoned()
+    Action? TakeAbandoned()
     {
         lock (_sync)
         {
@@ -129,8 +129,7 @@ sealed class WorkerAdmission(
             foreach (var budget in oldest.Budgets)
                 budget.Granted = Elapsed;
 
-
-            return oldest;
+            return oldest.Abandon;
         }
     }
 
@@ -156,15 +155,19 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             permit.Stalled = false;
-
-            if (!_detached.Remove(permit))
-                return;
-
-            foreach (var budget in permit.Budgets)
-                budget.Detached--;
-
-            Dispatch();
+            ReleaseDetached(permit);
         }
+    }
+
+    void ReleaseDetached(Permit permit)
+    {
+        if (!_detached.Remove(permit))
+            return;
+
+        foreach (var budget in permit.Budgets)
+            budget.Detached--;
+
+        Dispatch();
     }
 
     // Every permit in use. The worker's limit bounds it.
@@ -265,6 +268,7 @@ sealed class WorkerAdmission(
                 return;
 
             _memoryPaused = false;
+            _hostPressureActive = false;
             _missingSamples = 0;
             _target = 1;
             _hostReason = "host_pressure_unknown";
@@ -472,6 +476,8 @@ sealed class WorkerAdmission(
     // its route wait behind it.
     async ValueTask<IScheduledRequestPermit?> IScheduledRequestAdmission.EnterScheduleAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+
         lock (_sync)
         {
             if (_hostPressureActive)
@@ -479,18 +485,38 @@ sealed class WorkerAdmission(
         }
 
         // Stalled work gives its capacity back within a second of the threshold. The firing outlasts that.
-        var limit = TimeSpan.FromDays(1);
-        using var timeout = new CancellationTokenSource(
-            StallThreshold < limit ? StallThreshold + TimeSpan.FromSeconds(2) : limit, clock);
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        var grace = TimeSpan.FromSeconds(2);
+        var chunk = TimeSpan.FromDays(1);
+        var deadline = StallThreshold > TimeSpan.MaxValue - grace ? TimeSpan.MaxValue : StallThreshold + grace;
+        var started = clock.GetTimestamp();
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        ITimer? timer = null;
+        timer = clock.CreateTimer(_ => CheckDeadline(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        await using var disposeTimer = timer.ConfigureAwait(false);
+        CheckDeadline();
 
         try
         {
-            return await TryEnterAsync([Operations], true, waiting.Token).ConfigureAwait(false);
+            return await EnterAsync([Operations], true, waiting.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && waiting.IsCancellationRequested)
         {
             return null;
+        }
+
+        void CheckDeadline()
+        {
+            var remaining = deadline - clock.GetElapsedTime(started);
+
+            if (remaining <= TimeSpan.Zero)
+            {
+                waiting.Cancel();
+                return;
+            }
+
+            // Round up so a sub-millisecond remainder cannot keep firing an immediate timer.
+            var delay = TimeSpan.FromMilliseconds(Math.Ceiling(Math.Min(remaining.TotalMilliseconds, chunk.TotalMilliseconds)));
+            _ = timer!.Change(delay, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -720,6 +746,16 @@ sealed class WorkerAdmission(
 
                 if (Stalled)
                     owner.Detach(this);
+            }
+        }
+
+        /// <summary>Ends the connection-using phase while ordinary scope cleanup continues.</summary>
+        internal void EndAbandonment()
+        {
+            lock (owner._sync)
+            {
+                Abandon = null;
+                owner.ReleaseDetached(this);
             }
         }
 

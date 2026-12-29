@@ -6,6 +6,7 @@ sealed class TestScheduleClient(ReadOnlyMemory<byte> payload = default, int firi
 {
     public int SignalAt { get; init; }
     public ReadOnlyMemory<byte>? AfterReconnect { get; init; }
+    public Func<CancellationToken, IAsyncEnumerable<ScheduleNotification>>? Script { get; init; }
     public bool Overflow { get; init; }
     public TaskCompletionSource ReadReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int _readCount;
@@ -13,7 +14,7 @@ sealed class TestScheduleClient(ReadOnlyMemory<byte> payload = default, int firi
     public int ReadCount => Volatile.Read(ref _readCount);
 
     public Task<ScheduleSubscription> SubscribeAsync(string selector, CancellationToken ct = default) =>
-        Task.FromResult(new ScheduleSubscription(selector, Notifications(selector, ct),
+        Task.FromResult(new ScheduleSubscription(selector, Script?.Invoke(ct) ?? Notifications(selector, ct),
             _ => ValueTask.CompletedTask, Task.CompletedTask));
 
     public Task<string?> CreateAsync(

@@ -118,11 +118,13 @@ It can be waiting for other work on the same worker, which could otherwise never
 projectors, reactors, bootstraps, and scheduled requests. The worker logs event 2007 for a bootstrap and
 2008 for a processor.
 
-A projector keeps its database connection until its batch ends, so it still counts against the declared
-pool size. If other projectors wait and none has got a connection for a whole threshold, the worker rolls
-back the oldest batch that is past the threshold and logs event 2009. It runs again with twice the time, and this does not
-count as a failed attempt. Reactors, bootstraps, and scheduled requests are never cancelled for this,
-because they can already have had effects.
+A stalled projector still counts against the declared pool size while its pass can hold a connection,
+including through batch disposal. The detached reservation ends before DI scope cleanup.
+If other projectors wait and none has got a connection for a whole threshold, the worker requests
+rollback of the oldest eligible batch and logs event 2009. A clean rollback retries with a longer
+allowance without counting as a failed attempt. Processing failures, uncertain commits, and cleanup
+errors use the normal failure handling. Reactors, bootstraps, and scheduled requests can already have
+had effects, so the worker lets them continue.
 
 - **More can run at once than `MaxConcurrentPasses`.** Work past the threshold no longer counts. For
   reactors, bootstraps, and scheduled requests it does not count toward a declared

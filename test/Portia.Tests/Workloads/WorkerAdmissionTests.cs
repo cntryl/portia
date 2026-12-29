@@ -372,6 +372,33 @@ public sealed class WorkerAdmissionTests
         Assert.Equal("host_memory", observation.Reason);
     }
 
+    /// <summary>Missing pressure samples allow the recovery slot to admit schedules.</summary>
+    [Fact]
+    public async Task ShouldAdmitOneScheduleGivenMemoryPressureSamplesGoMissing()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(4, new ManualTestClock());
+        IScheduledRequestAdmission schedules = gate;
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+
+        for (var i = 0; i < 29; i++)
+            gate.ObserveMissingSample();
+
+        // Act
+        using var early = await schedules.EnterScheduleAsync(ct);
+        gate.ObserveMissingSample();
+        using var recovered = await schedules.EnterScheduleAsync(ct);
+        var status = gate.ObserveWorker();
+
+        // Assert
+        Assert.Null(early);
+        Assert.NotNull(recovered);
+        Assert.Equal(1, status.Target);
+        Assert.Equal(1, status.InFlight);
+        Assert.Equal("host_pressure_unknown", status.Reason);
+    }
+
     /// <summary>Host pressure reduces admission without cancelling passes already running.</summary>
     [Fact]
     public async Task ShouldDrainAtReducedTargetGivenSustainedHostPressure()
