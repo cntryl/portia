@@ -30,6 +30,7 @@ public sealed record ProjectionRunOptions
     internal Func<bool>? ShouldYield { get; init; }
     internal Action<string>? ObserveStage { get; init; }
     internal Action? RecordProgress { get; init; }
+    internal Func<bool>? Abandoning { get; init; }
 
     // The registered limit, when host pressure or recovery has set a different MaxBatchSize for this pass.
     internal int? ConfiguredBatchSize { get; init; }

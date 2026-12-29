@@ -76,6 +76,62 @@ public sealed class ShardDispatchTests
         Assert.True(revoked.Task.IsCompletedSuccessfully);
     }
 
+    /// <summary>Idle workload cleanup can block before yielding without holding up the shard.</summary>
+    [Fact]
+    public async Task ShouldRunPeerGivenRemovedCleanupBlocksSynchronously()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var release = new ManualResetEventSlim();
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        var removed = new WorkloadIdentity("removed");
+        var peer = new WorkloadIdentity("peer");
+        var membership = new WorkloadPartition([removed], key => key == removed);
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = new ShardDispatch(new PassGate(1), clock, interval).RunAsync(
+            () => Volatile.Read(ref membership), (key, _, _) => new ShardDispatch.Assignment((_, _) =>
+            {
+                _ = (key == removed ? idle : ran).TrySetResult();
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, saveTime =>
+            {
+                if (key == removed)
+                {
+                    _ = cleaning.TrySetResult();
+                    release.Wait(ct);
+                }
+
+                return ValueTask.CompletedTask;
+            }), stop.Token);
+        await idle.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        _ = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition([peer], key => key == peer));
+        var reconcile = Task.Run(() => clock.Advance(interval), CancellationToken.None);
+        Exception? blocked;
+
+        try
+        {
+            await cleaning.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            blocked = await Record.ExceptionAsync(() => ran.Task.WaitAsync(TimeSpan.FromSeconds(1), ct));
+        }
+        finally
+        {
+            release.Set();
+            await reconcile.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await stop.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.Null(blocked);
+    }
+
     /// <summary>
     ///     Each projector can wait for a last save when it ends. They share one amount of time, because limits
     ///     that add up can outlast the time a shard has to stop, and that ends the whole worker.

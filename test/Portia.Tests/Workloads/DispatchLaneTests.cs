@@ -3,6 +3,23 @@ namespace Cntryl.Portia;
 /// <summary>Which of the parked workloads runs next.</summary>
 public sealed class DispatchLaneTests
 {
+    /// <summary>Lane identity preserves dependency boundaries independently of their order.</summary>
+    [Fact]
+    public void ShouldDistinguishDependencySetsGivenANameContainsANewline()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(1, TimeProvider.System);
+
+        // Act
+        var single = new DispatchTurn(gate, ["a\nb"]).Lane;
+        var pair = new DispatchTurn(gate, ["a", "b"]).Lane;
+        var reversed = new DispatchTurn(gate, ["b", "a"]).Lane;
+
+        // Assert
+        Assert.NotEqual(single, pair);
+        Assert.Equal(pair, reversed);
+    }
+
     /// <summary>Workloads that get new events all the time cannot keep an idle one from its turn.</summary>
     [Fact]
     public void ShouldReachIdleWorkGivenOthersAlwaysHaveNewEvents()

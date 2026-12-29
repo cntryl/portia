@@ -54,7 +54,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         Exception? failure = null;
         var active = new Dictionary<Entry, ActivePass>();
         ActivePass? queued = null;
-        var saves = new SaveBudget();
+        var saves = new SaveBudget(clock);
         var endTurn = Task.CompletedTask;
         var removed = new Dictionary<Entry, Removal>();
         var lanes = new Dictionary<string, DispatchLane<Entry>>(StringComparer.Ordinal);
@@ -77,7 +77,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (!ReferenceEquals(membership, next))
                     {
                         membership = next;
-                        saves = new SaveBudget();
+                        saves = new SaveBudget(clock);
                         StartScan();
                         recent?.Observe(next);
 
@@ -99,8 +99,6 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     }
                 }
 
-                var returned = false;
-
                 foreach (var (entry, removal) in removed)
                 {
                     if (!removal.End.IsCompleted)
@@ -115,13 +113,12 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                     _ = removed.Remove(entry);
                     _ = entries.Remove(entry.Identity);
-                    returned |= membership!.Contains(entry.Identity);
-                }
 
-                if (returned)
-                {
-                    sweep = true;
-                    Announce();
+                    if (membership!.Contains(entry.Identity))
+                    {
+                        sweep = true;
+                        AnnounceBootstrap(entry.Identity);
+                    }
                 }
 
                 foreach (var running in active.Values)
@@ -315,7 +312,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     failure = await Record(running.Result).ConfigureAwait(false);
             }
 
-            saves = new SaveBudget();
+            saves = new SaveBudget(clock);
 
             foreach (var running in active.Values.Concat(removed.Where(static item => !item.Key.Ended)
                          .Select(static item => item.Value.Running).OfType<ActivePass>()))
@@ -393,14 +390,20 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 return;
 
             foreach (var key in membership!.Keys)
-            {
-                if (!announced(key) || entries.ContainsKey(key) || create(key, () => wakeups.Signal(key), ct) is not { } assignment)
-                    continue;
+                AnnounceBootstrap(key);
+        }
 
-                var entry = new Entry(key, assignment) { StartedInScan = scans };
-                entries.Add(key, entry);
-                Park(entry, new Schedule(TimeSpan.Zero));
+        void AnnounceBootstrap(WorkloadIdentity key)
+        {
+            if (announced?.Invoke(key) != true || entries.ContainsKey(key) ||
+                create(key, () => wakeups.Signal(key), ct) is not { } assignment)
+            {
+                return;
             }
+
+            var entry = new Entry(key, assignment) { StartedInScan = scans };
+            entries.Add(key, entry);
+            Park(entry, new Schedule(TimeSpan.Zero));
         }
 
         // Ends run off the driver and in turn. One that is stuck delays the next only for a moment.
@@ -425,7 +428,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
         async Task EndRemovedAsync(Task turn, Entry entry, ActivePass? running, SaveBudget budget)
         {
-            await turn.ConfigureAwait(false);
+            await turn.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
             // The stop ends this one. A failure is still collected here, so that it is reported as it is.
             if (ct.IsCancellationRequested && running?.Result.IsFaulted != true)
@@ -606,16 +609,15 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
         async ValueTask EndAsync(Entry entry, SaveBudget budget)
         {
-            var from = clock.GetTimestamp();
+            var left = budget.Begin();
 
             try
             {
-                await entry.Assignment.End(budget.Left).ConfigureAwait(false);
+                await entry.Assignment.End(left).ConfigureAwait(false);
             }
             finally
             {
-                var left = budget.Left - clock.GetElapsedTime(from);
-                budget.Left = left > TimeSpan.Zero ? left : TimeSpan.Zero;
+                budget.End();
             }
         }
 
@@ -652,9 +654,42 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
     readonly record struct Removal(ActivePass? Running, Task End);
 
-    sealed class SaveBudget
+    // A timed-out end can overlap later ones. Charge elapsed cleanup time once, even before the first end returns.
+    sealed class SaveBudget(TimeProvider clock)
     {
-        internal TimeSpan Left { get; set; } = SaveTime;
+        readonly Lock _sync = new();
+        TimeSpan _left = SaveTime;
+        long _started;
+        int _active;
+
+        internal TimeSpan Begin()
+        {
+            lock (_sync)
+            {
+                if (_active++ == 0)
+                {
+                    _started = clock.GetTimestamp();
+                    return _left;
+                }
+
+                return Remaining();
+            }
+        }
+
+        internal void End()
+        {
+            lock (_sync)
+            {
+                if (--_active == 0)
+                    _left = Remaining();
+            }
+        }
+
+        TimeSpan Remaining()
+        {
+            var left = _left - clock.GetElapsedTime(_started);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
     }
 
     sealed class Entry(WorkloadIdentity identity, Assignment assignment)

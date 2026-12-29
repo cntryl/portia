@@ -214,6 +214,7 @@ public sealed class WorkerIsolationTests
         var cleaning = Signal();
         var created = 0;
         var others = 0;
+        var otherAnnouncements = 0;
         var run = new ShardDispatch(new PassGate(1), clock, TimeSpan.FromSeconds(1)).RunAsync(
             () => Volatile.Read(ref membership), (key, wake, ownership) =>
             {
@@ -235,14 +236,21 @@ public sealed class WorkerIsolationTests
                     _ = cleaning.TrySetResult();
                     await release.Task;
                 });
-            }, owner.Token, bootstrap.Equals);
+            }, owner.Token, key =>
+            {
+                if (key == other)
+                    _ = Interlocked.Increment(ref otherAnnouncements);
+
+                return key == bootstrap;
+            });
         await started.Task.WaitAsync(Bound, ct);
         Volatile.Write(ref membership, new WorkloadPartition([busy, other], key => key != bootstrap));
         await AdvanceUntilAsync(clock, () => cleaning.Task.IsCompleted && Volatile.Read(ref others) == 1, ct);
 
         // Act
+        var beforeRejoin = Volatile.Read(ref otherAnnouncements);
         Volatile.Write(ref membership, new WorkloadPartition([busy, other, bootstrap], _ => true));
-        clock.Advance(TimeSpan.FromSeconds(1));
+        await AdvanceUntilAsync(clock, () => Volatile.Read(ref otherAnnouncements) > beforeRejoin, ct);
         release.SetResult();
         var announced = await Record.ExceptionAsync(() => AdvanceUntilAsync(clock, () => Volatile.Read(ref created) == 2, ct));
         await owner.CancelAsync();
@@ -250,6 +258,7 @@ public sealed class WorkerIsolationTests
 
         // Assert
         Assert.Null(announced);
+        Assert.Equal(beforeRejoin + 1, otherAnnouncements);
     }
 
     /// <summary>A pause needs current evidence. Without any, the worker resumes slowly instead of staying silent.</summary>

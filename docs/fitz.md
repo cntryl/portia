@@ -232,7 +232,10 @@ For scheduled work that dispatches several owner commands, use the
 [scheduled reconciliation and fan-out recipe](agent-recipes.md#fan-out-scheduled-commands).
 
 For direct dispatch, workers skip firings during sustained host pressure. When local admission is full, a
-firing waits for its turn until just after `PortiaWorkerOptions.StallThreshold` and is then skipped.
+firing waits for its turn until two seconds after `PortiaWorkerOptions.StallThreshold` and is then skipped.
+Each hosted listener dispatches validated direct firings in buffer order and buffers up to 32,
+capped by the worker's concurrency ceiling. When that buffer is full, new direct firings count as
+skipped and the listener keeps reading for queue handoffs.
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
 the last successful dispatch or confirmed queue handoff, and the worker observation ID.
 An observation covers firings seen by

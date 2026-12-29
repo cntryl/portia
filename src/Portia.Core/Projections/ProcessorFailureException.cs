@@ -61,7 +61,7 @@ public sealed class ProcessorFailureException : Exception
             RequestAuthorizationException authorization => authorization.Error,
             _ => null
         };
-        CleanupException = innerException?.Data["Portia.CleanupException"] as Exception;
+        CleanupException = innerException is null ? null : RecordedCleanup(innerException);
     }
 
     /// <summary>Gets the affected component, scope, and generation.</summary>
@@ -113,6 +113,8 @@ public sealed class ProcessorFailureException : Exception
 
     /// <summary>Gets a secondary cleanup failure without replacing the original failure.</summary>
     public Exception? CleanupException { get; private set; }
+
+    internal static Exception? RecordedCleanup(Exception failure) => failure.Data["Portia.CleanupException"] as Exception;
 
     internal static void RecordCleanup(Exception failure, Exception cleanup)
     {

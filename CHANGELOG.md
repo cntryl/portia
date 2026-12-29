@@ -10,18 +10,21 @@ alerts are as breaking to change as an API.
   capacity back and keeps running, so work it waits for on the same worker can start. Such work no
   longer counts toward `MaxConcurrentPasses`. Limit slow work inside the handler if many can be slow
   together. [Slow and waiting processors](docs/operations.md#slow-and-waiting-processors)
-- A projector still counts against the declared database pool until its batch ends. When other
-  projectors wait and none has got a connection for a whole threshold, the worker rolls back the oldest
-  batch past it and runs that batch again with twice the time. This does not count as a failed attempt.
-- A scheduled firing waits for its turn on a full worker until just after `StallThreshold`, and is then skipped.
-  It was skipped at once before. Sustained host pressure still skips it immediately.
+- A stalled projector counts against the declared database pool through batch disposal. If other
+  projectors cannot get a connection for a whole threshold, the worker requests rollback of the oldest
+  eligible batch. A clean rollback retries with a longer allowance outside the failure budget.
+  Uncertain commits and cleanup errors follow normal failure handling.
+- A scheduled firing waits for its turn on a full worker until two seconds after `StallThreshold`.
+  Sustained host pressure skips it immediately, and stale memory samples let schedules use the one-slot
+  recovery limit. Hosted Fitz listeners skip new direct firings when their direct buffer is full so
+  queue handoffs can continue.
 - Schema preparation, a saturated store, a long scan or a stuck cleanup no longer holds up unrelated
   workloads. Shards that fail right after each lease grant back off to 30 seconds.
 - A timeout alone no longer lowers worker capacity. The failure count restarts when a processor fails at
   a later position. Memory pauses end when no remaining work could free memory.
 - Readiness data names up to five outstanding bootstraps, including those waiting for a first turn.
   New log events: 2006 repeated bootstrap attempts, 2007 slow bootstrap, 2008 slow processor and 2009
-  projector batch rolled back to free a connection.
+  requested projector rollback to free a connection.
 - Workload intervals longer than about 49 days are rejected at registration.
 
 ## 0.26.9
