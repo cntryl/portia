@@ -120,7 +120,15 @@ sealed class WorkerAdmission(
                 }
             }
 
-            oldest?.Abandoned = true;
+            if (oldest is null)
+                return null;
+
+            oldest.Abandoned = true;
+
+            // It gets as long to roll back as others had to wait before the next one is ended too.
+            foreach (var budget in oldest.Budgets)
+                budget.Granted = Elapsed;
+
 
             return oldest;
         }

@@ -103,10 +103,13 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                 foreach (var (entry, removal) in removed)
                 {
-                    // A cleanup that was cancelled for its own reasons failed too.
-                    if (removal.End is { IsCompleted: true, IsCompletedSuccessfully: false })
-                        await removal.End.ConfigureAwait(false);
+                    if (!removal.End.IsCompleted)
+                        continue;
 
+                    // Fails the shard if the cleanup failed, or was cancelled for its own reasons.
+                    await removal.End.ConfigureAwait(false);
+
+                    // The stop took over before its turn came.
                     if (!entry.Ended)
                         continue;
 
@@ -300,11 +303,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             // An end that already started keeps its own time. The ones after it are left to the stop.
             foreach (var removal in removed.Values)
             {
-                if (await Record(removal.End).ConfigureAwait(false) is { } ended &&
-                    (ended is not OperationCanceledException || !ct.IsCancellationRequested))
-                {
+                // The stop does not cancel an end, so every failure is its own.
+                if (await Record(removal.End).ConfigureAwait(false) is { } ended)
                     Fail(ended);
-                }
             }
 
             foreach (var running in active.Values)

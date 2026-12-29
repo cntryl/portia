@@ -509,6 +509,38 @@ public sealed class WorkerDeadlockTests
         Assert.Equal(1, abandoned);
     }
 
+    /// <summary>A rollback takes time. Until it had its chance to help, no other batch is rolled back too.</summary>
+    [Fact]
+    public async Task ShouldRollBackOneBatchAtATimeGivenRollbackTakesLong()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock, Pool(2));
+        var abandoned = 0;
+        using var first = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        using var second = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        first.OnAbandoned(() => abandoned++, gate.StallThreshold);
+        second.OnAbandoned(() => abandoned++, gate.StallThreshold);
+        var waiting = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+
+        // Act
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+        clock.Advance(TimeSpan.FromSeconds(3));
+        gate.ReleaseStalled();
+        var whileRollingBack = abandoned;
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+        var whenItDidNotHelp = abandoned;
+        first.Dispose();
+        (await waiting).Dispose();
+
+        // Assert
+        Assert.Equal(1, whileRollingBack);
+        Assert.Equal(2, whenItDidNotHelp);
+    }
+
     /// <summary>
     ///     Capacity is taken back from stalled work once a second. A firing that came just after that work must not
     ///     give up right before its turn.

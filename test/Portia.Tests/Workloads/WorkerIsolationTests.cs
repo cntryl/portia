@@ -156,6 +156,44 @@ public sealed class WorkerIsolationTests
         Assert.Same(timeout, failure);
     }
 
+    /// <summary>The stop does not cancel cleanup, so a cleanup that was cancelled meanwhile failed by itself.</summary>
+    [Fact]
+    public async Task ShouldReportCancelledCleanupGivenShardStopsMeanwhile()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var removed = new WorkloadIdentity("removed");
+        var membership = new WorkloadPartition([removed], removed.Equals);
+        var started = Signal();
+        var cleaning = Signal();
+        var release = Signal();
+        var timeout = new TaskCanceledException("The store timed out.");
+        var run = new ShardDispatch(new PassGate(2), clock, TimeSpan.FromSeconds(1)).RunAsync(
+            () => Volatile.Read(ref membership), (key, wake, ownership) => new((woken, token) =>
+            {
+                _ = started.TrySetResult();
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, async saveTime =>
+            {
+                _ = cleaning.TrySetResult();
+                await release.Task;
+                throw timeout;
+            }), owner.Token);
+        await started.Task.WaitAsync(Bound, ct);
+        Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+        await AdvanceUntilAsync(clock, () => cleaning.Task.IsCompleted, ct);
+
+        // Act
+        await owner.CancelAsync();
+        release.SetResult();
+        var failure = await Record.ExceptionAsync(() => run.WaitAsync(Bound, ct));
+
+        // Assert
+        Assert.Same(timeout, failure);
+    }
+
     /// <summary>
     ///     A bootstrap assigned back is outstanding as soon as its earlier assignment has ended, even if the worker
     ///     is too busy to start it. Otherwise the worker reports ready without it.
