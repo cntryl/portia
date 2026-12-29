@@ -161,6 +161,70 @@ public sealed class BootstrapRecoveryTests
         Assert.Equal(1, inFlight);
     }
 
+    /// <summary>A long threshold applies as configured, and its timer must never fail on the thread that runs it.</summary>
+    /// <param name="threshold">The configured threshold.</param>
+    [Theory]
+    [InlineData("2.00:00:00")]
+    [InlineData("10675199.02:48:05.4775807")]
+    public async Task ShouldKeepSlotGivenThresholdLongerThanATimerRuns(string threshold)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        var clock = new ManualTestClock();
+        var logs = new CapturingLogger();
+        var worker = Runtime(services, clock, logs, new ProcessorRuntimeStatusRegistry()) with
+        {
+            StallThreshold = TimeSpan.Parse(threshold, System.Globalization.CultureInfo.InvariantCulture)
+        };
+        var done = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var assignment = Assign(worker, _ => new ValueTask<Result>(done.Task), ct);
+        var run = assignment.Step(false, ct).AsTask();
+
+        // Act
+        var failure = Record.Exception(() => clock.Advance(TimeSpan.FromDays(1)));
+        var inFlight = worker.Passes.ObserveWorker().InFlight;
+        done.SetResult(Result.Success);
+        _ = await run;
+        await assignment.End(TimeSpan.Zero);
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(1, inFlight);
+        Assert.DoesNotContain(logs.Entries, static item => item.Level == LogLevel.Warning);
+    }
+
+    /// <summary>
+    ///     An attempt that could be retried did not fail for good because its worker is stopping. The next owner
+    ///     runs it, so nobody has to intervene.
+    /// </summary>
+    [Fact]
+    public async Task ShouldNotReportFailureGivenOwnershipEndsDuringRetryableAttempt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        using var ownership = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var logs = new CapturingLogger();
+        var status = new ProcessorRuntimeStatusRegistry();
+        var worker = Runtime(services, new ManualTestClock(), logs, status);
+        var assignment = Assign(worker, async _ =>
+        {
+            await ownership.CancelAsync();
+            return Result.Failure(RequestError.Unavailable("stopping"));
+        }, ownership.Token);
+
+        // Act
+        var schedule = await assignment.Step(false, ownership.Token);
+        var observed = status.Observe(Key);
+        await assignment.End(TimeSpan.Zero);
+
+        // Assert
+        Assert.Equal(Timeout.InfiniteTimeSpan, schedule.Delay);
+        Assert.NotEqual("failed", observed?.Phase);
+        Assert.DoesNotContain(logs.Entries, static item => item.Level == LogLevel.Error);
+    }
+
     /// <summary>Fatal process failures must reach supervision instead of being parked as an application refusal.</summary>
     [Fact]
     public async Task ShouldSurfaceFatalFailureGivenHandlerFault()

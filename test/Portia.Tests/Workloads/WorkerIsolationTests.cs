@@ -296,7 +296,7 @@ public sealed class WorkerIsolationTests
         for (var index = 0; index < preparing; index++)
         {
             await admission.Turns.EnterAsync(false, ct);
-            _ = admission.Turns.TryLeave(preparing);
+            _ = admission.Turns.TryLeave(PassGate.Away.Preparing, preparing);
         }
 
         var prepared = 0;
@@ -326,7 +326,7 @@ public sealed class WorkerIsolationTests
         var deferred = await assignment.Step(false, ct);
         assignment.Turn.End();
         var whileFull = prepared;
-        admission.Turns.Return();
+        admission.Turns.Return(PassGate.Away.Preparing);
         await admission.Turns.EnterAsync(false, ct);
         assignment.Turn.Begin(admission.Turns, static () => { });
         _ = await assignment.Step(false, ct);

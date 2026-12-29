@@ -86,8 +86,8 @@ sealed partial class WorkloadPass(
             return new Result(Disposition.AdmissionDeferred);
 
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
-        permit.Stalled = ReleaseSlot;
         observation?.SetPermit(true);
+        permit.OnStalled(ReleaseSlot);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -112,8 +112,8 @@ sealed partial class WorkloadPass(
                     await prepare().ConfigureAwait(false);
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
                     permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
-                    permit.Stalled = ReleaseSlot;
                     observation?.SetPermit(true);
+                    permit.OnStalled(ReleaseSlot);
                     ct.ThrowIfCancellationRequested();
                 };
             }

@@ -76,7 +76,11 @@ sealed class BootstrapRunner(WorkerRuntime worker, ITransientExceptionClassifier
             var reason = outcome.Prerequisite?.Reason ?? outcome.Prerequisite?.State.ToString() ??
                          outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name ?? "unknown";
 
-            if (!outcome.Retryable || ct.IsCancellationRequested)
+            // It did not fail for good. The next owner runs it again.
+            if (outcome.Retryable && ct.IsCancellationRequested)
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+
+            if (!outcome.Retryable)
             {
                 if (worker.Logger is not null)
                 {
@@ -245,10 +249,18 @@ sealed class BootstrapRunner(WorkerRuntime worker, ITransientExceptionClassifier
 
         void OnSlow()
         {
+            var elapsed = _worker.Clock.GetElapsedTime(_started);
+
+            // One timer covers at most a day of a longer threshold.
+            if (elapsed < _next)
+            {
+                Schedule();
+                return;
+            }
+
             _observation?.SetPermit(false);
             _permit.Dispose();
             _turn.Leave();
-            var elapsed = _worker.Clock.GetElapsedTime(_started);
 
             try
             {

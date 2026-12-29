@@ -63,6 +63,102 @@ public sealed class WorkerDeadlockTests
         Assert.Equal(0, gate.ObserveWorker().InFlight);
     }
 
+    /// <summary>
+    ///     Stalled and waiting steps can depend on the projector whose schema is prepared next, so only other
+    ///     preparations may put it off.
+    /// </summary>
+    /// <param name="stalled">Whether the other steps stalled while running, or still wait for admission.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldAllowPreparationGivenManyStepsAwayForOtherReasons(bool stalled)
+    {
+        // Arrange
+        const int others = 100;
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(others + 1, new ManualTestClock());
+        var admitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waits = new List<Task>();
+
+        for (var index = 0; index < others; index++)
+        {
+            var other = await BeginAsync(gate, ct);
+
+            if (stalled)
+                other.Leave();
+            else
+                waits.Add(other.WaitAsync(admitted.Task));
+        }
+
+        var projector = await BeginAsync(gate, ct);
+
+        // Act
+        var prepares = projector.TryPrepare();
+        admitted.SetResult(true);
+        await Task.WhenAll(waits);
+
+        // Assert
+        Assert.True(prepares);
+    }
+
+    /// <summary>A step that waited before it ran is stalled like any other. It must not use up room to wait.</summary>
+    [Fact]
+    public async Task ShouldLetStepsWaitWithoutSlotGivenManyStalledAfterWaiting()
+    {
+        // Arrange
+        const int others = 128;
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+
+        for (var index = 0; index < others; index++)
+        {
+            var other = await BeginAsync(gate, ct);
+            var admitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wait = other.WaitAsync(admitted.Task);
+            admitted.SetResult(true);
+            _ = await wait;
+            other.Leave();
+        }
+
+        var step = await BeginAsync(gate, ct);
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Act
+        var waiting = step.WaitAsync(pending.Task);
+        var next = gate.Turns.EnterAsync(false, ct);
+        var started = next.IsCompleted;
+        pending.SetResult(true);
+        _ = await waiting;
+
+        // Assert
+        Assert.True(started);
+    }
+
+    /// <summary>Capacity can be taken back before the pass has attached what it does about it.</summary>
+    [Fact]
+    public async Task ShouldReturnDispatchSlotGivenPermitStalledBeforePassObservedIt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(1, clock);
+        var turn = new DispatchTurn(gate, []);
+        await gate.Turns.EnterAsync(false, ct);
+        turn.Begin(gate.Turns, static () => { });
+        using var permit = await gate.EnterAsync([], false, ct);
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+
+        // Act
+        permit.OnStalled(turn.Leave);
+        var next = gate.Turns.EnterAsync(false, ct);
+        var admitted = next.IsCompleted;
+        turn.End();
+
+        // Assert
+        Assert.True(admitted);
+    }
+
     /// <summary>A scheduled request can wait for a processor too.</summary>
     [Fact]
     public async Task ShouldAdmitProcessorGivenScheduledRequestHoldsTheLastSlot()
@@ -123,6 +219,14 @@ public sealed class WorkerDeadlockTests
         Assert.Null(admitted);
         Assert.False(both);
         Assert.Equal("host_memory_critical", gate.ObserveWorker().Reason);
+    }
+
+    static async Task<DispatchTurn> BeginAsync(WorkerAdmission gate, CancellationToken ct)
+    {
+        await gate.Turns.EnterAsync(false, ct);
+        var turn = new DispatchTurn(gate, []);
+        turn.Begin(gate.Turns, static () => { });
+        return turn;
     }
 
     static WorkloadRegistration Register(string name, WorkloadLifecycleDescriptor descriptor) =>

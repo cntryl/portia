@@ -596,13 +596,38 @@ sealed class WorkerAdmission(
     {
         internal long Started { get; } = started;
 
-        /// <summary>Runs when the worker takes the permit back from work that is still running.</summary>
-        internal Action? Stalled { get; set; }
+        readonly Lock _callback = new();
+        Action? _stalled;
+        bool _taken;
+
+        /// <summary>
+        ///     Sets what to do when the worker takes the permit back from work that is still running. It runs at once
+        ///     if that already happened.
+        /// </summary>
+        internal void OnStalled(Action stalled)
+        {
+            lock (_callback)
+            {
+                _stalled = stalled;
+
+                if (!_taken)
+                    return;
+            }
+
+            stalled();
+        }
 
         internal void ReleaseStalled()
         {
-            if (TryRelease())
-                Stalled?.Invoke();
+            if (!TryRelease())
+                return;
+
+            Action? stalled;
+
+            lock (_callback)
+                (_taken, stalled) = (true, _stalled);
+
+            stalled?.Invoke();
         }
 
         readonly long[] _generations = Array.ConvertAll(budgets, static b => b.Generation);
