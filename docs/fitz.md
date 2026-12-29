@@ -231,7 +231,8 @@ of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acc
 For scheduled work that dispatches several owner commands, use the
 [scheduled reconciliation and fan-out recipe](agent-recipes.md#fan-out-scheduled-commands).
 
-For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
+For direct dispatch, workers skip firings during sustained host pressure. When local admission is full, a
+firing waits for its turn until just after `PortiaWorkerOptions.StallThreshold` and is then skipped.
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
 the last successful dispatch or confirmed queue handoff, and the worker observation ID.
 An observation covers firings seen by

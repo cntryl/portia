@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Cntryl.Portia;
 
 // One executor per ownership callback, with a fresh scope for each admitted pass.
-sealed class WorkloadPass(
+sealed partial class WorkloadPass(
     IServiceScopeFactory scopes,
     WorkerAdmission gate,
     WorkloadRegistration registration,
@@ -13,6 +13,7 @@ sealed class WorkloadPass(
     WorkloadNotifications? notifications,
     ProcessorRuntimeStatus? observation,
     ILogger? logger,
+    DispatchTurn? turn = null,
     CancellationToken ownershipLost = default)
 {
     static readonly TimeSpan SaveLimit = TimeSpan.FromSeconds(2);
@@ -23,6 +24,63 @@ sealed class WorkloadPass(
         !registration.Processing.CheckpointSkippedEvents ? new ProjectionScan() : null;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
+
+    [LoggerMessage(EventId = 2008, Level = LogLevel.Warning,
+        Message = "Workload {Component} (tenant {Tenant}) is still running after {Threshold} and gave its worker slot back")]
+    static partial void LogStalled(ILogger logger, string component, string? tenant, TimeSpan threshold);
+
+    [LoggerMessage(EventId = 2009, Level = LogLevel.Warning,
+        Message = "Projector {Component} (tenant {Tenant}) held a connection that other projectors wait for; its batch is rolled back and runs again with more time than {Allowance}")]
+    static partial void LogAbandoned(ILogger logger, string component, string? tenant, TimeSpan allowance);
+
+    // A projector batch commits as a whole, so ending it leaves nothing behind and it can run again. It gets
+    // twice the time then, so a batch that is only slow finishes in the end.
+    static readonly TimeSpan LongestAllowance = TimeSpan.FromDays(1);
+    TimeSpan _allowance = gate.StallThreshold;
+
+    void Abandon(AbandonableWork work)
+    {
+        work.Abandoned = true;
+
+        try
+        {
+            _ = work.Lifetime.CancelAsync();
+
+            if (logger is not null)
+                LogAbandoned(logger, identity.Name, identity.Tenant?.Value, _allowance);
+        }
+        catch (Exception exception) when (!FatalFailure.Contains(exception))
+        {
+            // The pass ended by itself, or the log write failed. Neither may end the loop that calls this.
+        }
+    }
+
+    void Attach(WorkerAdmission.Permit permit, AbandonableWork? work)
+    {
+        observation?.SetPermit(true);
+
+        if (work is not null)
+            permit.OnAbandoned(() => Abandon(work), _allowance);
+
+        permit.OnStalled(ReleaseSlot);
+    }
+
+    // The pass keeps running. Later work, including work it can be waiting for, gets its slot.
+    void ReleaseSlot()
+    {
+        observation?.SetPermit(false);
+        turn?.Leave();
+
+        try
+        {
+            if (logger is not null)
+                LogStalled(logger, identity.Name, identity.Tenant?.Value, gate.StallThreshold);
+        }
+        catch (Exception exception) when (!FatalFailure.Contains(exception))
+        {
+            // A failed log write must not end the loop that takes slots back.
+        }
+    }
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
@@ -64,7 +122,10 @@ sealed class WorkloadPass(
             return new Result(Disposition.AdmissionDeferred);
 
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
-        observation?.SetPermit(true);
+        using var work = registration.Descriptor.Kind == ProcessorKinds.Projector && !flushSkipped
+            ? new AbandonableWork(ct) : null;
+        var token = work?.Lifetime.Token ?? ct;
+        Attach(permit, work);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -78,20 +139,45 @@ sealed class WorkloadPass(
                 _versionOwner.ReportSchemaConflict = () => permit.Pressure(WorkerAdmission.Projections);
                 _versionOwner.PrepareSeparately = async prepare =>
                 {
+                    // Preparations of one database run one at a time. A long queue of them comes back later
+                    // instead of keeping every dispatch slot from prepared work.
+                    if (turn?.TryPrepare() == false)
+                        throw new PreparationDeferredException();
+
                     observation?.SetPermit(false);
                     permit.Dispose();
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
-                    await prepare().ConfigureAwait(false);
+
+                    try
+                    {
+                        await prepare().ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        turn?.EndPreparation();
+                    }
+
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
-                    permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
-                    observation?.SetPermit(true);
+                    permit = await gate.EnterAsync(_dependencies, true, token).ConfigureAwait(false);
+                    Attach(permit, work);
                     ct.ThrowIfCancellationRequested();
                 };
             }
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, ct).ConfigureAwait(false);
+            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, token).ConfigureAwait(false);
+            _allowance = gate.StallThreshold;
+        }
+        catch (PreparationDeferredException)
+        {
+            result = new Result(Disposition.PreparationDeferred);
+        }
+        catch (Exception exception) when (work is { Abandoned: true } && !ct.IsCancellationRequested &&
+            !FatalFailure.Contains(exception))
+        {
+            _allowance = _allowance < LongestAllowance ? _allowance * 2 : _allowance;
+            result = new Result(Disposition.Abandoned);
         }
         catch (Exception exception)
         {
@@ -161,7 +247,7 @@ sealed class WorkloadPass(
     async Task<WorkerAdmission.Permit?> AdmitAsync(bool woken, CancellationToken ct)
     {
         if (!_initial || notifications is null || registration.Descriptor.DeclaredPattern is not { } pattern)
-            return await gate.TryEnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+            return await WaitAsync(gate.TryEnterAsync(_dependencies, woken, ct)).ConfigureAwait(false);
 
         _initial = false;
         _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
@@ -181,13 +267,15 @@ sealed class WorkloadPass(
 
         try
         {
-            return await admission.ConfigureAwait(false);
+            return await WaitAsync(admission).ConfigureAwait(false);
         }
         finally
         {
             await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
         }
     }
+
+    Task<WorkerAdmission.Permit?> WaitAsync(Task<WorkerAdmission.Permit?> admission) => turn?.WaitAsync(admission) ?? admission;
 
     async ValueTask<Result> RunScopedAsync(
         IServiceProvider provider,
@@ -246,7 +334,26 @@ sealed class WorkloadPass(
         WaitForEvents,
         Continue,
         AdmissionDeferred,
+        PreparationDeferred,
+        Abandoned,
         Failed
+    }
+
+    sealed class PreparationDeferredException : Exception;
+
+    // One pass each, so a late request to end it cannot reach the next one.
+    sealed class AbandonableWork(CancellationToken ct) : IDisposable
+    {
+        volatile bool _abandoned;
+        internal CancellationTokenSource Lifetime { get; } = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        internal bool Abandoned
+        {
+            get => _abandoned;
+            set => _abandoned = value;
+        }
+
+        public void Dispose() => Lifetime.Dispose();
     }
 
     internal readonly record struct Result(

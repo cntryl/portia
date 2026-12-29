@@ -12,6 +12,7 @@ sealed class PassGate
     readonly LinkedList<TaskCompletionSource> _polls = [];
     int _maximum;
     int _active;
+    int _preparing;
 
     internal PassGate(int permits)
     {
@@ -47,6 +48,51 @@ sealed class PassGate
             _active--;
             Dispatch();
         }
+    }
+
+    /// <summary>The number of entries still waiting for a permit.</summary>
+    internal int Waiting
+    {
+        get
+        {
+            lock (_gate)
+                return _woken.Count + _polls.Count;
+        }
+    }
+
+    /// <summary>
+    ///     Gives a permit back while its holder waits or works elsewhere. The holder does not call
+    ///     <see cref="Exit" /> then.
+    /// </summary>
+    internal void Leave()
+    {
+        lock (_gate)
+        {
+            _active--;
+            Dispatch();
+        }
+    }
+
+    /// <summary>
+    ///     Counts one more schema preparation, up to a limit. Only preparations count, because other holders that
+    ///     are away can depend on the work that is prepared next.
+    /// </summary>
+    internal bool TryBeginPreparation(int limit)
+    {
+        lock (_gate)
+        {
+            if (_preparing >= limit)
+                return false;
+
+            _preparing++;
+            return true;
+        }
+    }
+
+    internal void EndPreparation()
+    {
+        lock (_gate)
+            _preparing--;
     }
 
     internal void SetMaximum(int maximum)

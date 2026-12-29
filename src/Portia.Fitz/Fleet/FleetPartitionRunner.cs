@@ -398,6 +398,7 @@ public sealed partial class FleetPartitionRunner(
             var held = false;
             var leaseCallbackCompleted = false;
             var leaseCancellation = CancellationToken.None;
+            var granted = 0L;
 
             try
             {
@@ -414,6 +415,7 @@ public sealed partial class FleetPartitionRunner(
                         // Keep the coordination connection available for renewals. Only the request
                         // through grant or failure occupies a slot, independent of the lease lifetime.
                         acquired = true;
+                        granted = _clock.GetTimestamp();
                         leaseCancellation = leaseCt;
                         _ = Interlocked.Increment(ref fleet.Grants);
                         PortiaTelemetry.RecordFleetLeaseGranted(_logger);
@@ -475,11 +477,12 @@ public sealed partial class FleetPartitionRunner(
                 Fault(acquired ? RunnerFaultStage.Workload : RunnerFaultStage.Acquisition, ex);
             }
 
-            // Holding the lease means the cycle made progress, so the next retry starts short
-            // again rather than inheriting the backoff an earlier outage had grown. A lease held by
-            // another worker is a handoff in progress, not an outage, so its retry stays short too.
-
-            attempt = acquired || held ? 1 : NextAttempt(attempt);
+            // Work that ended by itself, or held the lease for a while, made progress, so the next retry
+            // starts short again. Work that keeps failing right after its grant sets the whole shard up
+            // again each time, so it backs off. A lease held by another worker is a handoff in progress,
+            // not an outage, so its retry stays short too.
+            var progressed = acquired && (leaseCallbackCompleted || _clock.GetElapsedTime(granted) >= MaximumRetryBackoff);
+            attempt = progressed || held ? 1 : NextAttempt(attempt);
 
             if (!await BackoffAsync(attempt, ct).ConfigureAwait(false))
             {

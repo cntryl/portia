@@ -19,8 +19,11 @@ public sealed record WorkloadRegistration
         ArgumentNullException.ThrowIfNull(options.Processing);
         Scope = scope;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PollInterval, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PollInterval, MaximumInterval);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.BackstopInterval, MaximumInterval);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.FailureAttemptLimit, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumFailureDelay, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaximumFailureDelay, MaximumInterval);
         options.Processing.Validate();
         _ = IdentityText.Require(name, nameof(name));
         Name = name;
@@ -37,6 +40,9 @@ public sealed record WorkloadRegistration
         MaximumFailureDelay = options.MaximumFailureDelay;
         Processing = options.Processing;
     }
+
+    // The longest delay a timer can represent. A longer one would fail inside the shard that schedules it.
+    static readonly TimeSpan MaximumInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
     /// <summary>Gets the explicitly selected component type.</summary>
     public Type ComponentType { get; }

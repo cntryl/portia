@@ -72,6 +72,19 @@ sealed partial class WorkloadPassTransition(
             return new Decision(Action.Delay, retry, woken);
         }
 
+        if (result.Next == WorkloadPass.Disposition.PreparationDeferred)
+        {
+            observation?.Set("deferred", "prepare_schema", "preparation_queue_full", "retry_processing");
+            return new Decision(Action.Delay, TimeSpan.FromSeconds(1 + Random.Shared.NextDouble()), woken);
+        }
+
+        if (result.Next == WorkloadPass.Disposition.Abandoned)
+        {
+            // Not a failed attempt. The work that waits for the connection goes first.
+            observation?.Set("deferred", "projection_batch", "connection_needed_by_other_projectors", "retry_processing");
+            return new Decision(Action.Delay, TimeSpan.FromSeconds(1 + Random.Shared.NextDouble()), woken);
+        }
+
         if (failure is not null)
             return RecordFailure(failure);
 
@@ -85,8 +98,8 @@ sealed partial class WorkloadPassTransition(
 
     Decision RecordFailure(Exception failure)
     {
-        // Attempts count against one position. A handler that failed further along has made progress.
-        if (failure is ProcessorFailureException { Stage: ProcessorFailureStage.Handling, Checkpoint: { } reached })
+        // Attempts count against one position. A processor that failed further along has made progress.
+        if (failure is ProcessorFailureException { Checkpoint: { } reached })
         {
             if (_failedAt is { } previous && previous != reached)
                 _consecutiveFailures = 0;

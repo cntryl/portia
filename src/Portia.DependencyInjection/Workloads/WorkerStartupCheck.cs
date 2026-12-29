@@ -18,7 +18,8 @@ sealed class WorkerStartupCheck(
 
     internal async Task<WorkerCoordination> RunAsync(
         IEnumerable<IWorkloadCoordinator> workloadCoordinators,
-        IEnumerable<IWorkloadPartitionCoordinator> partitionCoordinators
+        IEnumerable<IWorkloadPartitionCoordinator> partitionCoordinators,
+        CancellationToken ct
     )
     {
         if (registrations.Length != 0)
@@ -39,6 +40,7 @@ sealed class WorkerStartupCheck(
 
         foreach (var registration in registrations)
         {
+            ct.ThrowIfCancellationRequested();
             await using var scope = scopes.CreateAsyncScope();
             var validationIdentity = registration.Scope == WorkloadScope.PerTenant
                 ? new WorkloadIdentity(registration.Name, new TenantId("portia-startup-validation"))

@@ -368,6 +368,59 @@ public sealed class FleetPartitionRunnerTests
             $"Expected at most 2 acquisitions in 300ms with a 1s backoff, got {leases.Acquisitions.Count}.");
     }
 
+    /// <summary>
+    ///     A callback that fails right after every grant rebuilds the whole shard each time, so its retries
+    ///     back off. One that held the partition for a while made progress and starts over quickly.
+    /// </summary>
+    /// <param name="holds">Whether the callback runs for a while before it fails.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldBackOffByProgressGivenCallbackKeepsFailing(bool holds)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var held = TimeSpan.FromMinutes(2);
+        var clock = new ManualTestClock();
+        var runner = new FleetPartitionRunner(new InMemoryLeaseClient(), new SingleWorkerMembership(), timeProvider: clock);
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ReconciliationInterval = TimeSpan.FromMinutes(5)
+        };
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delays = new List<TimeSpan>();
+        var run = runner.RunAsync(["lease://portia/fleet/failing"], async (_, _) =>
+        {
+            if (holds)
+                await Task.Delay(held, clock, lifetime.Token);
+
+            throw new InvalidOperationException("The shard could not start.");
+        }, options, lifetime.Token);
+
+        // Act
+        while (delays.Count < 6)
+        {
+            var delay = await clock.WaitForDelayAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            if (delay == options.ReconciliationInterval)
+                continue;
+
+            if (delay != held)
+                delays.Add(delay);
+
+            clock.Advance(delay);
+        }
+
+        await lifetime.CancelAsync();
+        await AwaitCancelled(run);
+
+        // Assert
+        if (holds)
+            Assert.All(delays, static delay => Assert.InRange(delay, TimeSpan.Zero, TimeSpan.FromSeconds(1)));
+        else
+            Assert.InRange(delays[^1], TimeSpan.FromSeconds(15), FleetPartitionRunner.MaximumRetryBackoff);
+    }
+
     /// <summary>A terminal hosted-workload fault crosses the fleet resilience boundary.</summary>
     [Fact]
     public async Task ShouldPropagateFailureGivenTerminalWorkloadFailure()

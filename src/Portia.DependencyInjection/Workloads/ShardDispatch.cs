@@ -7,19 +7,30 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 {
     const int PriorityBurst = 8;
     const int WakeupCapacity = 256;
+    const int DueInterval = 8;
 
     // Ending a projector can wait for a last save. The ends run one at a time, so their waits add up. They share
     // this much for each membership change and again for the stop, which keeps the total below the time a shard has.
     // A stop during a change leaves the projectors that have not ended yet to the stop, so it never waits for both.
     static readonly TimeSpan SaveTime = TimeSpan.FromSeconds(10);
 
-    internal sealed record Assignment(Func<bool, CancellationToken, ValueTask<Schedule>> Step, Func<TimeSpan, ValueTask> End);
+    // How long one end can keep the next one from starting. Most end at once, and saves then stay one at a time.
+    static readonly TimeSpan EndTime = TimeSpan.FromSeconds(2);
+
+    internal sealed record Assignment(Func<bool, CancellationToken, ValueTask<Schedule>> Step, Func<TimeSpan, ValueTask> End)
+    {
+        /// <summary>Lets a step that has to wait give its dispatch slot back. Null keeps the slot for the whole step.</summary>
+        internal DispatchTurn? Turn { get; init; }
+    }
+
+
     internal readonly record struct Schedule(TimeSpan Delay, bool WakeOnCommit = false);
 
     internal async Task RunAsync(
         Func<WorkloadPartition> snapshot,
         Func<WorkloadIdentity, Action, CancellationToken, Assignment?> create,
-        CancellationToken ct
+        CancellationToken ct,
+        Func<WorkloadIdentity, bool>? announced = null
     )
     {
         // Elapsed time, not the wall clock: setting that back must not hold up polling or reconciliation.
@@ -43,7 +54,13 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         Exception? failure = null;
         var active = new Dictionary<Entry, ActivePass>();
         ActivePass? queued = null;
-        var saveTime = SaveTime;
+        var saves = new SaveBudget();
+        var endTurn = Task.CompletedTask;
+        var removed = new Dictionary<Entry, Removal>();
+        var lanes = new Dictionary<string, DispatchLane<Entry>>(StringComparer.Ordinal);
+        var parked = 0;
+        var turns = 0;
+        Action pulse = wakeups.Pulse;
 
         try
         {
@@ -60,13 +77,13 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     if (!ReferenceEquals(membership, next))
                     {
                         membership = next;
-                        saveTime = SaveTime;
+                        saves = new SaveBudget();
                         StartScan();
                         recent?.Observe(next);
 
                         foreach (var (identity, entry) in entries)
                         {
-                            if (next.Contains(identity))
+                            if (next.Contains(identity) || removed.ContainsKey(entry))
                                 continue;
 
                             if (active.TryGetValue(entry, out var running))
@@ -75,14 +92,36 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                                 continue;
                             }
 
-                            if (ct.IsCancellationRequested)
-                                break;
-
-                            _ = delayed.Remove(entry);
-                            _ = entries.Remove(identity);
-                            await EndAsync(entry).ConfigureAwait(false);
+                            EndRemoved(entry, null);
                         }
+
+                        Announce();
                     }
+                }
+
+                var returned = false;
+
+                foreach (var (entry, removal) in removed)
+                {
+                    if (!removal.End.IsCompleted)
+                        continue;
+
+                    // Fails the shard if the cleanup failed, or was cancelled for its own reasons.
+                    await removal.End.ConfigureAwait(false);
+
+                    // The stop took over before its turn came.
+                    if (!entry.Ended)
+                        continue;
+
+                    _ = removed.Remove(entry);
+                    _ = entries.Remove(entry.Identity);
+                    returned |= membership!.Contains(entry.Identity);
+                }
+
+                if (returned)
+                {
+                    sweep = true;
+                    Announce();
                 }
 
                 foreach (var running in active.Values)
@@ -98,11 +137,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                     if (running.Revoked)
                     {
-                        _ = entries.Remove(running.Identity);
-                        await EndRevokedPassAsync(running).ConfigureAwait(false);
-
-                        if (membership!.Contains(running.Identity))
-                            sweep = true;
+                        EndRemoved(running.Entry, running);
                     }
                     else
                     {
@@ -125,6 +160,14 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                 queued = null;
 
+                // A pass waits for the worker itself, so nothing else here could be admitted either.
+                if (active.Keys.FirstOrDefault(static entry => entry.Assignment.Turn is { WorkerFull: true }) is { } full)
+                {
+                    full.Assignment.Turn!.WhenNotFull(pulse);
+                    await WaitUntilAsync(changed, reconcileAt).ConfigureAwait(false);
+                    continue;
+                }
+
                 if (pending.Count == 0)
                 {
                     var batch = wakeups.Drain();
@@ -143,11 +186,14 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 if (priority < PriorityBurst && pending.TryDequeue(out var woken))
                 {
                     priority++;
+                    turns++;
 
                     if (entries.TryGetValue(woken, out var entry))
                     {
                         if (active.ContainsKey(entry))
                             entry.WokenDuringPass = true;
+                        else if (entry.Parked)
+                            entry.WokenWhileParked = true;
                         else if (entry.WakeOnCommit)
                             StartPass(entry, true);
                     }
@@ -157,12 +203,36 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
                 priority = 0;
 
-                // A processor with new events starts before idle ones. The scan still reaches all the others.
-                if (scan is not null && recent is not null && recent.TryTake(out var newest))
+                // A scan can be long, and starts over when membership changes. A retry that is due does not wait for it.
+                if (turns >= DueInterval && delayed.Min is { } overdue && overdue.Due <= now)
                 {
-                    if (!entries.ContainsKey(newest) && membership!.Contains(newest))
-                        StartEntry(newest);
+                    turns = 0;
+                    StartPass(overdue, false);
+                    continue;
+                }
 
+                turns++;
+
+                // A processor with new events starts before idle ones. The scan still reaches all the others.
+                if ((scan is not null || parked != 0) && recent is not null && recent.TryTake(out var newest))
+                {
+                    if (!entries.TryGetValue(newest, out var known))
+                    {
+                        if (membership!.Contains(newest))
+                        {
+                            StartEntry(newest);
+                            continue;
+                        }
+                    }
+                    else if (known.Place is { } place)
+                    {
+                        lanes[known.Assignment.Turn!.Lane].Promote(place);
+                    }
+                }
+
+                if (TakeParked() is { } resumed)
+                {
+                    StartPass(resumed, resumed.WokenWhileParked);
                     continue;
                 }
 
@@ -182,6 +252,10 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     {
                         entry.WokenDuringPass = true;
                     }
+                    else if (entry.Parked)
+                    {
+                        // It is already waiting for its turn.
+                    }
                     else if (entry.WakeOnCommit)
                     {
                         StartPass(entry, false);
@@ -190,14 +264,11 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     continue;
                 }
 
-                if (scan is not null)
-                {
-                    scan.Dispose();
-                    scan = null;
+                scan?.Dispose();
+                scan = null;
 
-                    if (recent is not null)
-                        await recent.StopAsync().ConfigureAwait(false);
-                }
+                if (recent is not null && parked == 0)
+                    await recent.StopAsync().ConfigureAwait(false);
 
                 if (delayed.Min is { } due && due.Due <= now)
                 {
@@ -223,31 +294,53 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         finally
         {
             scan?.Dispose();
-            saveTime = SaveTime;
             var cleanup = new List<Exception>();
 
+            // Nothing may keep running while the shard waits for an earlier end that is stuck.
             foreach (var running in active.Values)
                 running.Revoke();
 
+            // An end that already started keeps its own time. The ones after it are left to the stop.
+            foreach (var removal in removed.Values)
+            {
+                // The stop does not cancel an end, so every failure is its own.
+                if (await Record(removal.End).ConfigureAwait(false) is { } ended)
+                    Fail(ended);
+            }
+
             foreach (var running in active.Values)
+            {
+                // It failed by itself, so report that failure as it is.
+                if (running.Result.IsFaulted && failure is null)
+                    failure = await Record(running.Result).ConfigureAwait(false);
+            }
+
+            saves = new SaveBudget();
+
+            foreach (var running in active.Values.Concat(removed.Where(static item => !item.Key.Ended)
+                         .Select(static item => item.Value.Running).OfType<ActivePass>()))
             {
                 _ = entries.Remove(running.Identity);
 
                 try
                 {
-                    await EndRevokedPassAsync(running).ConfigureAwait(false);
+                    await EndRevokedPassAsync(running, saves).ConfigureAwait(false);
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (!ReferenceEquals(exception, failure))
                 {
                     cleanup.Add(exception);
                 }
+                catch
+                {
+                    // Already the reported failure.
+                }
             }
 
-            foreach (var entry in entries.Values)
+            foreach (var entry in entries.Values.Where(static entry => !entry.Ended))
             {
                 try
                 {
-                    await EndAsync(entry).ConfigureAwait(false);
+                    await EndAsync(entry, saves).ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
@@ -272,6 +365,85 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
 
+        void Fail(Exception exception)
+        {
+            if (failure is null)
+                failure = exception;
+            else if (!ReferenceEquals(failure, exception))
+                ProcessorFailureException.RecordCleanup(failure, exception);
+        }
+
+        static async Task<Exception?> Record(Task task)
+        {
+            try
+            {
+                await task.ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
+        }
+
+        // Work the application waits for is visible as outstanding before the scan gets to it.
+        void Announce()
+        {
+            if (announced is null)
+                return;
+
+            foreach (var key in membership!.Keys)
+            {
+                if (!announced(key) || entries.ContainsKey(key) || create(key, () => wakeups.Signal(key), ct) is not { } assignment)
+                    continue;
+
+                var entry = new Entry(key, assignment) { StartedInScan = scans };
+                entries.Add(key, entry);
+                Park(entry, new Schedule(TimeSpan.Zero));
+            }
+        }
+
+        // Ends run off the driver and in turn. One that is stuck delays the next only for a moment.
+        void EndRemoved(Entry entry, ActivePass? running)
+        {
+            _ = delayed.Remove(entry);
+            Unpark(entry);
+            entry.WakeOnCommit = false;
+            var end = EndRemovedAsync(endTurn, entry, running, saves);
+            endTurn = PassTurnAsync(endTurn, end);
+            removed.Add(entry, new Removal(running, end));
+            _ = end.ContinueWith(static (_, state) => ((ShardWakeups)state!).Pulse(), wakeups,
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        // Never fails. The driver observes how each end went.
+        async Task PassTurnAsync(Task turn, Task end)
+        {
+            await turn.ConfigureAwait(false);
+            await end.WaitAsync(EndTime, clock, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        async Task EndRemovedAsync(Task turn, Entry entry, ActivePass? running, SaveBudget budget)
+        {
+            await turn.ConfigureAwait(false);
+
+            // The stop ends this one. A failure is still collected here, so that it is reported as it is.
+            if (ct.IsCancellationRequested && running?.Result.IsFaulted != true)
+                return;
+
+            try
+            {
+                if (running is null)
+                    await EndAsync(entry, budget).ConfigureAwait(false);
+                else
+                    await EndRevokedPassAsync(running, budget).ConfigureAwait(false);
+            }
+            finally
+            {
+                entry.Ended = true;
+            }
+        }
+
         void StartScan()
         {
             scan?.Dispose();
@@ -292,6 +464,13 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         void StartPass(Entry entry, bool woken)
         {
             _ = delayed.Remove(entry);
+
+            if (entry.Assignment.Turn is { } blocked && IsBlocked(blocked.Lane))
+            {
+                ParkInLane(entry, blocked.Lane, woken);
+                return;
+            }
+
             var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task admission;
 
@@ -327,6 +506,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         {
             await admission.ConfigureAwait(false);
 
+            entry.Assignment.Turn?.Begin(gate, wakeups.Pulse);
+
             try
             {
                 if (waiting)
@@ -339,8 +520,51 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             }
             finally
             {
-                gate.Exit();
+                if (entry.Assignment.Turn is { } turn)
+                    turn.End();
+                else
+                    gate.Exit();
             }
+        }
+
+        bool IsBlocked(string lane) =>
+            active.Keys.Any(entry => entry.Assignment.Turn is { Waiting: true } turn && turn.Lane == lane);
+
+        void ParkInLane(Entry entry, string name, bool woken)
+        {
+            if (!lanes.TryGetValue(name, out var lane))
+                lanes.Add(name, lane = new DispatchLane<Entry>());
+
+            entry.Place = lane.Add(entry);
+            entry.WokenWhileParked = woken;
+            parked++;
+        }
+
+        void Unpark(Entry entry)
+        {
+            if (entry.Place is not { } place)
+                return;
+
+            DispatchLane<Entry>.Remove(place);
+            entry.Place = null;
+            parked--;
+        }
+
+        Entry? TakeParked()
+        {
+            if (parked == 0)
+                return null;
+
+            foreach (var (name, lane) in lanes)
+            {
+                if (IsBlocked(name) || lane.Next() is not { } place)
+                    continue;
+
+                Unpark(place.Value);
+                return place.Value;
+            }
+
+            return null;
         }
 
         void Park(Entry entry, Schedule schedule)
@@ -380,22 +604,22 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             }
         }
 
-        async ValueTask EndAsync(Entry entry)
+        async ValueTask EndAsync(Entry entry, SaveBudget budget)
         {
             var from = clock.GetTimestamp();
 
             try
             {
-                await entry.Assignment.End(saveTime).ConfigureAwait(false);
+                await entry.Assignment.End(budget.Left).ConfigureAwait(false);
             }
             finally
             {
-                var left = saveTime - clock.GetElapsedTime(from);
-                saveTime = left > TimeSpan.Zero ? left : TimeSpan.Zero;
+                var left = budget.Left - clock.GetElapsedTime(from);
+                budget.Left = left > TimeSpan.Zero ? left : TimeSpan.Zero;
             }
         }
 
-        async ValueTask EndRevokedPassAsync(ActivePass running)
+        async ValueTask EndRevokedPassAsync(ActivePass running, SaveBudget budget)
         {
             using var lifetime = running.Lifetime;
             Exception? failure = null;
@@ -416,7 +640,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             {
                 try
                 {
-                    await EndAsync(running.Entry).ConfigureAwait(false);
+                    await EndAsync(running.Entry, budget).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (failure is not null)
                 {
@@ -426,8 +650,16 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         }
     }
 
+    readonly record struct Removal(ActivePass? Running, Task End);
+
+    sealed class SaveBudget
+    {
+        internal TimeSpan Left { get; set; } = SaveTime;
+    }
+
     sealed class Entry(WorkloadIdentity identity, Assignment assignment)
     {
+        bool _ended;
         internal Assignment Assignment { get; } = assignment;
         internal WorkloadIdentity Identity { get; } = identity;
         internal long StartedInScan { get; init; }
@@ -435,6 +667,18 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         internal long Order { get; set; }
         internal bool WakeOnCommit { get; set; }
         internal bool WokenDuringPass { get; set; }
+
+        // Where the entry waits while its lane is blocked.
+        internal LinkedListNode<Entry>? Place { get; set; }
+        internal bool Parked => Place is not null;
+
+        // Written by the task that ends the entry.
+        internal bool Ended
+        {
+            get => Volatile.Read(ref _ended);
+            set => Volatile.Write(ref _ended, value);
+        }
+        internal bool WokenWhileParked { get; set; }
     }
 
     sealed class ActivePass(Entry entry, CancellationTokenSource lifetime, Task admission, Task<Schedule> result)

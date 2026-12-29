@@ -22,6 +22,13 @@ and immediate continuations use the gate's priority lane. When peers are queued,
 used its time slice yields after a confirmed batch and rejoins the ordinary lane. An in-progress
 batch keeps its transaction, checkpoint and exact replay bounds.
 
+A pass that waits for a dependency gives its dispatch slot back. Its shard offers one waiting pass for
+each set of dependencies, parks other work that needs the same set, and keeps starting work that does
+not. A retry that is due takes a turn at least every eighth dispatch, so a long scan cannot hold it
+back. Workloads removed from a shard end in turn in the background. A stuck cleanup delays the next one
+by up to two seconds and does not stop the rest of the shard. A workload assigned back starts again after
+its own cleanup has finished.
+
 ## Dependency admission
 
 Each worker reserves a worker slot and all required dependency slots together. The worker
@@ -40,7 +47,7 @@ independently trigger reductions.
 
 A provider-declared connection-pool size caps its matching local dependency budget, including
 recovery. Cassie's `MaxPoolSize` therefore bounds concurrent projection
-passes on each worker. Applications must still budget the aggregate connections across replicas
+passes on each worker, including projector passes that gave their slot back. Applications must still budget the aggregate connections across replicas
 against the shared server's capacity. Workers adapt independently and reserve no global quota.
 
 Reactor checkpoint saves and schedule firings share the worker's `operations` budget. Projector
@@ -63,6 +70,9 @@ only explicit pool-full or capacity refusals; ordinary business errors should no
 The aggregate resource budget still needs to account for every replica.
 
 At critical memory pressure, the worker stops admitting new passes and lets held permits drain.
+If the measurements then fail for 30 samples in a row, it admits one pass at a time until one succeeds.
+It does the same when memory is still critical and nothing has held a permit for `StallThreshold`, because
+no remaining work could free memory by finishing.
 Critical pause uses measured container headroom, independent of a sampler's pressure flag. It enters
 below 5% and recovers above 10%, then restarts with a one-permit ramp. Worker status reports the
 current target and pause reason. A permit covers the work through scope cleanup.

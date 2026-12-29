@@ -43,7 +43,7 @@ sealed class WorkerCoordination
 
     internal async Task RunAsync(
         ActiveWorkloadRegistry workloads,
-        int maximumPasses,
+        PassGate turns,
         RecentWork? recent,
         TimeProvider clock,
         CancellationToken ct
@@ -51,12 +51,13 @@ sealed class WorkerCoordination
     {
         if (_partitions is { } shards)
         {
-            var dispatcher = new ShardDispatch(new PassGate(maximumPasses), clock, shards.ReconciliationInterval, recent);
+            var dispatcher = new ShardDispatch(turns, clock, shards.ReconciliationInterval, recent);
+            Func<WorkloadIdentity, bool>? announced = workloads.HasAnnounced ? workloads.IsAnnounced : null;
             await shards.RunPartitionsAsync(workloads.Snapshot, (snapshot, ownership) => dispatcher.RunAsync(snapshot,
                 (identity, wake, _) => workloads.TryResolve(identity, out var registration)
                     ? registration.Assign!(identity, wake, ownership)
                     : null,
-                ownership.Stopping), ct).ConfigureAwait(false);
+                ownership.Stopping, announced), ct).ConfigureAwait(false);
             return;
         }
 

@@ -354,7 +354,7 @@ public sealed class WorkerAdmissionTests
 
     /// <summary>A worker at its minimum still sheds schedule firings during sustained pressure.</summary>
     [Fact]
-    public void ShouldSkipScheduleGivenSustainedHostPressureAndAnIdleWorker()
+    public async Task ShouldSkipScheduleGivenSustainedHostPressureAndAnIdleWorker()
     {
         // Arrange
         var gate = new WorkerAdmission(1, new ManualTestClock());
@@ -364,7 +364,7 @@ public sealed class WorkerAdmissionTests
         gate.ObserveHostPressure(pressure);
 
         // Act
-        using var permit = schedules.TryEnterSchedule();
+        using var permit = await schedules.EnterScheduleAsync(TestContext.Current.CancellationToken);
         var observation = gate.ObserveWorker();
 
         // Assert

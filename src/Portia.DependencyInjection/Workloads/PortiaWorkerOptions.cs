@@ -25,6 +25,10 @@ public sealed class PortiaWorkerOptions
     internal bool HasExplicitMaxConcurrentPasses => _configured;
 
     /// <summary>Gets or sets how long an active operation can show no progress before status flags it.</summary>
+    /// <remarks>
+    ///     Work that runs this long gives its worker slot back and keeps running. Work that waits for the slot,
+    ///     including work the slow handler depends on, can then proceed.
+    /// </remarks>
     public TimeSpan StallThreshold
     {
         get => _stallThreshold;

@@ -16,7 +16,7 @@ sealed class ProcessorRuntimeStatusRegistry
     )
     {
         var observed = new ProcessorRuntimeStatus(attemptLimit, clock, bootstrap,
-            stallThreshold ?? TimeSpan.FromSeconds(30), ownership);
+            stallThreshold ?? ProcessorRuntimeStatus.DefaultStallThreshold, ownership);
         _owners[identity] = observed;
         return observed;
     }
@@ -48,6 +48,8 @@ sealed class ProcessorRuntimeStatusRegistry
 sealed class ProcessorRuntimeStatus(
     int attemptLimit, TimeProvider clock, bool isBootstrap, TimeSpan stallThreshold, CancellationToken ownership)
 {
+    internal static readonly TimeSpan DefaultStallThreshold = TimeSpan.FromSeconds(30);
+
     internal bool IsBootstrap { get; } = isBootstrap;
     WorkerAdmission? _admission;
     string[] _dependencies = [];
