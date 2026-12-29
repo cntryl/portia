@@ -259,24 +259,28 @@ sealed class WorkerAdmission(
         AdmissionMetrics.RecordLimit(target, Maximum, memoryPaused);
     }
 
-    /// <summary>Ends a full pause that no longer has evidence. One permit lets the worker make progress meanwhile.</summary>
+    /// <summary>Ends shedding that no longer has evidence and allows at least one recovery slot.</summary>
     internal void ObserveMissingSample()
     {
+        int target;
+
         lock (_sync)
         {
-            if (!_memoryPaused || ++_missingSamples < MissingSampleLimit)
+            _hostPressureStreak = 0;
+
+            if (!_hostPressureActive || ++_missingSamples < MissingSampleLimit)
                 return;
 
             _memoryPaused = false;
             _hostPressureActive = false;
             _missingSamples = 0;
-            _target = 1;
+            target = _target = Math.Max(1, _target);
             _hostReason = "host_pressure_unknown";
             _hostAdjustedAt = clock.GetUtcNow();
             Dispatch();
         }
 
-        AdmissionMetrics.RecordLimit(1, Maximum, false);
+        AdmissionMetrics.RecordLimit(target, Maximum, false);
         AdmissionMetrics.Record("host_recovery");
     }
 

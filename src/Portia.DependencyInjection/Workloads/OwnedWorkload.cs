@@ -49,6 +49,9 @@ sealed class OwnedWorkload
 
     internal WorkloadNotifications? Notifications { get; }
 
+    internal void ObserveDependencyWait() => _observation?.Set("waiting_for_dispatch", "dispatch", "dependency_lane",
+        "wait_for_capacity", failures: _transition.PendingFailures);
+
     internal async ValueTask<WorkloadPassTransition.Decision> StepAsync(bool woken, CancellationToken token)
     {
         var decision = await _transition.StepAsync(woken, token).ConfigureAwait(false);

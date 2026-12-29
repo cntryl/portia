@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Runtime.ExceptionServices;
 
 namespace Cntryl.Portia;
@@ -64,6 +65,11 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 // Preparation reads retained events too. An unsupported one pauses the projector like any other read.
                 throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: newer);
             }
+            catch (DbException error)
+            {
+                throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.PreparingVersion,
+                    innerException: error);
+            }
         }
 
         options.ObserveStage?.Invoke("verify_resume");
@@ -74,6 +80,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         var trace = ProcessorPassTrace.Start(projector.Name, "projector", options);
         var processed = 0;
         var more = false;
+        var failureStage = ProcessorFailureStage.Reading;
 
         try
         {
@@ -99,6 +106,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
             if (versioned is not null && (!options.CheckIdle || !more))
             {
+                failureStage = ProcessorFailureStage.ActivatingVersion;
                 options.ObserveStage?.Invoke("activate_version");
                 await versioned.ActivateVersionAsync(checkpoint, !more, ct).ConfigureAwait(false);
             }
@@ -108,7 +116,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         catch (Exception ex) when (ex is not ProcessorFailureException &&
                                    (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
-            throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: ex);
+            throw new ProcessorFailureException(identity, checkpoint, failureStage, innerException: ex);
         }
 
         async ValueTask<bool> ReadFilteredAsync(IFilteredProcessorSource reader)

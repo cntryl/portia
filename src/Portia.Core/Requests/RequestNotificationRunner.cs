@@ -134,10 +134,17 @@ public sealed class RequestNotificationRunner
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                PortiaTelemetry.RecordCanceled(process);
+                if (!completed)
+                    PortiaTelemetry.RecordCanceled(process);
+
                 throw;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception ex) when (completed && !FatalFailure.Contains(ex))
+            {
+                PortiaTelemetry.RecordRunnerFault(nameof(RequestNotificationRunner), RunnerFaultStage.Cleanup, ex,
+                    _logger);
+            }
+            catch (Exception ex) when (!completed && !ct.IsCancellationRequested)
             {
                 // Nothing to abandon or redeliver at this transport's level; a failed dispatch
                 // is simply lost. Continue processing later deliveries.

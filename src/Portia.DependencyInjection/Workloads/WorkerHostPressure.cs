@@ -105,7 +105,7 @@ sealed class RuntimeWorkerHostPressureSampler(
         var memoryPressure = limit > 0 &&
                              ((memory.HighMemoryLoadThresholdBytes > 0 && load >= memory.HighMemoryLoadThresholdBytes) ||
                               available <= limit / 5);
-        var container = sampleContainer is null ? ReadContainerMemory() : sampleContainer();
+        var container = sampleContainer is null ? ReadContainerMemory(ContainerCounters.Value) : sampleContainer();
 
         if (container.Limit > 0)
         {
@@ -260,11 +260,11 @@ sealed class RuntimeWorkerHostPressureSampler(
         }
     }
 
-    static (long Limit, long InUse) ReadContainerMemory()
+    internal static (long Limit, long InUse) ReadContainerMemory(IEnumerable<(string Usage, string Limit)> counters)
     {
         (long Limit, long InUse) tightest = default;
 
-        foreach (var (usagePath, limitPath) in ContainerCounters.Value)
+        foreach (var (usagePath, limitPath) in counters)
         {
             try
             {
@@ -277,8 +277,10 @@ sealed class RuntimeWorkerHostPressureSampler(
                     continue;
                 }
 
-                if (tightest.Limit == 0 || limit - usage < tightest.Limit - tightest.InUse)
-                    tightest = (limit, usage);
+                var inUse = usage - ReadReclaimableFileCache(usagePath, usage);
+
+                if (tightest.Limit == 0 || limit - inUse < tightest.Limit - tightest.InUse)
+                    tightest = (limit, inUse);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -287,6 +289,95 @@ sealed class RuntimeWorkerHostPressureSampler(
         }
 
         return tightest;
+    }
+
+    static long ReadReclaimableFileCache(string usagePath, long usage)
+    {
+        var legacy = Path.GetFileName(usagePath) == "memory.usage_in_bytes";
+        Span<long> readings = stackalloc long[(int)MemoryStat.Count];
+        readings.Fill(-1);
+
+        try
+        {
+            foreach (var line in File.ReadLines(Path.ChangeExtension(usagePath, "stat")))
+            {
+                var separator = line.IndexOf(' ');
+
+                if (separator <= 0)
+                    continue;
+
+                var name = line.AsSpan(0, separator);
+
+                if (legacy)
+                {
+                    // The usage includes descendants. Use the same scope for v1 statistics.
+                    if (!name.StartsWith("total_", StringComparison.Ordinal))
+                        continue;
+
+                    name = name["total_".Length..];
+                }
+
+                var counter = name switch
+                {
+                    "anon" or "rss" => MemoryStat.Anonymous,
+                    "file" or "cache" => MemoryStat.File,
+                    "shmem" => MemoryStat.Shared,
+                    "file_dirty" or "dirty" => MemoryStat.Dirty,
+                    "file_writeback" or "writeback" => MemoryStat.Writeback,
+                    "active_file" => MemoryStat.Active,
+                    "inactive_file" => MemoryStat.Inactive,
+                    _ => MemoryStat.Count
+                };
+
+                if (counter == MemoryStat.Count)
+                    continue;
+
+                ref var reading = ref readings[(int)counter];
+
+                if (reading >= 0 ||
+                    !long.TryParse(line.AsSpan(separator + 1), CultureInfo.InvariantCulture, out reading) || reading < 0)
+                {
+                    return 0;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A valid usage and limit can still guard admission when these statistics are unavailable.
+            return 0;
+        }
+
+        foreach (var reading in readings)
+        {
+            if (reading < 0)
+                return 0;
+        }
+
+        var file = readings[(int)MemoryStat.File];
+
+        if (file > usage)
+            return 0;
+
+        // File charges include tmpfs and shared memory. Credit only disk-backed pages on a reclaim list
+        // and leave dirty/writeback pages charged. Bound the estimate by this group's measured usage.
+        var diskBacked = Math.Max(0, file - readings[(int)MemoryStat.Shared]);
+        var active = Math.Min(diskBacked, readings[(int)MemoryStat.Active]);
+        var onReclaimLists = active + Math.Min(diskBacked - active, readings[(int)MemoryStat.Inactive]);
+        var clean = Math.Max(0, onReclaimLists - readings[(int)MemoryStat.Dirty]);
+        clean = Math.Max(0, clean - readings[(int)MemoryStat.Writeback]);
+        return Math.Min(clean, Math.Max(0, usage - readings[(int)MemoryStat.Anonymous]));
+    }
+
+    enum MemoryStat
+    {
+        Anonymous,
+        File,
+        Shared,
+        Dirty,
+        Writeback,
+        Active,
+        Inactive,
+        Count
     }
 
     static (string Usage, string Limit)[] FindContainerCounters()

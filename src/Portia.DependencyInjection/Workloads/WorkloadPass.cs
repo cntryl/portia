@@ -306,8 +306,9 @@ sealed partial class WorkloadPass(
 
         _initial = false;
         _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? signal = null;
-        var admission = gate.TryEnterAsync(_dependencies, woken, ct,
+        var admission = gate.TryEnterAsync(_dependencies, woken, waiting.Token,
             () => Volatile.Read(ref signal)?.IsCompletedSuccessfully == true);
 
         if (admission.IsCompleted)
@@ -317,16 +318,40 @@ sealed partial class WorkloadPass(
         }
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var watch = notifications.WatchAsync(_boundPattern, lifetime.Token);
+        var watch = WatchAdmissionAsync(_boundPattern, lifetime.Token);
         Volatile.Write(ref signal, watch);
+        WorkerAdmission.Permit? permit = null;
 
         try
         {
-            return await WaitAsync(admission).ConfigureAwait(false);
+            try
+            {
+                permit = await WaitAsync(admission).ConfigureAwait(false);
+                return permit;
+            }
+            finally
+            {
+                await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
+            }
         }
-        finally
+        catch
         {
-            await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
+            permit?.Dispose();
+            throw;
+        }
+
+        async Task WatchAdmissionAsync(EventStreamPattern source, CancellationToken token)
+        {
+            try
+            {
+                await notifications.WatchAsync(source, token).ConfigureAwait(false);
+            }
+            catch (Exception failure) when (FatalFailure.Contains(failure))
+            {
+                // Admission may be waiting on unrelated work. End the wait so the caller can observe the fault.
+                await waiting.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
         }
     }
 

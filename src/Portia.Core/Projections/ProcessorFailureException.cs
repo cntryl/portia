@@ -21,7 +21,13 @@ public enum ProcessorFailureStage
     Disposing,
 
     /// <summary>Loading authoritative checkpoint progress failed.</summary>
-    Loading
+    Loading,
+
+    /// <summary>Preparing the projection version failed before replay.</summary>
+    PreparingVersion,
+
+    /// <summary>Publishing the prepared projection version for reads failed.</summary>
+    ActivatingVersion
 }
 
 /// <summary>

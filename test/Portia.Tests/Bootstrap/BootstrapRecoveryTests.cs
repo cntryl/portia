@@ -68,6 +68,7 @@ public sealed class BootstrapRecoveryTests
         var early = status.Observe(Key);
         clock.Advance(TimeSpan.FromSeconds(25));
         var observed = status.Observe(Key);
+        clock.SetBack(TimeSpan.FromMinutes(1));
         var health = await new WorkerRuntimeReadinessCheck(status).CheckHealthAsync(new HealthCheckContext(), ct);
         release.SetResult(Result.Success);
         _ = await run;
@@ -82,11 +83,31 @@ public sealed class BootstrapRecoveryTests
         Assert.Equal("handler", observed.Stage);
         Assert.Equal("long_running", health.Data["bootstrap_1_phase"]);
         Assert.Equal(1, health.Data["bootstrap_1_attempt"]);
+        Assert.Equal(35d, health.Data["bootstrap_1_elapsed_seconds"]);
         var warning = Assert.Single(logs.Entries, item => item.Level == LogLevel.Warning);
         Assert.Contains("seed", warning.Message, StringComparison.Ordinal);
         Assert.Contains("00:00:35", warning.Message, StringComparison.Ordinal);
         Assert.Equal("completed", after!.Phase);
         Assert.False(after.HoldsPermit);
+    }
+
+    /// <summary>The readiness details state whether local worker admission is paused.</summary>
+    [Fact]
+    public async Task ShouldExposePausedAdmissionGivenCriticalMemoryPressure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(4, new ManualTestClock());
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+
+        // Act
+        var health = await new WorkerRuntimeReadinessCheck(admission: gate).CheckHealthAsync(new HealthCheckContext(), ct);
+
+        // Assert
+        Assert.Equal(HealthStatus.Healthy, health.Status);
+        Assert.Equal(true, health.Data["worker_admission_paused"]);
+        Assert.Equal(0, health.Data["worker_admission_target"]);
+        Assert.Equal("host_memory_critical", health.Data["worker_admission_reason"]);
     }
 
     /// <summary>Waiting for a permit spends no attempt budget and must not look like a hung handler.</summary>

@@ -58,7 +58,19 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
         catch (Exception exception)
         {
             // The scan reaches these processors in its own order.
+            ReportFailure(exception);
+        }
+    }
+
+    void ReportFailure(Exception exception)
+    {
+        try
+        {
             PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, exception, logger);
+        }
+        catch (Exception loggingFailure) when (!FatalFailure.Contains(loggingFailure))
+        {
+            // The optional look-ahead cannot stop the shard if its logging sink fails.
         }
     }
 
@@ -86,24 +98,53 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
             var newest = right.CommittedAt.CompareTo(left.CommittedAt);
             return newest == 0 ? left.Order.CompareTo(right.Order) : newest;
         }))];
-        readonly List<Task> _watches = [];
+        readonly Dictionary<string, RealmWatch> _watches = [with(StringComparer.Ordinal)];
+        readonly Dictionary<string, Task> _stopping = [with(StringComparer.Ordinal)];
         HashSet<string> _realms = [];
-        CancellationTokenSource? _lifetime;
         long _sequence;
 
-        /// <summary>Watches the realms that were not in the shard's previous membership.</summary>
+        /// <summary>Reconciles watches against the shard's current realms.</summary>
         internal void Observe(WorkloadPartition membership)
         {
             var realms = membership.Keys.Select(owner._index.Realm).OfType<string>()
                 .CountBy(static realm => realm, StringComparer.Ordinal)
                 .Where(static realm => realm.Value >= MinimumProcessors)
                 .Select(static realm => realm.Key).ToHashSet(StringComparer.Ordinal);
-            _ = _watches.RemoveAll(static watch => watch.IsCompleted);
+            var departed = false;
+
+            foreach (var realm in _realms.Except(realms))
+            {
+                StopWatch(realm);
+                departed = true;
+            }
+
+            if (departed)
+            {
+                lock (_gate)
+                {
+                    foreach (var (identity, found) in _found)
+                    {
+                        if (realms.Contains(found.Realm))
+                            continue;
+
+                        _ = _order.Remove(found);
+                        _ = _found.Remove(identity);
+                    }
+                }
+            }
+
+            foreach (var (realm, stopping) in _stopping)
+            {
+                if (stopping.IsCompletedSuccessfully)
+                    _ = _stopping.Remove(realm);
+            }
 
             foreach (var realm in realms.Except(_realms))
             {
-                _lifetime ??= CancellationTokenSource.CreateLinkedTokenSource(ct);
-                _watches.Add(owner.WatchAsync(realm, Add, _lifetime.Token));
+                var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var predecessor = _stopping.GetValueOrDefault(realm, Task.CompletedTask);
+                var watch = WatchAsync(realm, predecessor, lifetime.Token);
+                _watches.Add(realm, new RealmWatch(lifetime, watch, predecessor));
             }
 
             _realms = realms;
@@ -125,15 +166,13 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
         }
 
         /// <summary>Ends the watches once every processor has started and has its own subscription.</summary>
-        internal async ValueTask StopAsync()
+        internal void Stop()
         {
-            if (_lifetime is not { } lifetime)
+            if (_watches.Count == 0)
                 return;
 
-            _lifetime = null;
-
-            using (lifetime)
-                await lifetime.CancelAsync().ConfigureAwait(false);
+            foreach (var realm in _watches.Keys)
+                StopWatch(realm);
 
             lock (_gate)
             {
@@ -144,15 +183,61 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
 
         public async ValueTask DisposeAsync()
         {
-            await StopAsync().ConfigureAwait(false);
-            await Task.WhenAll(_watches).ConfigureAwait(false);
+            Stop();
+            await Task.WhenAll(_stopping.Values).ConfigureAwait(false);
+        }
+
+        async Task WatchAsync(string realm, Task predecessor, CancellationToken stop)
+        {
+            try
+            {
+                await predecessor.WaitAsync(stop).ConfigureAwait(false);
+                stop.ThrowIfCancellationRequested();
+                await owner.WatchAsync(realm, (identity, committedAt) => Add(realm, identity, committedAt, stop), stop)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+            }
+        }
+
+        void StopWatch(string realm)
+        {
+            if (!_watches.Remove(realm, out var watch))
+                return;
+
+            var cancellation = watch.Lifetime.CancelAsync();
+            var finishing = FinishAsync(watch, cancellation);
+
+            // If this replacement never started, the earlier watch is still the only barrier.
+            // Repeated membership changes must not grow a chain behind its pending disposal.
+            if (watch.Predecessor.IsCompleted)
+                _stopping[realm] = finishing;
+        }
+
+        async Task FinishAsync(RealmWatch watch, Task cancellation)
+        {
+            using var lifetime = watch.Lifetime;
+            var joining = Task.WhenAll(cancellation, watch.Running);
+
+            try
+            {
+                await joining.ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!FatalFailure.Contains(joining.Exception ?? exception))
+            {
+                owner.ReportFailure(joining.Exception ?? exception);
+            }
         }
 
         // One place per processor, moved forward by a newer event, so this never outgrows the shard.
-        void Add(WorkloadIdentity identity, ulong committedAt)
+        void Add(string realm, WorkloadIdentity identity, ulong committedAt, CancellationToken stop)
         {
             lock (_gate)
             {
+                if (stop.IsCancellationRequested)
+                    return;
+
                 if (_found.TryGetValue(identity, out var previous))
                 {
                     if (previous.CommittedAt >= committedAt)
@@ -161,10 +246,11 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
                     _ = _order.Remove(previous);
                 }
 
-                _ = _order.Add(_found[identity] = new Found(identity, committedAt, ++_sequence));
+                _ = _order.Add(_found[identity] = new Found(identity, committedAt, ++_sequence, realm));
             }
         }
 
-        sealed record Found(WorkloadIdentity Identity, ulong CommittedAt, long Order);
+        sealed record RealmWatch(CancellationTokenSource Lifetime, Task Running, Task Predecessor);
+        sealed record Found(WorkloadIdentity Identity, ulong CommittedAt, long Order, string Realm);
     }
 }

@@ -635,14 +635,19 @@ when applicable, attempt count, and failure kind. The assignment stays idle and 
 continues. Ownership loss cancels pending or active work. On reassignment, reuse the same business
 identities and reconcile any uncertain commits through the authoritative command or store.
 Worker readiness stays unhealthy while any locally assigned bootstrap is incomplete, including one that has
-not had its first turn. The readiness data names up to five of them with their phase, stage, attempt, and
-reason. Repeated attempts log event 2006 at attempts 1, 2, 4, 8, and so on. An exception that a process
-cannot recover from, such as running out of memory, stops the worker.
+not had its first turn. The readiness data names up to five of them with their phase, stage, attempt,
+reason, and elapsed seconds in the reported stage. Repeated attempts log event 2006 at attempts 1, 2,
+4, 8, and so on. An exception that a process cannot recover from, such as running out of memory, stops
+the worker.
 `GetProcessorStatus` reports the owning worker's phase and next retry.
 
 The default worker admission target uses available processors and memory headroom. An explicit
 `MaxConcurrentPasses` sets the starting target and ceiling. Sustained memory or thread pool
 pressure reduces local concurrency, workload starts, and the size of fresh processing passes.
+On Linux, the worker estimates available memory after allowing for clean filesystem cache on
+the active and inactive reclaim lists. Shared memory and dirty or writeback pages stay charged.
+If the cache statistics are unavailable, the worker uses the reported cgroup usage. Event 2010
+records entry into a pause or the minimum admission target with the observed headroom and reason.
 Healthy samples restore capacity gradually. The worker retains its leases and subscriptions,
 and replay preserves the recorded batch boundaries. Processor status shows the current target,
 ceiling, running and queued passes, and the reason for the latest adjustment.

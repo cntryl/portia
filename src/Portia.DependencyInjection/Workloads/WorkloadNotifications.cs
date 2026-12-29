@@ -49,10 +49,10 @@ sealed class WorkloadNotifications(
             await lifetime.CancelAsync().ConfigureAwait(false);
             await watch.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException error) when (lifetime.IsCancellationRequested && !FatalFailure.Contains(error))
         {
         }
-        catch (Exception error)
+        catch (Exception error) when (!FatalFailure.Contains(error))
         {
             PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, error, logger);
             await ReleaseAsync().ConfigureAwait(false);
@@ -154,7 +154,7 @@ sealed class WorkloadNotifications(
         {
             return await notifier.SubscribeAsync(pattern, ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!ct.IsCancellationRequested)
+        catch (Exception exception) when (!ct.IsCancellationRequested && !FatalFailure.Contains(exception))
         {
             PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, exception,
                 logger);

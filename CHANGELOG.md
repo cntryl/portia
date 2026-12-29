@@ -4,6 +4,24 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.11
+
+- Worker admission discounts clean, reclaimable cgroup file cache, including active file cache.
+  A reduction to minimum capacity or a pause logs the measured headroom and its reason. Readiness
+  reports whether admission is paused.
+- Bootstrap readiness includes elapsed seconds for the current stage. Wall-clock adjustments no
+  longer hide stalls. Versioned projection failures distinguish preparation from activation, and
+  processors parked behind a dependency report the dispatch wait.
+- Startup notification watches retire with departing tenants. Fatal subscription errors stop the
+  worker and release queued or granted admission capacity. Shutdown joins peer cleanup and preserves
+  independent pass, cancellation, and logging failures.
+- Generated HTTP routes report an event-stream concurrency failure as
+  `urn:portia:problem:concurrent-change`. Application conflicts retain their existing problem type.
+- Cancellation after a Fitz commit request can carry an inner `EventStreamCommitUnknownException`.
+  An MCP server deadline reports that uncertainty so the caller can reconcile before retrying.
+- A cleanup failure after successful direct schedule dispatch preserves the completion outcome and
+  leaves the shared operations budget available to other work.
+
 ## 0.26.10
 
 - Work that runs longer than `PortiaWorkerOptions.StallThreshold` gives its worker slot and dependency
