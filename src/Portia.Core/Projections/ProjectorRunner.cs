@@ -231,7 +231,8 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         )
         {
             options.ObserveStage?.Invoke("projection_batch");
-            checkpoint = await CommitAsync(projector, records, groupStarts, checkpoint, next, source, trace, batchSize, ct)
+            checkpoint = await CommitAsync(projector, records, groupStarts, checkpoint, next, source, trace, batchSize,
+                    options.Abandoning, ct)
                 .ConfigureAwait(false);
             scan.Committed(checkpoint);
             options.RecordProgress?.Invoke();
@@ -298,6 +299,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         ProcessorSource source,
         ProcessorPassTrace? trace,
         int limit,
+        Func<bool>? abandoning,
         CancellationToken ct
     )
     {
@@ -357,7 +359,8 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                                  ex is not (ProjectionConcurrencyException or
                                      ProcessorFailureException { InnerException: ProjectionConcurrencyException });
 
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            if (ex is OperationCanceledException && ct.IsCancellationRequested &&
+                (!(outcomeUnknown || committed) || abandoning?.Invoke() != true))
             {
                 outcome = outcomeUnknown ? "commit_unknown" : "canceled";
                 failure = ex;
@@ -383,6 +386,13 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         catch (Exception cleanup) when (failure is not null)
         {
             ProcessorFailureException.RecordCleanup(failure, cleanup);
+
+            if (failure is OperationCanceledException && abandoning?.Invoke() == true)
+            {
+                outcome = "fault";
+                failure = new ProcessorFailureException(identity, confirmed, ProcessorFailureStage.Disposing,
+                    first, last, failure);
+            }
         }
         catch (Exception cleanup)
         {

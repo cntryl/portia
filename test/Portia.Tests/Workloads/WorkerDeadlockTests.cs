@@ -159,6 +159,50 @@ public sealed class WorkerDeadlockTests
         Assert.True(admitted);
     }
 
+    /// <summary>A stall notification can arrive after the next pass has already taken its turn.</summary>
+    [Fact]
+    public async Task ShouldKeepSuccessorTurnGivenALateStallCallback()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(1, clock);
+        var registration = Register("two-turns", new WorkloadLifecycleDescriptor(static _ => ValueTask.FromResult(default(ProjectionPassResult))));
+        var identity = new WorkloadIdentity(registration.Name);
+        var status = new ProcessorRuntimeStatusRegistry().Start(identity, 1, clock, ct);
+        var turn = await BeginAsync(gate, ct);
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate,
+            registration, identity, null, status, null, turn);
+        using var first = await gate.EnterAsync([], false, ct);
+        var stalled = pass.TrackPermit(first);
+        Action? delayed = null;
+        first.OnStalled(() => delayed = stalled);
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+        turn.End();
+        await gate.Turns.EnterAsync(false, ct);
+        turn.Begin(gate.Turns, static () => { });
+        using var successor = await gate.EnterAsync([], false, ct);
+        var successorStalled = pass.TrackPermit(successor);
+
+        // Act
+        delayed!();
+        var held = status.Observe()!.HoldsPermit;
+        var next = gate.Turns.EnterAsync(false, stopping.Token);
+        var enteredEarly = next.IsCompleted;
+        successorStalled();
+        await next.WaitAsync(Bound, ct);
+        turn.End();
+        gate.Turns.Exit();
+
+        // Assert
+        Assert.True(held);
+        Assert.False(enteredEarly);
+        Assert.False(status.Observe()!.HoldsPermit);
+    }
+
     /// <summary>A scheduled request can wait for a processor too.</summary>
     [Fact]
     public async Task ShouldAdmitProcessorGivenScheduledRequestHoldsTheLastSlot()
@@ -562,6 +606,72 @@ public sealed class WorkerDeadlockTests
 
         // Assert
         Assert.NotNull(schedule);
+    }
+
+    /// <summary>A schedule can retry entry without expanding the worker admission queue.</summary>
+    [Fact]
+    public async Task ShouldKeepWaitingGivenAFullScheduleAdmissionQueue()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock, dependencyCapacities: [
+            new WorkerDependencyCapacity("blocked", 1), new WorkerDependencyCapacity(WorkerAdmission.Operations, 1)]);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var blocked = await gate.EnterAsync(["blocked"], false, ct);
+        using var operations = await gate.EnterAsync([WorkerAdmission.Operations], false, ct);
+        var waiters = Enumerable.Range(0, 256)
+            .Select(_ => gate.TryEnterAsync(["blocked"], false, stopping.Token)).ToArray();
+
+        // Act
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
+        var waited = !firing.IsCompleted;
+        operations.Dispose();
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        using var admitted = await firing.WaitAsync(Bound, ct);
+        var queued = gate.ObserveWorker().Queued;
+        await stopping.CancelAsync();
+        _ = await Record.ExceptionAsync(() => Task.WhenAll(waiters));
+
+        // Assert
+        Assert.True(waited);
+        Assert.NotNull(admitted);
+        Assert.Equal(256, queued);
+        Assert.Equal(0, gate.ObserveWorker().Queued);
+    }
+
+    /// <summary>The schedule's deadline includes the entire threshold and its grace period.</summary>
+    /// <param name="release">Whether capacity is released during the grace period.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldHonorTwoDayScheduleDeadlineGivenNoEarlyCapacity(bool release)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(1, clock) { StallThreshold = TimeSpan.FromDays(2) };
+        using var busy = await gate.EnterAsync([], false, ct);
+
+        // Act
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
+        clock.Advance(TimeSpan.FromDays(1));
+        var afterFirstDay = gate.ObserveWorker().Queued;
+        clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1));
+        var duringGrace = gate.ObserveWorker().Queued;
+
+        if (release)
+            gate.ReleaseStalled();
+        else
+            clock.Advance(TimeSpan.FromSeconds(1));
+
+        using var admitted = await firing.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.Equal(1, afterFirstDay);
+        Assert.Equal(1, duringGrace);
+        Assert.Equal(release, admitted is not null);
+        Assert.Equal(0, gate.ObserveWorker().Queued);
     }
 
     /// <summary>A schedule that is stopping is cancelled. It was not skipped.</summary>

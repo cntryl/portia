@@ -67,19 +67,22 @@ public sealed class FitzScheduledRequestConsumer(
     }
 
     internal bool MaintainSubscription { get; init; }
+    int DeferredCapacity => Math.Min(MaxDeferredFirings, _admission?.Maximum ?? MaxDeferredFirings);
 
     /// <inheritdoc />
     public async IAsyncEnumerable<RequestNotification> ReadAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        // Initial validation follows route order. Deferred validation and queue handoff can run
-        // independently until their shared capacity is full. Direct dispatch is paced by the reader.
+        // A hosted direct dispatch can wait for operations capacity while a queue handoff can proceed.
+        // Shed the newest direct firing when its buffer is full so the subscription keeps reading.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var output = Channel.CreateBounded<RequestNotification>(new BoundedChannelOptions(1)
+        var hosted = _scopes is not null;
+        var output = Channel.CreateBounded<RequestNotification>(new BoundedChannelOptions(hosted ? DeferredCapacity : 1)
         {
             SingleReader = true,
-            FullMode = BoundedChannelFullMode.Wait
-        });
+            FullMode = hosted ? BoundedChannelFullMode.DropWrite : BoundedChannelFullMode.Wait
+        }, dropped => RecordFiring(((ScheduleInvocation)dropped.Invocation).Route,
+            dropped.Name ?? dropped.Request.GetType().Name, RequestDeliveryOutcome.Skipped));
         var pump = PumpAsync(output.Writer, stop);
 
         try
@@ -105,7 +108,7 @@ public sealed class FitzScheduledRequestConsumer(
     {
         var ct = stop.Token;
         var pending = new List<Task>();
-        var capacity = Math.Min(MaxDeferredFirings, _admission?.Maximum ?? MaxDeferredFirings);
+        var capacity = DeferredCapacity;
         using var deferredSlots = new SemaphoreSlim(capacity, capacity);
 
         try

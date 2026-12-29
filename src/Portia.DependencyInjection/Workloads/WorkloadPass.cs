@@ -30,24 +30,33 @@ sealed partial class WorkloadPass(
     static partial void LogStalled(ILogger logger, string component, string? tenant, TimeSpan threshold);
 
     [LoggerMessage(EventId = 2009, Level = LogLevel.Warning,
-        Message = "Projector {Component} (tenant {Tenant}) held a connection that other projectors wait for; its batch is rolled back and runs again with more time than {Allowance}")]
+        Message = "Worker requested rollback after projector {Component} (tenant {Tenant}) held a connection needed by other projectors past {Allowance}")]
     static partial void LogAbandoned(ILogger logger, string component, string? tenant, TimeSpan allowance);
 
-    // A projector batch commits as a whole, so ending it leaves nothing behind and it can run again. It gets
-    // twice the time then, so a batch that is only slow finishes in the end.
+    // A clean rollback can run again with more time, so a batch that is only slow finishes in the end.
     static readonly TimeSpan LongestAllowance = TimeSpan.FromDays(1);
     TimeSpan _allowance = gate.StallThreshold;
+    readonly Lock _permitSync = new();
+    WorkerAdmission.Permit? _currentPermit;
 
-    void Abandon(AbandonableWork work)
+    void Abandon(WorkerAdmission.Permit permit, AbandonableWork work)
     {
-        work.Abandoned = true;
-
         try
         {
-            _ = work.Lifetime.CancelAsync();
+            TimeSpan allowance;
+
+            lock (_permitSync)
+            {
+                if (!ReferenceEquals(_currentPermit, permit) || work.Ended)
+                    return;
+
+                work.Abandoned = true;
+                allowance = _allowance;
+                _ = work.Lifetime.CancelAsync();
+            }
 
             if (logger is not null)
-                LogAbandoned(logger, identity.Name, identity.Tenant?.Value, _allowance);
+                LogAbandoned(logger, identity.Name, identity.Tenant?.Value, allowance);
         }
         catch (Exception exception) when (!FatalFailure.Contains(exception))
         {
@@ -57,19 +66,45 @@ sealed partial class WorkloadPass(
 
     void Attach(WorkerAdmission.Permit permit, AbandonableWork? work)
     {
-        observation?.SetPermit(true);
+        var stalled = TrackPermit(permit);
 
         if (work is not null)
-            permit.OnAbandoned(() => Abandon(work), _allowance);
+            permit.OnAbandoned(() => Abandon(permit, work), _allowance);
 
-        permit.OnStalled(ReleaseSlot);
+        permit.OnStalled(stalled);
+    }
+
+    internal Action TrackPermit(WorkerAdmission.Permit permit)
+    {
+        lock (_permitSync)
+        {
+            _currentPermit = permit;
+            observation?.SetPermit(true);
+        }
+
+        return () => ReleaseSlot(permit);
+    }
+
+    void UntrackPermit()
+    {
+        lock (_permitSync)
+        {
+            _currentPermit = null;
+            observation?.SetPermit(false);
+        }
     }
 
     // The pass keeps running. Later work, including work it can be waiting for, gets its slot.
-    void ReleaseSlot()
+    void ReleaseSlot(WorkerAdmission.Permit permit)
     {
-        observation?.SetPermit(false);
-        turn?.Leave();
+        lock (_permitSync)
+        {
+            if (!ReferenceEquals(_currentPermit, permit))
+                return;
+
+            observation?.SetPermit(false);
+            turn?.Leave();
+        }
 
         try
         {
@@ -125,6 +160,7 @@ sealed partial class WorkloadPass(
         using var work = registration.Descriptor.Kind == ProcessorKinds.Projector && !flushSkipped
             ? new AbandonableWork(ct) : null;
         var token = work?.Lifetime.Token ?? ct;
+        bool Abandoning() => work is { Abandoned: true } && token.IsCancellationRequested && !ct.IsCancellationRequested;
         Attach(permit, work);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -144,7 +180,7 @@ sealed partial class WorkloadPass(
                     if (turn?.TryPrepare() == false)
                         throw new PreparationDeferredException();
 
-                    observation?.SetPermit(false);
+                    UntrackPermit();
                     permit.Dispose();
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
 
@@ -166,18 +202,12 @@ sealed partial class WorkloadPass(
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, token).ConfigureAwait(false);
-            _allowance = gate.StallThreshold;
+            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped,
+                work is null ? null : Abandoning, token).ConfigureAwait(false);
         }
         catch (PreparationDeferredException)
         {
             result = new Result(Disposition.PreparationDeferred);
-        }
-        catch (Exception exception) when (work is { Abandoned: true } && !ct.IsCancellationRequested &&
-            !FatalFailure.Contains(exception))
-        {
-            _allowance = _allowance < LongestAllowance ? _allowance * 2 : _allowance;
-            result = new Result(Disposition.Abandoned);
         }
         catch (Exception exception)
         {
@@ -185,6 +215,14 @@ sealed partial class WorkloadPass(
         }
         finally
         {
+            if (work is not null)
+            {
+                lock (_permitSync)
+                    work.Ended = true;
+
+                permit.EndAbandonment();
+            }
+
             try
             {
                 if (scope is { } owned)
@@ -205,7 +243,7 @@ sealed partial class WorkloadPass(
                     _versionOwner.ReportSchemaConflict = null;
                 }
 
-                observation?.SetPermit(false);
+                UntrackPermit();
 
                 using (permit)
                 {
@@ -228,20 +266,37 @@ sealed partial class WorkloadPass(
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup,
                         logger: logger);
                 }
-
-                return result;
             }
-
-            return result with
+            else
             {
-                Next = Disposition.Failed,
-                Failure = new ProcessorFailureException(
-                    CheckpointIdentity.FromGeneration(identity.Name, _boundPattern!, registration.ProjectionIdentity?.RebuildId),
-                    result.ConfirmedCheckpoint, ProcessorFailureStage.Disposing, innerException: disposalFailure)
-            };
+                return DisposalFailed(disposalFailure);
+            }
         }
 
+        if (result.Failure is OperationCanceledException canceled && Abandoning())
+        {
+            if (ProcessorFailureException.RecordedCleanup(canceled) is not null)
+                return DisposalFailed(canceled);
+
+            if (FatalFailure.Contains(canceled))
+                return result;
+
+            _allowance = _allowance < LongestAllowance ? _allowance * 2 : _allowance;
+            return new Result(Disposition.Abandoned);
+        }
+
+        if (result.Next is Disposition.Continue or Disposition.WaitForEvents)
+            _allowance = gate.StallThreshold;
+
         return result;
+
+        Result DisposalFailed(Exception failure) => result with
+        {
+            Next = Disposition.Failed,
+            Failure = new ProcessorFailureException(
+                CheckpointIdentity.FromGeneration(identity.Name, _boundPattern!, registration.ProjectionIdentity?.RebuildId),
+                result.ConfirmedCheckpoint, ProcessorFailureStage.Disposing, innerException: failure)
+        };
     }
 
     async Task<WorkerAdmission.Permit?> AdmitAsync(bool woken, CancellationToken ct)
@@ -281,6 +336,7 @@ sealed partial class WorkloadPass(
         IServiceProvider provider,
         TimeSpan admissionWait,
         bool flushSkipped,
+        Func<bool>? abandoning,
         CancellationToken ct
     )
     {
@@ -310,6 +366,7 @@ sealed partial class WorkloadPass(
             OwnershipLost = ownershipLost,
             Scan = _scan,
             FlushSkipped = flushSkipped,
+            Abandoning = abandoning,
             ShouldYield = () => yielded = gate.ShouldYield(started),
             ObserveStage = observation is null ? null : observation.ObserveProcessing,
             RecordProgress = observation is null ? null : observation.RecordProgress
@@ -346,6 +403,7 @@ sealed partial class WorkloadPass(
     {
         volatile bool _abandoned;
         internal CancellationTokenSource Lifetime { get; } = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        internal bool Ended { get; set; }
 
         internal bool Abandoned
         {
