@@ -97,6 +97,59 @@ sealed class WorkerAdmission(
 
         foreach (var permit in stalled ?? [])
             permit.ReleaseStalled();
+
+        TakeAbandoned()?.Abandon!();
+    }
+
+    // Work that runs without its permit, oldest first. It can still hold a connection from a limited pool.
+    readonly List<Permit> _detached = [];
+
+    // One at a time, because the first to end can be enough for the work that waits.
+    Permit? TakeAbandoned()
+    {
+        lock (_sync)
+        {
+            foreach (var permit in _detached)
+            {
+                if (permit is not { Abandon: not null, Abandoned: false } ||
+                    clock.GetElapsedTime(permit.Started) < permit.Allowance ||
+                    !Array.Exists(permit.Budgets, budget => budget.Waiting > 0 && Holders(budget) >= budget.Ceiling))
+                {
+                    continue;
+                }
+
+                permit.Abandoned = true;
+                return permit;
+            }
+
+            return null;
+        }
+    }
+
+    // Work that cannot be abandoned does not count. Waiting for it could last forever.
+    int Holders(Budget budget)
+    {
+        var holders = budget.Active;
+
+        foreach (var permit in _detached)
+        {
+            if (permit.Abandon is not null && Array.IndexOf(permit.Budgets, budget) >= 0)
+                holders++;
+        }
+
+        return holders;
+    }
+
+    bool Fits(Budget budget) => budget.Active < budget.Target &&
+                                (_detached.Count == 0 || Holders(budget) < budget.Ceiling);
+
+    void Finish(Permit permit)
+    {
+        lock (_sync)
+        {
+            if (_detached.Remove(permit))
+                Dispatch();
+        }
     }
 
     // Every permit in use. The worker's limit bounds it.
@@ -385,7 +438,7 @@ sealed class WorkerAdmission(
             Dispatch();
             waitingFor = _active >= _target
                 ? WorkerLimit
-                : Array.Find(budgets, static budget => budget.Active >= budget.Target)?.Name ?? WorkerLimit;
+                : Array.Find(budgets, budget => !Fits(budget))?.Name ?? WorkerLimit;
         }
 
         if (node.Value.Ready.Task.IsCompleted)
@@ -395,21 +448,27 @@ sealed class WorkerAdmission(
         return await WaitAsync(node, waitingFor, started, ct).ConfigureAwait(false);
     }
 
-    IScheduledRequestPermit? IScheduledRequestAdmission.TryEnterSchedule()
+    // A firing is not delivered again, so it waits for its turn. It gives up in the end, because later firings of
+    // its route wait behind it.
+    async ValueTask<IScheduledRequestPermit?> IScheduledRequestAdmission.EnterScheduleAsync(CancellationToken ct)
     {
         lock (_sync)
         {
-            var budget = GetBudget(Operations);
-
-            if (_hostPressureActive || _active >= _target || budget.Active >= budget.Target ||
-                _priority.Count > 0 || _ordinary.Count > 0)
-            {
+            if (_hostPressureActive)
                 return null;
-            }
+        }
 
-            _active++;
-            budget.Active++;
-            return Grant([budget]);
+        var limit = TimeSpan.FromDays(1);
+        using var timeout = new CancellationTokenSource(StallThreshold < limit ? StallThreshold : limit, clock);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+
+        try
+        {
+            return await TryEnterAsync([Operations], true, waiting.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
@@ -431,7 +490,14 @@ sealed class WorkerAdmission(
             var initial = Math.Min(4, maximum);
             var reason = poolMaximum == maximum && maximum < Maximum ? "provider_pool" :
                 dependencyMaximum == maximum && maximum < Maximum ? "dependency_capacity" : "cold_start";
-            _budgets.Add(name, budget = new Budget(name, initial, maximum, clock.GetUtcNow(), reason));
+            _budgets.Add(name, budget = new Budget(name, initial, maximum, clock.GetUtcNow(), reason)
+            {
+                Ceiling = _classifiers.Where(classifier => classifier.Dependency == name && classifier.PoolSize is > 0)
+                    .Select(classifier => classifier.PoolSize!.Value)
+                    .Concat(_dependencyCapacities.Where(capacity => capacity.Dependency == name && capacity.MaximumConcurrency is > 0)
+                        .Select(capacity => capacity.MaximumConcurrency!.Value))
+                    .DefaultIfEmpty(int.MaxValue).Min()
+            });
         }
 
         return budget;
@@ -466,11 +532,11 @@ sealed class WorkerAdmission(
         }
     }
 
-    static LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
+    LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
     {
         for (var node = queue.First; node is not null; node = node.Next)
         {
-            if (Array.TrueForAll(node.Value.Budgets, static b => b.Active < b.Target))
+            if (Array.TrueForAll(node.Value.Budgets, Fits))
                 return node;
         }
 
@@ -515,11 +581,15 @@ sealed class WorkerAdmission(
         SignalStalled();
     }
 
-    void Release(Permit permit, Budget[] budgets)
+    void Release(Permit permit, Budget[] budgets, bool stalled)
     {
         lock (_sync)
         {
             _ = _held.Remove(permit);
+
+            if (stalled)
+                _detached.Add(permit);
+
             _idleSince = Elapsed;
 
             foreach (var budget in budgets)
@@ -583,6 +653,9 @@ sealed class WorkerAdmission(
         internal string Name { get; } = name;
         internal int Target = target;
         internal int MaximumTarget { get; } = maximumTarget;
+
+        /// <summary>The declared size of the resource, which target and worker size can be below.</summary>
+        internal int Ceiling { get; init; }
         internal int Active;
         internal int Waiting;
         internal long Generation;
@@ -595,6 +668,22 @@ sealed class WorkerAdmission(
     internal sealed class Permit(WorkerAdmission owner, Budget[] budgets, long started) : IDisposable, IScheduledRequestPermit
     {
         internal long Started { get; } = started;
+        internal Budget[] Budgets { get; } = budgets;
+
+        // The admission's lock guards these.
+        internal Action? Abandon { get; private set; }
+        internal TimeSpan Allowance { get; private set; }
+        internal bool Abandoned { get; set; }
+
+        /// <summary>
+        ///     Lets the worker end the work when it has run for longer than its allowance and holds the last of a
+        ///     limited resource that other work waits for. Only for work that leaves nothing behind when it ends.
+        /// </summary>
+        internal void OnAbandoned(Action abandon, TimeSpan allowance)
+        {
+            lock (owner._sync)
+                (Abandon, Allowance) = (abandon, allowance);
+        }
 
         readonly Lock _callback = new();
         Action? _stalled;
@@ -619,8 +708,12 @@ sealed class WorkerAdmission(
 
         internal void ReleaseStalled()
         {
-            if (!TryRelease())
-                return;
+            // One step under the lock, so an owner that disposes the permit meanwhile finds it detached and ends it.
+            lock (owner._sync)
+            {
+                if (!TryRelease(true))
+                    return;
+            }
 
             Action? stalled;
 
@@ -634,16 +727,16 @@ sealed class WorkerAdmission(
 
         internal void Pressure(string name)
         {
-            for (var i = 0; i < budgets.Length; i++)
+            for (var i = 0; i < Budgets.Length; i++)
             {
-                if (budgets[i].Name == name)
-                    owner.Feedback(budgets[i], _generations[i], true);
+                if (Budgets[i].Name == name)
+                    owner.Feedback(Budgets[i], _generations[i], true);
             }
         }
 
         internal void Fail(Exception error)
         {
-            var dependencies = Array.ConvertAll(budgets, static b => b.Name);
+            var dependencies = Array.ConvertAll(Budgets, static b => b.Name);
             var handling = false;
 
             for (var cause = error; cause is not null; cause = cause.InnerException)
@@ -688,8 +781,8 @@ sealed class WorkerAdmission(
 
         internal void Succeed()
         {
-            for (var i = 0; i < budgets.Length; i++)
-                owner.Feedback(budgets[i], _generations[i], false);
+            for (var i = 0; i < Budgets.Length; i++)
+                owner.Feedback(Budgets[i], _generations[i], false);
         }
 
         void IScheduledRequestPermit.Succeed() => Succeed();
@@ -698,14 +791,18 @@ sealed class WorkerAdmission(
 
         int _disposed;
 
-        public void Dispose() => _ = TryRelease();
+        public void Dispose()
+        {
+            if (!TryRelease(false))
+                owner.Finish(this);
+        }
 
-        bool TryRelease()
+        bool TryRelease(bool stalled)
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return false;
 
-            owner.Release(this, budgets);
+            owner.Release(this, Budgets, stalled);
             return true;
         }
     }

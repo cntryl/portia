@@ -167,7 +167,7 @@ public sealed class WorkerDeadlockTests
         var ct = TestContext.Current.CancellationToken;
         var clock = new ManualTestClock();
         var gate = new WorkerAdmission(1, clock);
-        using var schedule = ((IScheduledRequestAdmission)gate).TryEnterSchedule();
+        using var schedule = await ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct);
         var processor = gate.EnterAsync([WorkerAdmission.Operations], false, ct);
 
         // Act
@@ -184,6 +184,282 @@ public sealed class WorkerDeadlockTests
         Assert.False(early);
         Assert.Null(admitted);
         Assert.Equal(1, inFlight);
+    }
+
+    /// <summary>Work queued for another dependency does not use the slot and operations capacity that are free.</summary>
+    [Fact]
+    public async Task ShouldAdmitScheduleGivenQueuedWorkNeedsAnotherDependency()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(4, new ManualTestClock(), Pool(1));
+        using var projector = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        var queued = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+
+        // Act
+        using var schedule = await ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct);
+        var stillQueued = !queued.IsCompleted;
+        projector.Dispose();
+        (await queued).Dispose();
+
+        // Assert
+        Assert.NotNull(schedule);
+        Assert.True(stillQueued);
+    }
+
+    /// <summary>A worker that is always full must not skip the same schedule every time.</summary>
+    [Fact]
+    public async Task ShouldRunScheduleInTurnGivenWorkerIsFull()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+        var running = await gate.EnterAsync([], false, ct);
+
+        // Act
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
+        var waited = !firing.IsCompleted;
+        running.Dispose();
+        using var schedule = await firing.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.True(waited);
+        Assert.NotNull(schedule);
+    }
+
+    /// <summary>A firing does not wait forever, so later firings of its route are not lost behind it.</summary>
+    [Fact]
+    public async Task ShouldSkipScheduleGivenNoCapacityWithinThreshold()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(1, clock);
+        using var running = await gate.EnterAsync([], false, ct);
+
+        // Act
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
+        var waited = !firing.IsCompleted;
+        clock.Advance(gate.StallThreshold);
+        var schedule = await firing.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.True(waited);
+        Assert.Null(schedule);
+        Assert.Equal(0, gate.ObserveWorker().Queued);
+    }
+
+    /// <summary>
+    ///     A projector keeps its connection while its handler runs. If it waits for a projector that needs the
+    ///     last one, it has to be rolled back, or neither ever finishes.
+    /// </summary>
+    [Fact]
+    public async Task ShouldRunAwaitedProjectorGivenWaitingProjectorHoldsTheLastConnection()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        var gate = new WorkerAdmission(4, TimeProvider.System, Pool(1)) { StallThreshold = Threshold };
+        using var connections = new SemaphoreSlim(1);
+        var holding = Signal();
+        var ready = Signal();
+        var finished = Signal();
+        var waits = new WorkloadLifecycleDescriptor(async token =>
+        {
+            using var connection = Connect(connections);
+            _ = holding.TrySetResult();
+            await ready.Task.WaitAsync(token);
+            _ = finished.TrySetResult();
+            return default;
+        });
+        var awaited = new WorkloadLifecycleDescriptor(async token =>
+        {
+            await holding.Task.WaitAsync(token);
+            using var connection = Connect(connections);
+            _ = ready.TrySetResult();
+            return default;
+        });
+        using var worker = Worker(services, gate, [Register("waits", waits), Register("awaited", awaited)]);
+
+        // Act
+        await worker.StartAsync(ct);
+        var stuck = await Record.ExceptionAsync(() => finished.Task.WaitAsync(Bound, ct));
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(stuck);
+        Assert.Equal(0, gate.ObserveWorker().InFlight);
+    }
+
+    /// <summary>A batch that is only slow must finish in the end, however often others need its connection.</summary>
+    [Fact]
+    public async Task ShouldFinishSlowProjectorGivenOthersNeedItsConnection()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        var gate = new WorkerAdmission(4, TimeProvider.System, Pool(1)) { StallThreshold = Threshold };
+        var finished = Signal();
+        var others = 0;
+        var attempts = 0;
+        var slow = new WorkloadLifecycleDescriptor(async token =>
+        {
+            _ = Interlocked.Increment(ref attempts);
+            await Task.Delay(TimeSpan.FromMilliseconds(1500), token);
+            _ = finished.TrySetResult();
+            return default;
+        });
+        var other = new WorkloadLifecycleDescriptor(token =>
+        {
+            _ = Interlocked.Increment(ref others);
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        });
+        using var worker = Worker(services, gate, [
+            new WorkloadRegistration(slow, "slow", WorkloadScope.Global, static options => options.FailureAttemptLimit = 1),
+            Register("other", other)]);
+
+        // Act
+        await worker.StartAsync(ct);
+        var stuck = await Record.ExceptionAsync(() => finished.Task.WaitAsync(TimeSpan.FromSeconds(30), ct));
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(stuck);
+        Assert.InRange(attempts, 2, 6);
+        Assert.True(others > 0);
+    }
+
+    /// <summary>A reactor can have had effects already, so it is never ended to make room for other work.</summary>
+    [Fact]
+    public async Task ShouldNotRepeatReactorGivenOthersNeedItsDependency()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        var gate = new WorkerAdmission(4, TimeProvider.System,
+            dependencyCapacities: [new WorkerDependencyCapacity("catalog.pool", 1)])
+        {
+            StallThreshold = Threshold
+        };
+        var ready = Signal();
+        var finished = Signal();
+        var started = 0;
+        var cancelled = 0;
+        var waits = new WorkloadLifecycleDescriptor(async token =>
+        {
+            if (Interlocked.Increment(ref started) > 1)
+                return default;
+
+            await using var registration = token.Register(() => Interlocked.Increment(ref cancelled));
+            await ready.Task.WaitAsync(token);
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
+            _ = finished.TrySetResult();
+            return default;
+        }, kind: "reactor");
+        var awaited = new WorkloadLifecycleDescriptor(token =>
+        {
+            if (Volatile.Read(ref started) != 0)
+                _ = ready.TrySetResult();
+
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        }, kind: "reactor");
+        using var worker = Worker(services, gate, [Shared("waits", waits), Shared("awaited", awaited)]);
+
+        // Act
+        await worker.StartAsync(ct);
+        var stuck = await Record.ExceptionAsync(() => finished.Task.WaitAsync(Bound, ct));
+        var ended = Volatile.Read(ref cancelled);
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(stuck);
+        Assert.Equal(0, ended);
+
+        static WorkloadRegistration Shared(string name, WorkloadLifecycleDescriptor descriptor) =>
+            new(descriptor, name, WorkloadScope.Global, static options =>
+            {
+                options.PollInterval = TimeSpan.FromMilliseconds(20);
+                options.Dependencies.Add("catalog.pool");
+            });
+    }
+
+    /// <summary>A connection stays counted until the stalled work that holds it ends, and is free again after that.</summary>
+    [Fact]
+    public async Task ShouldFreeConnectionGivenStalledWorkEnds()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock, Pool(1));
+        var stalled = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        stalled.OnAbandoned(static () => { }, TimeSpan.MaxValue);
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+
+        // Act
+        var next = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        var waited = !next.IsCompleted;
+        stalled.Dispose();
+        using var permit = await next.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.True(waited);
+        Assert.Equal(1, gate.ObserveWorker().InFlight);
+    }
+
+    /// <summary>A schedule that is stopping is cancelled. It was not skipped.</summary>
+    [Fact]
+    public async Task ShouldCancelScheduleGivenWorkerStopsWhileItWaits()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+        using var running = await gate.EnterAsync([], false, ct);
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(stopping.Token).AsTask();
+
+        // Act
+        await stopping.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => firing.WaitAsync(Bound, ct));
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.Equal(0, gate.ObserveWorker().Queued);
+    }
+
+    /// <summary>Two handlers that wait for each other cannot finish in any order. They must not hold up anything else.</summary>
+    [Fact]
+    public async Task ShouldKeepRunningOtherWorkGivenHandlersWaitForEachOther()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = WorkloadLifecycleTestHost.Create();
+        var gate = new WorkerAdmission(1, TimeProvider.System) { StallThreshold = Threshold };
+        var started = 0;
+        var passes = 0;
+        var cycle = new WorkloadLifecycleDescriptor(async token =>
+        {
+            _ = Interlocked.Increment(ref started);
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return default;
+        }, kind: "reactor");
+        var other = new WorkloadLifecycleDescriptor(token =>
+        {
+            if (Volatile.Read(ref started) == 2)
+                _ = Interlocked.Increment(ref passes);
+
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        });
+        using var worker = Worker(services, gate, [Register("first", cycle), Register("second", cycle), Register("other", other)]);
+
+        // Act
+        await worker.StartAsync(ct);
+        var blocked = await Record.ExceptionAsync(() => WaitUntilAsync(() => Volatile.Read(ref passes) >= 5, ct));
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(blocked);
+        Assert.Equal(2, started);
     }
 
     /// <summary>A memory pause frees nothing once no work is running, so it cannot wait for memory forever.</summary>
@@ -229,6 +505,17 @@ public sealed class WorkerDeadlockTests
         return turn;
     }
 
+    // As a database provider declares its connection pool.
+    static CapacityClassifier[] Pool(int size) => [new(static (_, _) => null, size, Dependency: WorkerAdmission.Projections)];
+
+    static Connection Connect(SemaphoreSlim connections) =>
+        connections.Wait(0) ? new Connection(connections) : throw new InvalidOperationException("The pool is empty.");
+
+    static PortiaWorkloadService Worker(ServiceProvider services, WorkerAdmission gate, WorkloadRegistration[] processors) =>
+        new(services.GetRequiredService<IServiceScopeFactory>(), processors,
+            services.GetRequiredService<IServiceProviderIsService>(), [], workerAdmission: gate,
+            partitionCoordinators: [new LocalShard()]);
+
     static WorkloadRegistration Register(string name, WorkloadLifecycleDescriptor descriptor) =>
         new(descriptor, name, WorkloadScope.Global, static options => options.PollInterval = TimeSpan.FromMilliseconds(20));
 
@@ -241,6 +528,11 @@ public sealed class WorkerDeadlockTests
 
         while (!condition())
             await Task.Delay(5, deadline.Token);
+    }
+
+    sealed class Connection(SemaphoreSlim connections) : IDisposable
+    {
+        public void Dispose() => connections.Release();
     }
 
     sealed class LocalShard : IWorkloadPartitionCoordinator

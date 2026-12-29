@@ -259,7 +259,7 @@ public sealed class RequestNotificationRunnerTests
 
     sealed class ConstrainedScheduleAdmission : IScheduledRequestAdmission
     {
-        public IScheduledRequestPermit? TryEnterSchedule() => null;
+        public ValueTask<IScheduledRequestPermit?> EnterScheduleAsync(CancellationToken ct) => ValueTask.FromResult<IScheduledRequestPermit?>(null);
     }
 
     sealed record ThrowingChangeValue(int Value) : IRequest;

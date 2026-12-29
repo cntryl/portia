@@ -116,7 +116,13 @@ that with `PortiaWorkerOptions.StallThreshold`.
 Work that runs past the threshold gives its worker slot and dependency capacity back and keeps running.
 It can be waiting for other work on the same worker, which could otherwise never start. This applies to
 projectors, reactors, bootstraps, and scheduled requests. The worker logs event 2007 for a bootstrap and
-2008 for a processor. Nothing is cancelled or repeated.
+2008 for a processor.
+
+A projector keeps its database connection until its batch ends, so it still counts against the declared
+pool size. If other projectors wait and the pool has no connection left, the worker rolls back the oldest
+batch that is past the threshold and logs event 2009. It runs again with twice the time, and this does not
+count as a failed attempt. Reactors, bootstraps, and scheduled requests are never cancelled for this,
+because they can already have had effects.
 
 - **More can run at once than `MaxConcurrentPasses`.** Work past the threshold no longer counts. If many
   handlers can be slow together, limit the work inside the handler.

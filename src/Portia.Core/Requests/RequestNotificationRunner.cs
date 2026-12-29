@@ -71,7 +71,7 @@ public sealed class RequestNotificationRunner
             {
                 if (scheduleRoute is not null && _scheduleAdmission is not null)
                 {
-                    schedulePermit = _scheduleAdmission.TryEnterSchedule();
+                    schedulePermit = await _scheduleAdmission.EnterScheduleAsync(ct).ConfigureAwait(false);
 
                     if (schedulePermit is null)
                     {
@@ -176,7 +176,8 @@ public sealed class RequestNotificationRunner
 
 interface IScheduledRequestAdmission
 {
-    IScheduledRequestPermit? TryEnterSchedule();
+    /// <summary>Admits one firing, or returns null when the worker sheds it.</summary>
+    ValueTask<IScheduledRequestPermit?> EnterScheduleAsync(CancellationToken ct);
 }
 
 interface IScheduledRequestPermit : IDisposable

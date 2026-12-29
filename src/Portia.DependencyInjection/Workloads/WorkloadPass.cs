@@ -29,6 +29,43 @@ sealed partial class WorkloadPass(
         Message = "Workload {Component} (tenant {Tenant}) is still running after {Threshold} and gave its worker slot back")]
     static partial void LogStalled(ILogger logger, string component, string? tenant, TimeSpan threshold);
 
+    [LoggerMessage(EventId = 2009, Level = LogLevel.Warning,
+        Message = "Projector {Component} (tenant {Tenant}) held a connection that other projectors wait for; its batch is rolled back and runs again with more time than {Allowance}")]
+    static partial void LogAbandoned(ILogger logger, string component, string? tenant, TimeSpan allowance);
+
+    // A projector batch commits as a whole, so ending it leaves nothing behind and it can run again. It gets
+    // twice the time then, so a batch that is only slow finishes in the end.
+    static readonly TimeSpan LongestAllowance = TimeSpan.FromDays(1);
+    TimeSpan _allowance = gate.StallThreshold;
+    bool _abandoned;
+
+    void Abandon(CancellationTokenSource work)
+    {
+        Volatile.Write(ref _abandoned, true);
+
+        try
+        {
+            _ = work.CancelAsync();
+
+            if (logger is not null)
+                LogAbandoned(logger, identity.Name, identity.Tenant?.Value, _allowance);
+        }
+        catch (Exception exception) when (!FatalFailure.Contains(exception))
+        {
+            // The pass ended by itself, or the log write failed. Neither may end the loop that calls this.
+        }
+    }
+
+    void Attach(WorkerAdmission.Permit permit, CancellationTokenSource? work)
+    {
+        observation?.SetPermit(true);
+
+        if (work is not null)
+            permit.OnAbandoned(() => Abandon(work), _allowance);
+
+        permit.OnStalled(ReleaseSlot);
+    }
+
     // The pass keeps running. Later work, including work it can be waiting for, gets its slot.
     void ReleaseSlot()
     {
@@ -86,8 +123,11 @@ sealed partial class WorkloadPass(
             return new Result(Disposition.AdmissionDeferred);
 
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
-        observation?.SetPermit(true);
-        permit.OnStalled(ReleaseSlot);
+        using var work = registration.Descriptor.Kind == ProcessorKinds.Projector && !flushSkipped
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+        var token = work?.Token ?? ct;
+        Volatile.Write(ref _abandoned, false);
+        Attach(permit, work);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -111,20 +151,26 @@ sealed partial class WorkloadPass(
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
                     await prepare().ConfigureAwait(false);
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
-                    permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
-                    observation?.SetPermit(true);
-                    permit.OnStalled(ReleaseSlot);
+                    permit = await gate.EnterAsync(_dependencies, true, token).ConfigureAwait(false);
+                    Attach(permit, work);
                     ct.ThrowIfCancellationRequested();
                 };
             }
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, ct).ConfigureAwait(false);
+            result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, token).ConfigureAwait(false);
+            _allowance = gate.StallThreshold;
         }
         catch (PreparationDeferredException)
         {
             result = new Result(Disposition.PreparationDeferred);
+        }
+        catch (Exception exception) when (Volatile.Read(ref _abandoned) && !ct.IsCancellationRequested &&
+            !FatalFailure.Contains(exception))
+        {
+            _allowance = _allowance < LongestAllowance ? _allowance * 2 : _allowance;
+            result = new Result(Disposition.Abandoned);
         }
         catch (Exception exception)
         {
@@ -282,6 +328,7 @@ sealed partial class WorkloadPass(
         Continue,
         AdmissionDeferred,
         PreparationDeferred,
+        Abandoned,
         Failed
     }
 

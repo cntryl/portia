@@ -46,7 +46,7 @@ independently trigger reductions.
 
 A provider-declared connection-pool size caps its matching local dependency budget, including
 recovery. Cassie's `MaxPoolSize` therefore bounds concurrent projection
-passes on each worker. Applications must still budget the aggregate connections across replicas
+passes on each worker, including passes that gave their slot back. Applications must still budget the aggregate connections across replicas
 against the shared server's capacity. Workers adapt independently and reserve no global quota.
 
 Reactor checkpoint saves and schedule firings share the worker's `operations` budget. Projector

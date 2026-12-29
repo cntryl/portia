@@ -78,6 +78,13 @@ sealed partial class WorkloadPassTransition(
             return new Decision(Action.Delay, TimeSpan.FromSeconds(1 + Random.Shared.NextDouble()), woken);
         }
 
+        if (result.Next == WorkloadPass.Disposition.Abandoned)
+        {
+            // Not a failed attempt. The work that waits for the connection goes first.
+            observation?.Set("deferred", "projection_batch", "connection_needed_by_other_projectors", "retry_processing");
+            return new Decision(Action.Delay, TimeSpan.FromSeconds(1 + Random.Shared.NextDouble()), woken);
+        }
+
         if (failure is not null)
             return RecordFailure(failure);
 
