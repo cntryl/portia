@@ -4,15 +4,15 @@ namespace Cntryl.Portia;
 // holds up only the work in its own shard that needs the same dependencies.
 sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> dependencies)
 {
-    // Steps that wait without a slot still hold tasks and scopes, so the worker bounds them.
-    const int WaitingLimit = 128;
+    // Preparations hold tasks and scopes while they wait for each other. Steps that wait for admission are bounded
+    // by its queue.
     const int PreparingLimit = 64;
 
     readonly Lock _sync = new();
     PassGate? _gate;
     Action? _changed;
     bool _left;
-    PassGate.Away _reason;
+    bool _preparing;
     bool _waiting;
 
     internal string Lane { get; } = string.Join('\n', dependencies.Order(StringComparer.Ordinal));
@@ -43,9 +43,9 @@ sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> depende
     {
         lock (_sync)
         {
-            if (_left)
-                _gate!.Return(_reason);
-            else
+            StopPreparing();
+
+            if (!_left)
                 _gate!.Exit();
 
             (_gate, _changed, _waiting) = (null, null, false);
@@ -70,10 +70,41 @@ sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> depende
     }
 
     /// <summary>Gives the slot back for schema preparation, unless too many steps are preparing already.</summary>
-    internal bool TryPrepare() => TryLeave(PassGate.Away.Preparing, PreparingLimit);
+    internal bool TryPrepare()
+    {
+        lock (_sync)
+        {
+            if (_gate is null || _preparing)
+                return true;
 
-    /// <summary>Gives the slot back for work that is taking too long to keep others waiting.</summary>
-    internal void Leave() => _ = TryLeave(PassGate.Away.Running, int.MaxValue);
+            if (!_gate.TryBeginPreparation(PreparingLimit))
+                return false;
+
+            _preparing = true;
+            Leave();
+            return true;
+        }
+    }
+
+    /// <summary>The preparation is over, so another one can begin while this step goes on.</summary>
+    internal void EndPreparation()
+    {
+        lock (_sync)
+            StopPreparing();
+    }
+
+    /// <summary>Gives the slot back for work that would keep others waiting. Work outside a shard has none.</summary>
+    internal void Leave()
+    {
+        lock (_sync)
+        {
+            if (_gate is null || _left)
+                return;
+
+            _left = true;
+            _gate.Leave();
+        }
+    }
 
     void SetWaiting(bool waiting)
     {
@@ -86,31 +117,20 @@ sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> depende
 
             _waiting = waiting;
             changed = _changed;
-
-            // An admitted step is bounded by its permit from here on.
-            if (!waiting && _left && _reason == PassGate.Away.Waiting)
-                _ = TryLeave(PassGate.Away.Running, int.MaxValue);
         }
 
         if (waiting)
-            _ = TryLeave(PassGate.Away.Waiting, WaitingLimit);
+            Leave();
 
         changed?.Invoke();
     }
 
-    // Work that runs outside a shard has no slot to give back.
-    bool TryLeave(PassGate.Away reason, int limit)
+    void StopPreparing()
     {
-        lock (_sync)
-        {
-            if (_gate is null || (_left && _reason == reason))
-                return true;
+        if (!_preparing)
+            return;
 
-            if (!(_left ? _gate.TryMove(_reason, reason, limit) : _gate.TryLeave(reason, limit)))
-                return false;
-
-            (_left, _reason) = (true, reason);
-            return true;
-        }
+        _preparing = false;
+        _gate!.EndPreparation();
     }
 }

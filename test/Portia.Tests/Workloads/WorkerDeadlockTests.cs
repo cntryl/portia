@@ -240,7 +240,7 @@ public sealed class WorkerDeadlockTests
         // Act
         var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
         var waited = !firing.IsCompleted;
-        clock.Advance(gate.StallThreshold);
+        clock.Advance(gate.StallThreshold + TimeSpan.FromSeconds(3));
         var schedule = await firing.WaitAsync(Bound, ct);
 
         // Assert
@@ -405,6 +405,131 @@ public sealed class WorkerDeadlockTests
         // Assert
         Assert.True(waited);
         Assert.Equal(1, gate.ObserveWorker().InFlight);
+    }
+
+    /// <summary>However many steps wait for a saturated dependency, they leave the dispatch slots to other work.</summary>
+    [Fact]
+    public async Task ShouldKeepDispatchSlotFreeGivenManyStepsWait()
+    {
+        // Arrange
+        const int others = 300;
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+        var admitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waits = new List<Task>();
+        var refused = 0;
+
+        // Act
+        for (var index = 0; index < others; index++)
+        {
+            var turn = gate.Turns.EnterAsync(false, ct);
+
+            if (!turn.IsCompleted)
+            {
+                refused++;
+                break;
+            }
+
+            var step = new DispatchTurn(gate, []);
+            step.Begin(gate.Turns, static () => { });
+            waits.Add(step.WaitAsync(admitted.Task));
+        }
+
+        admitted.SetResult(true);
+        await Task.WhenAll(waits);
+
+        // Assert
+        Assert.Equal(0, refused);
+    }
+
+    /// <summary>A full queue for one dependency does not refuse work that can start at once.</summary>
+    [Fact]
+    public async Task ShouldAdmitWorkGivenQueueIsFullOfWorkForAnotherDependency()
+    {
+        // Arrange
+        const int queueLimit = 256;
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var gate = new WorkerAdmission(4, new ManualTestClock(), Pool(1));
+        using var projector = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        var queued = Enumerable.Range(0, queueLimit)
+            .Select(_ => gate.TryEnterAsync([WorkerAdmission.Projections], false, stopping.Token)).ToArray();
+
+        // Act
+        using var reactor = await gate.TryEnterAsync([WorkerAdmission.Operations], false, ct);
+        var refused = await gate.TryEnterAsync([WorkerAdmission.Projections], false, ct);
+        await stopping.CancelAsync();
+        _ = await Record.ExceptionAsync(() => Task.WhenAll(queued));
+
+        // Assert
+        Assert.NotNull(reactor);
+        Assert.Null(refused);
+    }
+
+    /// <summary>
+    ///     A slow batch is rolled back only when nobody else gets a connection. While others still finish and hand
+    ///     theirs on, its work would be thrown away for nothing.
+    /// </summary>
+    [Fact]
+    public async Task ShouldKeepSlowBatchGivenConnectionsStillTurnOver()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(4, clock, Pool(2));
+        var abandoned = 0;
+        using var slow = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        slow.OnAbandoned(() => abandoned++, gate.StallThreshold);
+        clock.Advance(gate.StallThreshold);
+        gate.ReleaseStalled();
+        var quick = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        quick.OnAbandoned(static () => { }, TimeSpan.MaxValue);
+        var next = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+
+        // Act
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.ReleaseStalled();
+        var whileTurningOver = abandoned;
+        quick.Dispose();
+        using var held = await next;
+        held.OnAbandoned(static () => { }, TimeSpan.MaxValue);
+        var starved = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        clock.Advance(gate.StallThreshold - TimeSpan.FromSeconds(1));
+        gate.ReleaseStalled();
+        var beforeThreshold = abandoned;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.ReleaseStalled();
+        held.Dispose();
+        slow.Dispose();
+        (await starved).Dispose();
+
+        // Assert
+        Assert.Equal(0, whileTurningOver);
+        Assert.Equal(0, beforeThreshold);
+        Assert.Equal(1, abandoned);
+    }
+
+    /// <summary>
+    ///     Capacity is taken back from stalled work once a second. A firing that came just after that work must not
+    ///     give up right before its turn.
+    /// </summary>
+    [Fact]
+    public async Task ShouldRunScheduleGivenStalledWorkIsReleasedAtTheNextSweep()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(1, clock);
+        using var running = await gate.EnterAsync([], false, ct);
+        var firing = ((IScheduledRequestAdmission)gate).EnterScheduleAsync(ct).AsTask();
+
+        // Act
+        clock.Advance(gate.StallThreshold + TimeSpan.FromSeconds(1));
+        gate.ReleaseStalled();
+        using var schedule = await firing.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.NotNull(schedule);
     }
 
     /// <summary>A schedule that is stopping is cancelled. It was not skipped.</summary>

@@ -25,8 +25,9 @@ batch keeps its transaction, checkpoint and exact replay bounds.
 A pass that waits for a dependency gives its dispatch slot back. Its shard offers one waiting pass for
 each set of dependencies, parks other work that needs the same set, and keeps starting work that does
 not. A retry that is due takes a turn at least every eighth dispatch, so a long scan cannot hold it
-back. Workloads removed from a shard end one at a time in the background, so a stuck cleanup does not
-stop the rest of the shard. A workload assigned back starts again after its own cleanup has finished.
+back. Workloads removed from a shard end in turn in the background. A stuck cleanup delays the next one
+by up to two seconds and does not stop the rest of the shard. A workload assigned back starts again after
+its own cleanup has finished.
 
 ## Dependency admission
 
@@ -46,7 +47,7 @@ independently trigger reductions.
 
 A provider-declared connection-pool size caps its matching local dependency budget, including
 recovery. Cassie's `MaxPoolSize` therefore bounds concurrent projection
-passes on each worker, including passes that gave their slot back. Applications must still budget the aggregate connections across replicas
+passes on each worker, including projector passes that gave their slot back. Applications must still budget the aggregate connections across replicas
 against the shared server's capacity. Workers adapt independently and reserve no global quota.
 
 Reactor checkpoint saves and schedule firings share the worker's `operations` budget. Projector

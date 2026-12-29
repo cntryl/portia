@@ -37,15 +37,14 @@ sealed partial class WorkloadPass(
     // twice the time then, so a batch that is only slow finishes in the end.
     static readonly TimeSpan LongestAllowance = TimeSpan.FromDays(1);
     TimeSpan _allowance = gate.StallThreshold;
-    bool _abandoned;
 
-    void Abandon(CancellationTokenSource work)
+    void Abandon(AbandonableWork work)
     {
-        Volatile.Write(ref _abandoned, true);
+        work.Abandoned = true;
 
         try
         {
-            _ = work.CancelAsync();
+            _ = work.Lifetime.CancelAsync();
 
             if (logger is not null)
                 LogAbandoned(logger, identity.Name, identity.Tenant?.Value, _allowance);
@@ -56,7 +55,7 @@ sealed partial class WorkloadPass(
         }
     }
 
-    void Attach(WorkerAdmission.Permit permit, CancellationTokenSource? work)
+    void Attach(WorkerAdmission.Permit permit, AbandonableWork? work)
     {
         observation?.SetPermit(true);
 
@@ -124,9 +123,8 @@ sealed partial class WorkloadPass(
 
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
         using var work = registration.Descriptor.Kind == ProcessorKinds.Projector && !flushSkipped
-            ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-        var token = work?.Token ?? ct;
-        Volatile.Write(ref _abandoned, false);
+            ? new AbandonableWork(ct) : null;
+        var token = work?.Lifetime.Token ?? ct;
         Attach(permit, work);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -149,7 +147,16 @@ sealed partial class WorkloadPass(
                     observation?.SetPermit(false);
                     permit.Dispose();
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
-                    await prepare().ConfigureAwait(false);
+
+                    try
+                    {
+                        await prepare().ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        turn?.EndPreparation();
+                    }
+
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
                     permit = await gate.EnterAsync(_dependencies, true, token).ConfigureAwait(false);
                     Attach(permit, work);
@@ -166,7 +173,7 @@ sealed partial class WorkloadPass(
         {
             result = new Result(Disposition.PreparationDeferred);
         }
-        catch (Exception exception) when (Volatile.Read(ref _abandoned) && !ct.IsCancellationRequested &&
+        catch (Exception exception) when (work is { Abandoned: true } && !ct.IsCancellationRequested &&
             !FatalFailure.Contains(exception))
         {
             _allowance = _allowance < LongestAllowance ? _allowance * 2 : _allowance;
@@ -333,6 +340,21 @@ sealed partial class WorkloadPass(
     }
 
     sealed class PreparationDeferredException : Exception;
+
+    // One pass each, so a late request to end it cannot reach the next one.
+    sealed class AbandonableWork(CancellationToken ct) : IDisposable
+    {
+        volatile bool _abandoned;
+        internal CancellationTokenSource Lifetime { get; } = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        internal bool Abandoned
+        {
+            get => _abandoned;
+            set => _abandoned = value;
+        }
+
+        public void Dispose() => Lifetime.Dispose();
+    }
 
     internal readonly record struct Result(
         Disposition Next,

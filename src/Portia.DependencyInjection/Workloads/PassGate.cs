@@ -12,7 +12,7 @@ sealed class PassGate
     readonly LinkedList<TaskCompletionSource> _polls = [];
     int _maximum;
     int _active;
-    readonly int[] _away = new int[3];
+    int _preparing;
 
     internal PassGate(int permits)
     {
@@ -61,52 +61,38 @@ sealed class PassGate
     }
 
     /// <summary>
-    ///     Gives a permit back while its holder is away, up to a limit on holders away for the same reason. The
-    ///     holder then calls <see cref="Return" /> in place of <see cref="Exit" />.
+    ///     Gives a permit back while its holder waits or works elsewhere. The holder does not call
+    ///     <see cref="Exit" /> then.
     /// </summary>
-    internal bool TryLeave(Away reason, int limit)
+    internal void Leave()
     {
         lock (_gate)
         {
-            if (_away[(int)reason] >= limit)
-                return false;
-
-            _away[(int)reason]++;
             _active--;
             Dispatch();
-            return true;
         }
-    }
-
-    /// <summary>Changes why a holder is away, up to the limit for the new reason.</summary>
-    internal bool TryMove(Away from, Away to, int limit)
-    {
-        lock (_gate)
-        {
-            if (_away[(int)to] >= limit)
-                return false;
-
-            _away[(int)from]--;
-            _away[(int)to]++;
-            return true;
-        }
-    }
-
-    internal void Return(Away reason)
-    {
-        lock (_gate)
-            _away[(int)reason]--;
     }
 
     /// <summary>
-    ///     Why a holder gave its permit back. Each reason has its own limit, because work that is away for one
-    ///     reason can depend on work that is about to be away for another.
+    ///     Counts one more schema preparation, up to a limit. Only preparations count, because other holders that
+    ///     are away can depend on the work that is prepared next.
     /// </summary>
-    internal enum Away
+    internal bool TryBeginPreparation(int limit)
     {
-        Running,
-        Waiting,
-        Preparing
+        lock (_gate)
+        {
+            if (_preparing >= limit)
+                return false;
+
+            _preparing++;
+            return true;
+        }
+    }
+
+    internal void EndPreparation()
+    {
+        lock (_gate)
+            _preparing--;
     }
 
     internal void SetMaximum(int maximum)

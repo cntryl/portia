@@ -67,6 +67,153 @@ public sealed class WorkerIsolationTests
         Assert.Null(continued);
     }
 
+    /// <summary>
+    ///     A workload assigned back waits for its own cleanup only. The cleanup of another one before it can hang,
+    ///     and it must not keep this one from ending or from running again.
+    /// </summary>
+    [Fact]
+    public async Task ShouldRestartWorkloadGivenAnotherCleanupHangs()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var stuck = new WorkloadIdentity("stuck");
+        var returns = new WorkloadIdentity("returns");
+        var membership = new WorkloadPartition([stuck, returns], _ => true);
+        var release = Signal();
+        var cleaning = 0;
+        var ended = 0;
+        var created = 0;
+        var run = new ShardDispatch(new PassGate(2), clock, TimeSpan.FromSeconds(1)).RunAsync(
+            () => Volatile.Read(ref membership), (key, wake, ownership) =>
+            {
+                if (key == returns)
+                    _ = Interlocked.Increment(ref created);
+
+                return new((woken, token) => ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan)),
+                    async saveTime =>
+                    {
+                        if (key == returns)
+                        {
+                            _ = Interlocked.Increment(ref ended);
+                            return;
+                        }
+
+                        _ = Interlocked.Increment(ref cleaning);
+                        await release.Task;
+                    });
+            }, owner.Token);
+        await WaitUntilAsync(() => Volatile.Read(ref created) == 1, ct);
+        Volatile.Write(ref membership, new WorkloadPartition([returns], returns.Equals));
+        await AdvanceUntilAsync(clock, () => Volatile.Read(ref cleaning) == 1, ct);
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+        var ends = await Record.ExceptionAsync(() => AdvanceUntilAsync(clock, () => Volatile.Read(ref ended) == 1, ct));
+        Volatile.Write(ref membership, new WorkloadPartition([returns], returns.Equals));
+        var restarts = await Record.ExceptionAsync(() => AdvanceUntilAsync(clock, () => Volatile.Read(ref created) == 2, ct));
+        release.SetResult();
+        await owner.CancelAsync();
+        await run.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.Null(ends);
+        Assert.Null(restarts);
+    }
+
+    /// <summary>
+    ///     A cleanup that is cancelled for its own reasons failed. The shard reports it and starts over, instead of
+    ///     going on without ever ending another workload.
+    /// </summary>
+    [Fact]
+    public async Task ShouldFailShardGivenCleanupIsCancelledByItself()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var removed = new WorkloadIdentity("removed");
+        var membership = new WorkloadPartition([removed], removed.Equals);
+        var started = Signal();
+        var timeout = new TaskCanceledException("The store timed out.");
+        var run = new ShardDispatch(new PassGate(2), clock, TimeSpan.FromSeconds(1)).RunAsync(
+            () => Volatile.Read(ref membership), (key, wake, ownership) => new((woken, token) =>
+            {
+                _ = started.TrySetResult();
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, saveTime => ValueTask.FromException(timeout)), owner.Token);
+        await started.Task.WaitAsync(Bound, ct);
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+        var ends = await Record.ExceptionAsync(() => AdvanceUntilAsync(clock, () => run.IsCompleted, ct));
+        await owner.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => run.WaitAsync(Bound, ct));
+
+        // Assert
+        Assert.Null(ends);
+        Assert.Same(timeout, failure);
+    }
+
+    /// <summary>
+    ///     A bootstrap assigned back is outstanding as soon as its earlier assignment has ended, even if the worker
+    ///     is too busy to start it. Otherwise the worker reports ready without it.
+    /// </summary>
+    [Fact]
+    public async Task ShouldAnnounceBootstrapGivenItReturnsWhileWorkerIsFull()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var owner = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var busy = new WorkloadIdentity("busy");
+        var other = new WorkloadIdentity("other");
+        var bootstrap = new WorkloadIdentity("bootstrap");
+        var membership = new WorkloadPartition([busy, bootstrap], _ => true);
+        var release = Signal();
+        var started = Signal();
+        var cleaning = Signal();
+        var created = 0;
+        var others = 0;
+        var run = new ShardDispatch(new PassGate(1), clock, TimeSpan.FromSeconds(1)).RunAsync(
+            () => Volatile.Read(ref membership), (key, wake, ownership) =>
+            {
+                if (key == bootstrap)
+                    _ = Interlocked.Increment(ref created);
+                else if (key == other)
+                    _ = Interlocked.Increment(ref others);
+
+                return new(async (woken, token) =>
+                {
+                    _ = started.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    return default;
+                }, async saveTime =>
+                {
+                    if (key != bootstrap)
+                        return;
+
+                    _ = cleaning.TrySetResult();
+                    await release.Task;
+                });
+            }, owner.Token, bootstrap.Equals);
+        await started.Task.WaitAsync(Bound, ct);
+        Volatile.Write(ref membership, new WorkloadPartition([busy, other], key => key != bootstrap));
+        await AdvanceUntilAsync(clock, () => cleaning.Task.IsCompleted && Volatile.Read(ref others) == 1, ct);
+
+        // Act
+        Volatile.Write(ref membership, new WorkloadPartition([busy, other, bootstrap], _ => true));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        release.SetResult();
+        var announced = await Record.ExceptionAsync(() => AdvanceUntilAsync(clock, () => Volatile.Read(ref created) == 2, ct));
+        await owner.CancelAsync();
+        await run.WaitAsync(Bound, ct);
+
+        // Assert
+        Assert.Null(announced);
+    }
+
     /// <summary>A pause needs current evidence. Without any, the worker resumes slowly instead of staying silent.</summary>
     [Fact]
     public async Task ShouldResumeGivenSamplerFailsDuringMemoryPause()
@@ -296,7 +443,8 @@ public sealed class WorkerIsolationTests
         for (var index = 0; index < preparing; index++)
         {
             await admission.Turns.EnterAsync(false, ct);
-            _ = admission.Turns.TryLeave(PassGate.Away.Preparing, preparing);
+            admission.Turns.Leave();
+            _ = admission.Turns.TryBeginPreparation(preparing);
         }
 
         var prepared = 0;
@@ -326,7 +474,7 @@ public sealed class WorkerIsolationTests
         var deferred = await assignment.Step(false, ct);
         assignment.Turn.End();
         var whileFull = prepared;
-        admission.Turns.Return(PassGate.Away.Preparing);
+        admission.Turns.EndPreparation();
         await admission.Turns.EnterAsync(false, ct);
         assignment.Turn.Begin(admission.Turns, static () => { });
         _ = await assignment.Step(false, ct);

@@ -101,54 +101,61 @@ sealed class WorkerAdmission(
         TakeAbandoned()?.Abandon!();
     }
 
-    // Work that runs without its permit, oldest first. It can still hold a connection from a limited pool.
-    readonly List<Permit> _detached = [];
+    // Projector passes that run without their permit. Each can still hold a connection from a limited pool.
+    readonly HashSet<Permit> _detached = [];
 
     // One at a time, because the first to end can be enough for the work that waits.
     Permit? TakeAbandoned()
     {
         lock (_sync)
         {
+            Permit? oldest = null;
+
             foreach (var permit in _detached)
             {
-                if (permit is not { Abandon: not null, Abandoned: false } ||
-                    clock.GetElapsedTime(permit.Started) < permit.Allowance ||
-                    !Array.Exists(permit.Budgets, budget => budget.Waiting > 0 && Holders(budget) >= budget.Ceiling))
+                if (!permit.Abandoned && clock.GetElapsedTime(permit.Started) >= permit.Allowance &&
+                    (oldest is null || permit.Started < oldest.Started) && Array.Exists(permit.Budgets, IsStarved))
                 {
-                    continue;
+                    oldest = permit;
                 }
-
-                permit.Abandoned = true;
-                return permit;
             }
 
-            return null;
+            oldest?.Abandoned = true;
+
+            return oldest;
         }
     }
 
-    // Work that cannot be abandoned does not count. Waiting for it could last forever.
-    int Holders(Budget budget)
+    // Others wait, nothing is left, and nobody has got any of it for a whole threshold. While it still changes
+    // hands, ending slow work would only throw its progress away.
+    bool IsStarved(Budget budget) => budget.Waiting > 0 && budget.Active + budget.Detached >= budget.Ceiling &&
+                                     Elapsed - budget.Granted >= StallThreshold;
+
+    // Only work that can be abandoned counts while detached. Waiting for other work could last forever.
+    static bool Fits(Budget budget) => budget.Active < budget.Target && budget.Active + budget.Detached < budget.Ceiling;
+
+    void Detach(Permit permit)
     {
-        var holders = budget.Active;
+        if (!_detached.Add(permit))
+            return;
 
-        foreach (var permit in _detached)
-        {
-            if (permit.Abandon is not null && Array.IndexOf(permit.Budgets, budget) >= 0)
-                holders++;
-        }
-
-        return holders;
+        foreach (var budget in permit.Budgets)
+            budget.Detached++;
     }
-
-    bool Fits(Budget budget) => budget.Active < budget.Target &&
-                                (_detached.Count == 0 || Holders(budget) < budget.Ceiling);
 
     void Finish(Permit permit)
     {
         lock (_sync)
         {
-            if (_detached.Remove(permit))
-                Dispatch();
+            permit.Stalled = false;
+
+            if (!_detached.Remove(permit))
+                return;
+
+            foreach (var budget in permit.Budgets)
+                budget.Detached--;
+
+            Dispatch();
         }
     }
 
@@ -421,10 +428,15 @@ sealed class WorkerAdmission(
 
         lock (_sync)
         {
-            if (_priority.Count + _ordinary.Count >= MaximumQueuedWaiters)
-                return null;
-
             var budgets = Array.ConvertAll(dependencies, GetBudget);
+
+            // A queue full of work for one dependency does not refuse work that can start at once.
+            if (_priority.Count + _ordinary.Count >= MaximumQueuedWaiters &&
+                (_active >= _target || !Array.TrueForAll(budgets, Fits)))
+            {
+                return null;
+            }
+
             node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
 
             foreach (var budget in budgets)
@@ -438,7 +450,7 @@ sealed class WorkerAdmission(
             Dispatch();
             waitingFor = _active >= _target
                 ? WorkerLimit
-                : Array.Find(budgets, budget => !Fits(budget))?.Name ?? WorkerLimit;
+                : Array.Find(budgets, static budget => !Fits(budget))?.Name ?? WorkerLimit;
         }
 
         if (node.Value.Ready.Task.IsCompleted)
@@ -458,8 +470,10 @@ sealed class WorkerAdmission(
                 return null;
         }
 
+        // Stalled work gives its capacity back within a second of the threshold. The firing outlasts that.
         var limit = TimeSpan.FromDays(1);
-        using var timeout = new CancellationTokenSource(StallThreshold < limit ? StallThreshold : limit, clock);
+        using var timeout = new CancellationTokenSource(
+            StallThreshold < limit ? StallThreshold + TimeSpan.FromSeconds(2) : limit, clock);
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
         try
@@ -532,7 +546,7 @@ sealed class WorkerAdmission(
         }
     }
 
-    LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
+    static LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
     {
         for (var node = queue.First; node is not null; node = node.Next)
         {
@@ -573,7 +587,10 @@ sealed class WorkerAdmission(
             _active++;
 
             foreach (var budget in node.Value.Budgets)
+            {
                 budget.Active++;
+                budget.Granted = Elapsed;
+            }
 
             node.Value.Ready.SetResult(Grant(node.Value.Budgets));
         }
@@ -588,7 +605,12 @@ sealed class WorkerAdmission(
             _ = _held.Remove(permit);
 
             if (stalled)
-                _detached.Add(permit);
+            {
+                permit.Stalled = true;
+
+                if (permit.Abandon is not null)
+                    Detach(permit);
+            }
 
             _idleSince = Elapsed;
 
@@ -658,6 +680,8 @@ sealed class WorkerAdmission(
         internal int Ceiling { get; init; }
         internal int Active;
         internal int Waiting;
+        internal int Detached;
+        internal TimeSpan Granted;
         internal long Generation;
         internal string Reason = reason;
         internal TimeSpan? Saturated;
@@ -674,6 +698,7 @@ sealed class WorkerAdmission(
         internal Action? Abandon { get; private set; }
         internal TimeSpan Allowance { get; private set; }
         internal bool Abandoned { get; set; }
+        internal bool Stalled { get; set; }
 
         /// <summary>
         ///     Lets the worker end the work when it has run for longer than its allowance and holds the last of a
@@ -682,7 +707,12 @@ sealed class WorkerAdmission(
         internal void OnAbandoned(Action abandon, TimeSpan allowance)
         {
             lock (owner._sync)
+            {
                 (Abandon, Allowance) = (abandon, allowance);
+
+                if (Stalled)
+                    owner.Detach(this);
+            }
         }
 
         readonly Lock _callback = new();

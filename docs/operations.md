@@ -119,13 +119,15 @@ projectors, reactors, bootstraps, and scheduled requests. The worker logs event 
 2008 for a processor.
 
 A projector keeps its database connection until its batch ends, so it still counts against the declared
-pool size. If other projectors wait and the pool has no connection left, the worker rolls back the oldest
-batch that is past the threshold and logs event 2009. It runs again with twice the time, and this does not
+pool size. If other projectors wait and none has got a connection for a whole threshold, the worker rolls
+back the oldest batch that is past the threshold and logs event 2009. It runs again with twice the time, and this does not
 count as a failed attempt. Reactors, bootstraps, and scheduled requests are never cancelled for this,
 because they can already have had effects.
 
-- **More can run at once than `MaxConcurrentPasses`.** Work past the threshold no longer counts. If many
-  handlers can be slow together, limit the work inside the handler.
+- **More can run at once than `MaxConcurrentPasses`.** Work past the threshold no longer counts. For
+  reactors, bootstraps, and scheduled requests it does not count toward a declared
+  `WorkerDependencyCapacity` either. If many handlers can be slow together, limit the work inside the
+  handler and give its calls a timeout.
 - **Do not wait inside a handler.** Return `Pending` from a bootstrap prerequisite, or react to the event
   you need. Waiting work then holds nothing, and nothing has to wait for the threshold.
 - **Two handlers that wait for each other never finish.** They stop blocking other work and report
