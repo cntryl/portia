@@ -93,6 +93,31 @@ public sealed class HttpDependencyFaultTests
         Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
     }
 
+    /// <summary>A body-selected endpoint reports a rejected append as a transient concurrency conflict.</summary>
+    [Fact]
+    public async Task ShouldPreserveConflictResponseGivenBodySelectedCommitConcurrency()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var fault = new InjectedHttpDependencyFault(new EventStreamConcurrencyException("Private append failure"));
+        await using var app = CreateHost(fault, selectByBody: true);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var response = await client.PutAsJsonAsync("/dependency", new { mode = "update" }, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("true", response.Headers.GetValues(ResultHttpExtensions.TransientHeaderName).Single());
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("urn:portia:problem:concurrent-change", problem.RootElement.GetProperty("type").GetString());
+        Assert.True(problem.RootElement.GetProperty("transient").GetBoolean());
+        Assert.DoesNotContain(fault.Exception.Message, problem.RootElement.GetProperty("detail").GetString()!,
+            StringComparison.Ordinal);
+        Assert.Equal(1, fault.Calls);
+    }
+
     static WebApplication CreateHost(InjectedHttpDependencyFault fault, bool selectByBody)
     {
         var builder = WebApplication.CreateBuilder();

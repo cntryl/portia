@@ -1034,6 +1034,46 @@ public sealed class McpRegistrationTests
     }
 
     [Fact]
+    public async Task ShouldExposeUnknownCommitGivenDeadlineCancelsCommitReply()
+    {
+        // Arrange
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = budget.Token;
+        var clock = new ManualTestClock();
+        var deadline = TimeSpan.FromHours(1);
+        var probe = new CommitReplyProbe();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        _ = builder.Services.AddSingleton<TimeProvider>(clock);
+        _ = builder.Services.AddSingleton(probe);
+        _ = builder.Services.AddPortia()
+            .AddRequestHandler<InterruptedCommitHandler>()
+            .AddMcpTool<InterruptedCommit>()
+            .ConfigureMcpLimits(limits => limits.OperationDeadline = deadline)
+            .AddMcpHttp();
+        await using var app = builder.Build();
+        UseTestActor(app);
+        _ = app.MapPortiaMcp().AllowAnonymous();
+        await app.StartAsync(ct);
+        await using var client = await HttpClientAsync(app);
+
+        // Act
+        var call = client.CallToolAsync("greetings.interrupted-commit", cancellationToken: ct);
+        await probe.CommitRequested.Task.WaitAsync(ct);
+        clock.Advance(deadline);
+        var result = await call;
+
+        // Assert
+        Assert.True(result.IsError);
+        var failure = PortiaFailure(result);
+        Assert.Equal("CommitOutcomeUnknown", failure.GetProperty("kind").GetString());
+        Assert.False(failure.GetProperty("isTransient").GetBoolean());
+        Assert.DoesNotContain("Private commit failure", failure.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(1, probe.Invocations);
+    }
+
+    [Fact]
     public async Task ShouldUsePortiaActorGivenHttpPrincipal()
     {
         // Arrange
@@ -1575,6 +1615,35 @@ public sealed class McpRegistrationTests
         {
             probe.Invoked();
             throw fault;
+        }
+    }
+
+    [Discriminator("greetings.interrupted-commit")]
+    public sealed record InterruptedCommit : IRequest, ICallable;
+
+    public sealed class CommitReplyProbe
+    {
+        public TaskCompletionSource CommitRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Invocations { get; set; }
+    }
+
+    public sealed class InterruptedCommitHandler(CommitReplyProbe probe) : IRequestHandler<InterruptedCommit>
+    {
+        public async ValueTask<Result> HandleAsync(IRequestContext<InterruptedCommit> context, CancellationToken ct)
+        {
+            probe.Invocations++;
+            _ = probe.CommitRequested.TrySetResult();
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return Result.Success;
+            }
+            catch (OperationCanceledException cancellation) when (ct.IsCancellationRequested)
+            {
+                var unknown = new EventStreamCommitUnknownException("Private commit failure", cancellation);
+                throw new OperationCanceledException(unknown.Message, unknown, ct);
+            }
         }
     }
 

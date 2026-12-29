@@ -148,6 +148,72 @@ public sealed class FitzPersistenceFailureTests
         _ = Assert.Single(new AggregateScenario<Account>(account).PendingEvents);
     }
 
+    [Theory]
+    [InlineData("append")]
+    [InlineData("before-commit")]
+    [InlineData("lost-reply")]
+    public async Task ShouldPreserveCommitUncertaintyOnlyGivenCancellationAfterCommitRequest(string stage)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var canceled = new OperationCanceledException(request.Token);
+        var session = new Session(stage, false)
+        {
+            Failure = canceled,
+            BeforeFailure = request.Cancel,
+            AfterAppend = count =>
+            {
+                if (stage == "before-commit" && count == 2)
+                    request.Cancel();
+            }
+        };
+        var streams = new Streams(session);
+        var store = new FitzEventStore(streams,
+            ConsumerJson.DomainSerializer(new DomainEventTypeCatalog().Register<Deposited>(1, "Deposited")));
+        var repository = new AggregateRepository(store);
+        var account = new Account(Uuid.CreateVersion4());
+        account.Deposit(10);
+        account.Deposit(5);
+        var committed = stage == "lost-reply";
+
+        // Act
+        var error = await Record.ExceptionAsync(() => repository.SaveAsync(account, _saveContext, request.Token).AsTask());
+        var positionAfterCancellation = account.CommittedStreamPosition;
+        var pendingAfterCancellation = new AggregateScenario<Account>(account).PendingEvents.Count;
+        var readsAfterCancellation = streams.SuccessfulReads.Count;
+
+        if (committed)
+            await repository.SaveAsync(account, _saveContext, ct);
+
+        // Assert
+        var cancellation = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(request.Token, cancellation.CancellationToken);
+        Assert.Equal(0UL, positionAfterCancellation);
+        Assert.Equal(2, pendingAfterCancellation);
+        Assert.Equal(0, readsAfterCancellation);
+        Assert.Equal(committed, session.Committed);
+        Assert.True(session.Disposed);
+
+        if (committed)
+        {
+            var unknown = Assert.IsType<EventStreamCommitUnknownException>(cancellation.InnerException);
+            Assert.Same(canceled, unknown.InnerException);
+            Assert.Equal(2UL, account.CommittedStreamPosition);
+            Assert.Single(streams.SuccessfulReads);
+            Assert.Equal(2, session.Appended.Count);
+        }
+        else if (stage == "append")
+        {
+            Assert.Same(canceled, cancellation);
+            Assert.Empty(session.Appended);
+        }
+        else
+        {
+            Assert.Null(cancellation.InnerException);
+        }
+    }
+
     [Fact]
     public async Task ShouldPreserveConflictGivenOnlyAPrefixOfTheBatchMatches()
     {
@@ -309,6 +375,8 @@ public sealed class FitzPersistenceFailureTests
     sealed class Session(string failureAt, bool cleanupFails) : IStreamSession
     {
         public Exception Failure { get; init; } = new IOException("Injected session failure");
+        public Action? BeforeFailure { get; init; }
+        public Action<int>? AfterAppend { get; init; }
 
         public int Rollbacks { get; private set; }
 
@@ -327,13 +395,17 @@ public sealed class FitzPersistenceFailureTests
         )
         {
             if (failureAt == "append")
+            {
+                BeforeFailure?.Invoke();
                 throw Failure;
+            }
 
 
             if (Committed)
                 throw new StreamException("offset occupied", "APPEND_FAILED", domainCode: FitzErrorCodes.StreamConcurrencyConflict);
 
             Appended.Add((expectedOffset, body, metadata));
+            AfterAppend?.Invoke(Appended.Count);
             return Task.FromResult<ulong?>(expectedOffset);
         }
 
@@ -348,7 +420,10 @@ public sealed class FitzPersistenceFailureTests
             Committed = true;
 
             if (failureAt == "lost-reply")
+            {
+                BeforeFailure?.Invoke();
                 throw Failure;
+            }
 
             return Task.CompletedTask;
         }

@@ -457,7 +457,12 @@ See [queue publication options](fitz.md#queue-publication-options) for identity 
 and provider support.
 
 Generated endpoints return the advertised RFC 9457 problem body for binding and execution
-failures before a response starts. A database exception classified as transient by its provider
+failures before a response starts. A rejected concurrent append returns `409` with
+`type: urn:portia:problem:concurrent-change`, `transient: true`, and `Portia-Transient: true`.
+Reload the aggregate before deciding whether to retry. A conflict returned by a handler
+uses `type: about:blank` and keeps the handler's transient flag.
+
+A database exception classified as transient by its provider
 returns `503` with `transient: true` and `Portia-Transient: true`. Portia reports dependency
 availability without resubmitting the operation. An unconfirmed event-stream commit returns
 `500` with `type` set to `urn:portia:problem:commit-outcome-unknown`. Use the original business
