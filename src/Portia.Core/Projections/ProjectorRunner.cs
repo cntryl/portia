@@ -53,8 +53,17 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         {
             options.ObserveStage?.Invoke("prepare_version");
             versioned = (IVersionedProjectionStore)projector.Store;
-            await versioned.PrepareVersionAsync(identity, version, options.VersionOwner ?? new ProjectionVersionOwner(), _reader, ct)
-                .ConfigureAwait(false);
+
+            try
+            {
+                await versioned.PrepareVersionAsync(identity, version, options.VersionOwner ?? new ProjectionVersionOwner(), _reader, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (NewerEventSchemaVersionException newer)
+            {
+                // Preparation reads retained events too. An unsupported one pauses the projector like any other read.
+                throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: newer);
+            }
         }
 
         options.ObserveStage?.Invoke("verify_resume");

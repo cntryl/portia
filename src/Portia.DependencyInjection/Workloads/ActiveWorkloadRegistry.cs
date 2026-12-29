@@ -8,7 +8,8 @@ sealed record CoordinatedWorkload(
     WorkloadScope Scope,
     Func<WorkloadIdentity, CancellationToken, Task> Run,
     Func<WorkloadIdentity, Action, WorkloadOwnership, ShardDispatch.Assignment>? Assign = null,
-    EventStreamPattern? Source = null);
+    EventStreamPattern? Source = null,
+    bool Announced = false);
 
 /// <summary>Resolves active workload identities without storing a dispatch entry for each tenant workload.</summary>
 sealed class ActiveWorkloadRegistry
@@ -66,6 +67,12 @@ sealed class ActiveWorkloadRegistry
                 _version++;
         }
     }
+
+    /// <summary>Whether a worker reports the workload as outstanding from the moment it owns it.</summary>
+    internal bool IsAnnounced(WorkloadIdentity identity) =>
+        _registrations.TryGetValue(identity.Name, out var registration) && registration.Announced;
+
+    internal bool HasAnnounced => _registrations.Values.Any(static item => item.Announced);
 
     public bool TryResolve(
         WorkloadIdentity identity,

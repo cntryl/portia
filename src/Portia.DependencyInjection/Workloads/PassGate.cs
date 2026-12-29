@@ -12,6 +12,7 @@ sealed class PassGate
     readonly LinkedList<TaskCompletionSource> _polls = [];
     int _maximum;
     int _active;
+    int _away;
 
     internal PassGate(int permits)
     {
@@ -47,6 +48,40 @@ sealed class PassGate
             _active--;
             Dispatch();
         }
+    }
+
+    /// <summary>The number of entries still waiting for a permit.</summary>
+    internal int Waiting
+    {
+        get
+        {
+            lock (_gate)
+                return _woken.Count + _polls.Count;
+        }
+    }
+
+    /// <summary>
+    ///     Gives a permit back while its holder waits elsewhere, up to a limit on such holders. The holder
+    ///     then calls <see cref="Return" /> in place of <see cref="Exit" />.
+    /// </summary>
+    internal bool TryLeave(int limit)
+    {
+        lock (_gate)
+        {
+            if (_away >= limit)
+                return false;
+
+            _away++;
+            _active--;
+            Dispatch();
+            return true;
+        }
+    }
+
+    internal void Return()
+    {
+        lock (_gate)
+            _away--;
     }
 
     internal void SetMaximum(int maximum)

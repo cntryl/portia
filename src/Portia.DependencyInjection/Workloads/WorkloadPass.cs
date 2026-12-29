@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Cntryl.Portia;
 
 // One executor per ownership callback, with a fresh scope for each admitted pass.
-sealed class WorkloadPass(
+sealed partial class WorkloadPass(
     IServiceScopeFactory scopes,
     WorkerAdmission gate,
     WorkloadRegistration registration,
@@ -13,6 +13,7 @@ sealed class WorkloadPass(
     WorkloadNotifications? notifications,
     ProcessorRuntimeStatus? observation,
     ILogger? logger,
+    DispatchTurn? turn = null,
     CancellationToken ownershipLost = default)
 {
     static readonly TimeSpan SaveLimit = TimeSpan.FromSeconds(2);
@@ -23,6 +24,27 @@ sealed class WorkloadPass(
         !registration.Processing.CheckpointSkippedEvents ? new ProjectionScan() : null;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
+
+    [LoggerMessage(EventId = 2008, Level = LogLevel.Warning,
+        Message = "Workload {Component} (tenant {Tenant}) is still running after {Threshold} and gave its worker slot back")]
+    static partial void LogStalled(ILogger logger, string component, string? tenant, TimeSpan threshold);
+
+    // The pass keeps running. Later work, including work it can be waiting for, gets its slot.
+    void ReleaseSlot()
+    {
+        observation?.SetPermit(false);
+        turn?.Leave();
+
+        try
+        {
+            if (logger is not null)
+                LogStalled(logger, identity.Name, identity.Tenant?.Value, gate.StallThreshold);
+        }
+        catch (Exception exception) when (!FatalFailure.Contains(exception))
+        {
+            // A failed log write must not end the loop that takes slots back.
+        }
+    }
 
     internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
@@ -64,6 +86,7 @@ sealed class WorkloadPass(
             return new Result(Disposition.AdmissionDeferred);
 
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
+        permit.Stalled = ReleaseSlot;
         observation?.SetPermit(true);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -78,12 +101,18 @@ sealed class WorkloadPass(
                 _versionOwner.ReportSchemaConflict = () => permit.Pressure(WorkerAdmission.Projections);
                 _versionOwner.PrepareSeparately = async prepare =>
                 {
+                    // Preparations of one database run one at a time. A long queue of them comes back later
+                    // instead of keeping every dispatch slot from prepared work.
+                    if (turn?.TryPrepare() == false)
+                        throw new PreparationDeferredException();
+
                     observation?.SetPermit(false);
                     permit.Dispose();
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
                     await prepare().ConfigureAwait(false);
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
                     permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
+                    permit.Stalled = ReleaseSlot;
                     observation?.SetPermit(true);
                     ct.ThrowIfCancellationRequested();
                 };
@@ -92,6 +121,10 @@ sealed class WorkloadPass(
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
             result = await RunScopedAsync(scope.Value.ServiceProvider, admissionWait, flushSkipped, ct).ConfigureAwait(false);
+        }
+        catch (PreparationDeferredException)
+        {
+            result = new Result(Disposition.PreparationDeferred);
         }
         catch (Exception exception)
         {
@@ -161,7 +194,7 @@ sealed class WorkloadPass(
     async Task<WorkerAdmission.Permit?> AdmitAsync(bool woken, CancellationToken ct)
     {
         if (!_initial || notifications is null || registration.Descriptor.DeclaredPattern is not { } pattern)
-            return await gate.TryEnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+            return await WaitAsync(gate.TryEnterAsync(_dependencies, woken, ct)).ConfigureAwait(false);
 
         _initial = false;
         _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
@@ -181,13 +214,15 @@ sealed class WorkloadPass(
 
         try
         {
-            return await admission.ConfigureAwait(false);
+            return await WaitAsync(admission).ConfigureAwait(false);
         }
         finally
         {
             await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
         }
     }
+
+    Task<WorkerAdmission.Permit?> WaitAsync(Task<WorkerAdmission.Permit?> admission) => turn?.WaitAsync(admission) ?? admission;
 
     async ValueTask<Result> RunScopedAsync(
         IServiceProvider provider,
@@ -246,8 +281,11 @@ sealed class WorkloadPass(
         WaitForEvents,
         Continue,
         AdmissionDeferred,
+        PreparationDeferred,
         Failed
     }
+
+    sealed class PreparationDeferredException : Exception;
 
     internal readonly record struct Result(
         Disposition Next,

@@ -168,6 +168,44 @@ public sealed class RecentWorkTests
         Assert.Equal(["tenant-0", "tenant-1"], shard.Source.ReadRealms);
     }
 
+    /// <summary>
+    ///     Processors that share a scarce dependency queue up behind each other. The ones with new events go
+    ///     first, but events that keep arriving for a few of them must not keep the others waiting for good.
+    /// </summary>
+    [Fact]
+    public async Task ShouldRunIdleProcessorsGivenBusyOnesShareTheirDependency()
+    {
+        // Arrange
+        const int processors = 20;
+        const int busy = 3;
+        await using var shard = new StartingShard(processors, admission: new WorkerAdmission(2, TimeProvider.System,
+            dependencyCapacities: [new WorkerDependencyCapacity(StartingShard.Scarce, 1)]));
+        var ran = new ConcurrentDictionary<WorkloadIdentity, int>();
+        var total = 0;
+        var names = Enumerable.Range(0, processors).Select(StartingShard.Processor).ToArray();
+        shard.OnPass = async (_, identity) =>
+        {
+            _ = ran.AddOrUpdate(identity, 1, static (_, count) => count + 1);
+            _ = Interlocked.Increment(ref total);
+
+            // One busy processor runs, the next one waits, and the newest event names the one behind them.
+            var current = Array.IndexOf(names, identity);
+            await shard.Source.CommitAndWaitForReadAsync(names[(current + 2) % busy]);
+        };
+
+        // Act
+        _ = await shard.RunUntilEveryProcessorStartsAsync();
+
+        // Hundreds of passes fit in the time one thread can be delayed, so only the clock can tell it from starvation.
+        var started = TimeProvider.System.GetTimestamp();
+
+        while (ran.Count < processors && TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(ran.Count == processors, $"{processors - ran.Count} processors never ran in {total} passes.");
+    }
+
     // One shard with one pass at a time, so the order of first passes is exact.
     sealed class StartingShard : IAsyncDisposable
     {
@@ -180,13 +218,17 @@ public sealed class RecentWorkTests
         Task? _run;
         int _passes;
 
-        internal StartingShard(int processors, int tenants = 1)
+        internal const string Scarce = "scarce";
+        readonly WorkerAdmission? _admission;
+
+        internal StartingShard(int processors, int tenants = 1, WorkerAdmission? admission = null)
         {
+            _admission = admission;
             _processors = processors;
             _membership = Membership(Enumerable.Range(0, tenants).Select(index => new TenantId($"tenant-{index}")));
             var workloads = Enumerable.Range(0, processors).Select(index => new CoordinatedWorkload($"processor-{index}",
                 WorkloadScope.PerTenant, static (_, _) => Task.CompletedTask, Source: EventStreamPattern.ForTenant($"processor-{index}")));
-            _dispatch = new ShardDispatch(new PassGate(1), TimeProvider.System, TimeSpan.FromMilliseconds(5),
+            _dispatch = new ShardDispatch(admission?.Turns ?? new PassGate(1), TimeProvider.System, TimeSpan.FromMilliseconds(5),
                 RecentWork.Create(Source, workloads, null));
         }
 
@@ -228,13 +270,17 @@ public sealed class RecentWorkTests
         {
             _firstPasses.Enqueue(identity);
             Assert.True(_started.TryAdd(identity, true));
-            return new ShardDispatch.Assignment(async (_, _) =>
+            var turn = _admission is null ? null : new DispatchTurn(_admission, [Scarce]);
+            var assignment = new ShardDispatch.Assignment(async (woken, ct) =>
             {
+                using var permit = turn is null ? null : await turn.WaitAsync(_admission!.EnterAsync([Scarce], woken, ct));
+
                 if (OnPass is { } pass)
                     await pass(Interlocked.Increment(ref _passes), identity);
 
-                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan, WakeOnCommit: true);
+                return new ShardDispatch.Schedule(turn is null ? Timeout.InfiniteTimeSpan : TimeSpan.Zero, WakeOnCommit: true);
             }, static _ => ValueTask.CompletedTask);
+            return assignment with { Turn = turn };
         }
 
         public async ValueTask DisposeAsync()

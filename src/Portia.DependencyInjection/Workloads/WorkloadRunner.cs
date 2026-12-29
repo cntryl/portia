@@ -122,10 +122,11 @@ sealed class WorkloadRunner(WorkerRuntime worker, IDomainEventNotifier? notifier
         WorkloadOwnership ownership
     )
     {
-        var execution = new OwnedWorkload(worker, notifier, registration, identity, ownership);
+        var turn = new DispatchTurn(worker.Passes, registration.Dependencies);
+        var execution = new OwnedWorkload(worker, notifier, registration, identity, ownership, turn);
         var continuation = false;
         Exception? failure = null;
-        return new ShardDispatch.Assignment(StepAsync, saveTime => execution.EndAsync(failure, saveTime));
+        return new ShardDispatch.Assignment(StepAsync, saveTime => execution.EndAsync(failure, saveTime)) { Turn = turn };
 
         async ValueTask<ShardDispatch.Schedule> StepAsync(bool woken, CancellationToken ct)
         {

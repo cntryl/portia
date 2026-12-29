@@ -255,13 +255,13 @@ public sealed class BootstrapWorkloadTests
 
         // Act
         var bootstrap = run(new WorkloadIdentity("reference-data"), owned);
-        var firstDelay = await clock.WaitForDelayAsync(ct);
+        var firstDelay = await WaitForRetryAsync(clock, ct);
         var first = await probe.Disposals.Reader.ReadAsync(ct);
         var other = run(new WorkloadIdentity("other"), owned);
         var otherScope = await probe.Disposals.Reader.ReadAsync(ct);
         clock.Advance(TimeSpan.FromMilliseconds(250));
         var retryScope = await probe.Disposals.Reader.ReadAsync(ct);
-        var secondDelay = await clock.WaitForDelayAsync(ct);
+        var secondDelay = await WaitForRetryAsync(clock, ct);
         clock.Advance(TimeSpan.FromMilliseconds(500));
         var lastScope = await probe.Disposals.Reader.ReadAsync(ct);
         await host.StopAsync(ct);
@@ -308,7 +308,7 @@ public sealed class BootstrapWorkloadTests
 
             if (attempt < 3)
             {
-                var delay = await clock.WaitForDelayAsync(ct);
+                var delay = await WaitForRetryAsync(clock, ct);
                 delays.Add(delay);
                 clock.Advance(delay);
             }
@@ -354,7 +354,7 @@ public sealed class BootstrapWorkloadTests
         var pending = runtimeRegistry.Observe(identity);
         var commandStartedWhilePending = probe.Started.Reader.TryPeek(out _);
         prerequisite.IsReady = true;
-        clock.Advance(await clock.WaitForDelayAsync(ct));
+        clock.Advance(await WaitForRetryAsync(clock, ct));
         var started = await probe.Started.Reader.ReadAsync(ct);
         await probe.Disposals.Reader.ReadAsync(ct);
         await WaitUntilAsync(() => runtimeRegistry.Observe(identity)?.Phase == "completed", ct);
@@ -437,7 +437,7 @@ public sealed class BootstrapWorkloadTests
         });
         await host.StartAsync(ct);
         var run = await coordinator.OwnedRun.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-        _ = await clock.WaitForDelayAsync(ct);
+        _ = await WaitForRetryAsync(clock, ct);
 
         // Act
         await host.StopAsync(ct);
@@ -561,6 +561,18 @@ public sealed class BootstrapWorkloadTests
             _ = app.AddWorkers();
 
         return builder.Build();
+    }
+
+    // Each attempt also schedules a check for slow work, which is later than any retry.
+    static async Task<TimeSpan> WaitForRetryAsync(ManualTestClock clock, CancellationToken ct)
+    {
+        while (true)
+        {
+            var delay = await clock.WaitForDelayAsync(ct);
+
+            if (delay <= TimeSpan.FromSeconds(15))
+                return delay;
+        }
     }
 
     static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)

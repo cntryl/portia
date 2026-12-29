@@ -380,8 +380,8 @@ route upsert. Declarations removed from setup remain durable until explicitly ca
 
 Each hosted projector/reactor pass retries failures with exponential backoff beginning at its
 `PollInterval`, capped by `WorkloadOptions.MaximumFailureDelay`. Ten consecutive failures stop the
-workload by default; configure `FailureAttemptLimit` when registering it. A successful pass resets
-the count, and so does a handler failure at a later event. In a Fitz fleet the stopped workload is
+workload by default; configure `FailureAttemptLimit` when registering it. A successful pass resets the
+count, and so does any failure at a later position than the previous one. In a Fitz fleet the stopped workload is
 suspended and its peers continue. With `UseSingleProcessWorkloads()` the worker faults with
 `WorkloadFailureException`. Portia does not skip the failing event or advance its checkpoint past it,
 because doing so would make a projection incomplete.
@@ -556,7 +556,8 @@ unkeyed scoped binding exists and that the adapter satisfies the store contract 
 The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
 for reactors it is also the stable effect identity, so changing a registration name is
 a persistence migration. Projector options also accept `Processing`
-(`ProjectionRunOptions`, including a rebuild ID) and a positive `PollInterval`.
+(`ProjectionRunOptions`, including a rebuild ID) and a positive `PollInterval`. Intervals longer than a
+timer supports, about 49 days, are rejected.
 
 ### Workload coordination
 
@@ -622,7 +623,8 @@ retain their original diagnostic when notification cleanup also fails.
 assigned by name. Per-tenant handlers are assigned with their tenant's projectors and reactors and
 can inject `WorkloadContext` to get the tenant. Each attempt uses a fresh scope and shares
 `PortiaWorkerOptions.MaxConcurrentPasses` with the worker's processor passes. Portia releases the
-scope and its permit before retrying or waiting for reassignment.
+scope and its permit before retrying or waiting for reassignment, and releases the permit early for an
+attempt that runs past `StallThreshold`. [Slow bootstraps](operations.md#slow-and-waiting-processors)
 
 Use `options.AddPrerequisite<TPrerequisite>()` at registration to declare a scoped readiness check.
 The assigned worker checks prerequisites before each attempt. It retries pending prerequisites,
@@ -632,7 +634,10 @@ exceptions while it holds the assignment. The jittered retry delay starts at 250
 when applicable, attempt count, and failure kind. The assignment stays idle and other work
 continues. Ownership loss cancels pending or active work. On reassignment, reuse the same business
 identities and reconcile any uncertain commits through the authoritative command or store.
-Worker readiness stays unhealthy while any locally assigned bootstrap is incomplete.
+Worker readiness stays unhealthy while any locally assigned bootstrap is incomplete, including one that has
+not had its first turn. The readiness data names up to five of them with their phase, stage, attempt, and
+reason. Repeated attempts log event 2006 at attempts 1, 2, 4, 8, and so on. An exception that a process
+cannot recover from, such as running out of memory, stops the worker.
 `GetProcessorStatus` reports the owning worker's phase and next retry.
 
 The default worker admission target uses available processors and memory headroom. An explicit

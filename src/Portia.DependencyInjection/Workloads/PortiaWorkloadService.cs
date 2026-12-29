@@ -62,7 +62,7 @@ sealed class PortiaWorkloadService(
             return;
 
         var check = new WorkerStartupCheck(scopes, available, _registrations, _bootstraps, _passes, _logger);
-        _coordination = await check.RunAsync(workloadCoordinators, partitionCoordinators ?? []).ConfigureAwait(false);
+        _coordination = await check.RunAsync(workloadCoordinators, partitionCoordinators ?? [], cancellationToken).ConfigureAwait(false);
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -109,7 +109,8 @@ sealed class PortiaWorkloadService(
         if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
             return;
 
-        var hostPressure = new HostPressureMonitor(_passes, _hostPressureSampler, _logger);
+        // The host is sampled in real time, whatever clock the application schedules its work with.
+        var hostPressure = new HostPressureMonitor(_passes, _hostPressureSampler, TimeProvider.System, _logger);
 
         if (!HasWorkloads)
         {
@@ -128,7 +129,7 @@ sealed class PortiaWorkloadService(
             declared.Any(static item => item.Scope == WorkloadScope.PerTenant)
                 ? ct => RunTenantsAsync(workloads, ct)
                 : static ct => Task.Delay(Timeout.InfiniteTimeSpan, ct),
-            ct => _coordination!.RunAsync(workloads, _passes.Maximum, recent, _clock, ct),
+            ct => _coordination!.RunAsync(workloads, _passes.Turns, recent, _clock, ct),
             hostPressure.RunAsync).ConfigureAwait(false);
     }
 

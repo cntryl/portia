@@ -19,7 +19,8 @@ sealed class OwnedWorkload
         IDomainEventNotifier? notifier,
         WorkloadRegistration registration,
         WorkloadIdentity identity,
-        WorkloadOwnership ownership
+        WorkloadOwnership ownership,
+        DispatchTurn? turn = null
     )
     {
         var ct = ownership.Stopping;
@@ -33,7 +34,7 @@ sealed class OwnedWorkload
         Notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, worker.Clock, worker.Logger, ct);
         _statusLifetime = worker.StatusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pass = new WorkloadPass(worker.Scopes, worker.Passes, registration, identity, Notifications, _observation,
-            worker.Logger, ownership.Lost);
+            worker.Logger, turn, ownership.Lost);
         _transition = new WorkloadPassTransition(_pass, registration, identity, worker.Clock, _observation, worker.Logger);
         _pass.ConfigureObservation();
 
@@ -62,6 +63,9 @@ sealed class OwnedWorkload
 
             _observation?.Set("idle", next: "wait_for_source");
         }
+
+        if (decision.Next == WorkloadPassTransition.Action.Continue)
+            _observation?.Set("waiting_for_dispatch", next: "continue_processing");
 
         return decision;
     }

@@ -7,6 +7,9 @@ sealed class WorkerRuntimeReadinessCheck(
     ScheduleRuntimeStatusRegistry? schedules = null,
     WorkerAdmission? admission = null) : IHealthCheck
 {
+    // Enough to find the blocker without letting a large tenant fleet grow every probe response.
+    const int NamedBootstraps = 5;
+
     public Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default
@@ -34,6 +37,30 @@ sealed class WorkerRuntimeReadinessCheck(
             ["schedule_skipped"] = scheduleStates.Sum(state => state.SkippedFirings),
             ["schedule_lost"] = scheduleStates.Sum(state => state.LostFirings)
         };
+
+        // Tenant identifiers stay out of probe responses. The worker log names the tenant.
+        var blockers = bootstraps.Where(pair => pair.Value.Phase != "completed")
+            .OrderBy(pair => pair.Value.Phase != "failed").ThenBy(pair => pair.Value.Since)
+            .ThenBy(pair => pair.Key.Name, StringComparer.Ordinal).Take(NamedBootstraps);
+        var number = 0;
+
+        foreach (var (identity, status) in blockers)
+        {
+            var prefix = $"bootstrap_{++number}_";
+            var waiting = status.Phase is "retry_wait" or "pending" or "failed";
+            data[prefix + "name"] = identity.Name;
+            data[prefix + "phase"] = status.Phase;
+            data[prefix + "attempt"] = (status.Failures ?? 0) + (waiting ? 0 : 1);
+
+            if (status.Since is { } since)
+                data[prefix + "since"] = since;
+
+            if (status.Stage is not null)
+                data[prefix + "stage"] = status.Stage;
+
+            if (status.Reason is not null)
+                data[prefix + "reason"] = status.Reason;
+        }
 
         if (admission is not null)
         {

@@ -36,9 +36,13 @@ public sealed class WorkloadPassTransitionTests
             CreateTransition(provider, admission, clock, name, run);
     }
 
-    /// <summary>A handler that fails further along has made progress, so its attempts start again.</summary>
-    [Fact]
-    public async Task ShouldRestartAttemptBudgetGivenFailureAtLaterEvent()
+    /// <summary>A processor that fails further along has made progress, so its attempts start again.</summary>
+    /// <param name="stage">The stage that fails after each advance.</param>
+    [Theory]
+    [InlineData(ProcessorFailureStage.Handling)]
+    [InlineData(ProcessorFailureStage.Reading)]
+    [InlineData(ProcessorFailureStage.Committing)]
+    public async Task ShouldRestartAttemptBudgetGivenFailureAtLaterEvent(ProcessorFailureStage stage)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -49,7 +53,7 @@ public sealed class WorkloadPassTransitionTests
             new(new EventCursor("later"))]);
         var moving = CreateTransition(provider, new WorkerAdmission(1, clock), clock, "moving",
             _ => ValueTask.FromException<ProjectionPassResult>(new ProcessorFailureException(identity, reached.Dequeue(),
-                ProcessorFailureStage.Handling, error: RequestError.Unavailable("offline"))));
+                stage, error: RequestError.Unavailable("offline"))));
 
         // Act
         var first = await moving.StepAsync(false, ct);

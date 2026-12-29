@@ -11,6 +11,7 @@ sealed class WorkloadLifecycleDescriptor(
     public Type ComponentType => typeof(WorkloadLifecycleDescriptor);
     public string Kind => kind;
     internal ProjectionRunOptions? LastPassOptions { get; private set; }
+    public CheckpointIdentity? ProjectionIdentity { get; init; }
 
     public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
     {

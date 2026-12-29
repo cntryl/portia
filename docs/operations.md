@@ -111,7 +111,19 @@ transaction limit below `PartitionStopTimeout`. [Fitz setup](fitz.md)
 Processor status separates waiting from working. The stage names the current operation, `HoldsPermit`
 shows whether it holds a worker slot, and `LastProgressAt` is the last batch confirmed since this
 worker took ownership. Work with no recent progress reports `long_running` after 30 seconds. Change
-that with `PortiaWorkerOptions.StallThreshold`. It changes reporting only and cancels nothing.
+that with `PortiaWorkerOptions.StallThreshold`.
+
+Work that runs past the threshold gives its worker slot and dependency capacity back and keeps running.
+It can be waiting for other work on the same worker, which could otherwise never start. This applies to
+projectors, reactors, bootstraps, and scheduled requests. The worker logs event 2007 for a bootstrap and
+2008 for a processor. Nothing is cancelled or repeated.
+
+- **More can run at once than `MaxConcurrentPasses`.** Work past the threshold no longer counts. If many
+  handlers can be slow together, limit the work inside the handler.
+- **Do not wait inside a handler.** Return `Pending` from a bootstrap prerequisite, or react to the event
+  you need. Waiting work then holds nothing, and nothing has to wait for the threshold.
+- **Two handlers that wait for each other never finish.** They stop blocking other work and report
+  `long_running`, but only a change to the handlers resolves the cycle.
 
 ## Operator access
 
