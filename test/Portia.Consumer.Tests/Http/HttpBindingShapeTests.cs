@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -153,6 +154,10 @@ public sealed class HttpBindingShapeTests
                                                     {
                                                         public async ValueTask<Result> HandleAsync(IRequestContext<ConcurrentWrite> context, CancellationToken ct)
                                                         {
+                                                            if (context.Request.ExpectedVersion == -1)
+                                                                return Result.Failure(RequestError.Conflict(
+                                                                    "The request conflicted with a concurrent update.", true));
+
                                                             if (!await probe.TryCommitAsync(
                                                                     context.Request.ExpectedVersion, ct))
                                                             {
@@ -165,7 +170,7 @@ public sealed class HttpBindingShapeTests
                                                     }
                                                     public static class Scenario
                                                     {
-                                                        public static async Task<(int, int, string?, string, int, int, int)> Run()
+                                                        public static async Task<(int, int, string?, string, string, int, int, int)> Run()
                                                         {
                                                             var builder = WebApplication.CreateBuilder();
                                                             builder.WebHost.UseTestServer();
@@ -188,13 +193,16 @@ public sealed class HttpBindingShapeTests
                                                             var winner = responses.Single(response => (int)response.StatusCode == 204);
                                                             var conflict = responses.Single(response => (int)response.StatusCode == 409);
                                                             var body = await conflict.Content.ReadAsStringAsync();
+                                                            using var refused = await client.PostAsync("/write",
+                                                                new StringContent("{\"expected_version\":-1}", Encoding.UTF8, "application/json"));
+                                                            var refusal = await refused.Content.ReadAsStringAsync();
                                                             var probe = app.Services.GetRequiredService<WriteProbe>();
                                                             var transient = conflict.Headers.TryGetValues(
                                                                     ResultHttpExtensions.TransientHeaderName, out var values)
                                                                 ? values.SingleOrDefault()
                                                                 : null;
                                                             return ((int)winner.StatusCode, (int)conflict.StatusCode,
-                                                                transient, body, probe.Attempts, probe.Commits,
+                                                                transient, body, refusal, probe.Attempts, probe.Commits,
                                                                 probe.Validated);
                                                         }
                                                     }
@@ -202,7 +210,7 @@ public sealed class HttpBindingShapeTests
             new RequestHttpBindingGenerator());
 
         // Act
-        var result = await (Task<(int Winner, int Conflict, string? Transient, string Body, int Attempts, int Commits,
+        var result = await (Task<(int Winner, int Conflict, string? Transient, string Body, string Refusal, int Attempts, int Commits,
                 int Validated)>)
             assembly.GetType("Scenario")!.GetMethod("Run")!.Invoke(null, null)!;
 
@@ -210,7 +218,13 @@ public sealed class HttpBindingShapeTests
         Assert.Equal(204, result.Winner);
         Assert.Equal(409, result.Conflict);
         Assert.Equal("true", result.Transient);
-        Assert.Contains("\"transient\":true", result.Body, StringComparison.Ordinal);
+        using var conflict = JsonDocument.Parse(result.Body);
+        using var refusal = JsonDocument.Parse(result.Refusal);
+        Assert.Equal("urn:portia:problem:concurrent-change", conflict.RootElement.GetProperty("type").GetString());
+        Assert.True(conflict.RootElement.GetProperty("transient").GetBoolean());
+        Assert.Equal("about:blank", refusal.RootElement.GetProperty("type").GetString());
+        Assert.Equal(409, refusal.RootElement.GetProperty("status").GetInt32());
+        Assert.True(refusal.RootElement.GetProperty("transient").GetBoolean());
         Assert.Contains("The request conflicted with a concurrent update.", result.Body,
             StringComparison.Ordinal);
         Assert.DoesNotContain("Fitz", result.Body, StringComparison.OrdinalIgnoreCase);

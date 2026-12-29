@@ -107,6 +107,55 @@ public sealed class RequestNotificationRunnerTests
         Assert.Null(handler.LastValue);
     }
 
+    /// <summary>Cleanup after a completed schedule reports the fault without reducing shared admission.</summary>
+    [Fact]
+    public async Task ShouldPreserveCompletedScheduleGivenScopeDisposalReportsFitzBusy()
+    {
+        // Arrange
+        using var capture = new RunnerExportCapture();
+        var handler = new ChangeValueHandler();
+        using var busHost = PortiaTestBus.Create(handler);
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://localhost:4090/ws")));
+        var busy = new KvException("busy", "busy", null, FitzErrorCodes.KvBusy);
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddFitz(client);
+        _ = services.AddScoped(_ => new FaultingCleanup(busy));
+        _ = services.AddScoped<IRequestBus>(scope =>
+        {
+            _ = scope.GetRequiredService<FaultingCleanup>();
+            return busHost.Bus;
+        });
+        await using var provider = services.BuildServiceProvider();
+        var admission = new WorkerAdmission(64, TimeProvider.System, provider.GetServices<CapacityClassifier>());
+        var scheduleStatus = new ScheduleRuntimeStatusRegistry();
+        var invocation = new ScheduleInvocation("schedule://test/work/item/run");
+        var notification = new RequestNotification(new ChangeValue(1), null, RequestMetadata.Create(), invocation,
+            Actor: RequestActor.System);
+        var runner = new RequestNotificationRunner(new FakeRequestNotificationConsumer([notification]),
+            new DependencyInjectionRequestDeliveryScopeFactory(provider.GetRequiredService<IServiceScopeFactory>()),
+            capture.Logger<RequestNotificationRunner>(), admission, scheduleStatus);
+
+        // Act
+        await runner.RunAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(1, handler.LastValue);
+        var budget = Assert.Single(admission.Observe([WorkerAdmission.Operations]));
+        Assert.Equal(4, budget.Target);
+        Assert.Equal(0, budget.InFlight);
+        var status = scheduleStatus.Observe(invocation.Route);
+        Assert.NotNull(status);
+        Assert.Equal(1, status.CompletedFirings);
+        Assert.Equal(0, status.LostFirings);
+        capture.Flush();
+        var process = Assert.Single(capture.Activities, activity =>
+            activity.OperationName == PortiaTelemetry.ProcessActivityName);
+        Assert.Equal("success", process.GetTagItem("portia.outcome"));
+        var fault = Assert.Single(capture.Logs, log => log.EventId.Id == 1002);
+        Assert.Same(busy, fault.Exception);
+        Assert.Contains(fault.Attributes!, attribute => attribute.Key == "Stage" && attribute.Value is "cleanup");
+    }
+
     /// <summary>
     ///     Verifies that a dispatch failure doesn't stop the run — later deliveries still dispatch,
     ///     matching this transport's "simply lost, not retried" guarantee (there's nothing to
@@ -260,6 +309,11 @@ public sealed class RequestNotificationRunnerTests
     sealed class ConstrainedScheduleAdmission : IScheduledRequestAdmission
     {
         public ValueTask<IScheduledRequestPermit?> EnterScheduleAsync(CancellationToken ct) => ValueTask.FromResult<IScheduledRequestPermit?>(null);
+    }
+
+    sealed class FaultingCleanup(Exception failure) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.FromException(failure);
     }
 
     sealed record ThrowingChangeValue(int Value) : IRequest;

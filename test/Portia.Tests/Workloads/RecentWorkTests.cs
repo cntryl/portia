@@ -168,6 +168,68 @@ public sealed class RecentWorkTests
         Assert.Equal(["tenant-0", "tenant-1"], shard.Source.ReadRealms);
     }
 
+    /// <summary>Leaving and rejoining a shard cannot keep old lookups or their event subscriptions alive.</summary>
+    [Fact]
+    public async Task ShouldReplaceRealmWatchGivenTenantLeavesAndRejoinsDuringScan()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var returning = new TenantId("tenant-0");
+        var departing = new TenantId("tenant-1");
+        var initial = Partition(returning);
+        var changed = Partition(departing);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new RecentEvents
+        {
+            BeforeDisposal = realm => realm == returning.Value ? release.Task : Task.CompletedTask
+        };
+        var workloads = initial.Keys.Select(identity => new CoordinatedWorkload(identity.Name, WorkloadScope.PerTenant,
+            static (_, _) => Task.CompletedTask, Source: EventStreamPattern.ForTenant(identity.Name)));
+        await using var shard = new RecentWork(source, source, new WorkloadStreamIndex(workloads), null).Open(ct);
+        source.Commit(StartingShard.Processor(0));
+        shard.Observe(initial);
+
+        // Act
+        bool staleHint;
+        int returningBeforeDisposal;
+
+        try
+        {
+            shard.Observe(changed);
+            staleHint = shard.TryTake(out _);
+            shard.Observe(initial);
+            returningBeforeDisposal = source.ActiveSubscriptions(returning.Value);
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        var teardown = await Record.ExceptionAsync(async () =>
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+
+            while (source.Reads < 3 || source.ActiveSubscriptions(departing.Value) != 0)
+                await Task.Delay(1, deadline.Token);
+        });
+        var returningAfterDisposal = source.ActiveSubscriptions(returning.Value);
+
+        // Assert
+        Assert.False(staleHint);
+        Assert.Equal(1, returningBeforeDisposal);
+        Assert.Null(teardown);
+        Assert.Equal(1, returningAfterDisposal);
+        Assert.Equal(["tenant-0", "tenant-1", "tenant-0"], source.ReadRealms);
+
+        static WorkloadPartition Partition(TenantId tenant)
+        {
+            var keys = Enumerable.Range(0, RecentWork.MinimumProcessors)
+                .Select(index => new WorkloadIdentity($"processor-{index}", tenant)).ToArray();
+            return new WorkloadPartition(keys, keys.ToHashSet().Contains);
+        }
+    }
+
     /// <summary>
     ///     Processors that share a scarce dependency queue up behind each other. The ones with new events go
     ///     first, but events that keep arriving for a few of them must not keep the others waiting for good.
@@ -306,9 +368,16 @@ public sealed class RecentWorkTests
 
         internal Exception? Failure { get; set; }
         internal bool Slow { get; set; }
+        internal Func<string, Task>? BeforeDisposal { get; init; }
         internal int HighestConcurrency { get; private set; }
         internal int HighestSubscriptions { get; private set; }
         internal int Reads => ReadRealms.Length;
+
+        internal int ActiveSubscriptions(string realm)
+        {
+            lock (_gate)
+                return _subscriptions.Count(item => item.Realm == realm);
+        }
 
         internal string[] ReadRealms
         {
@@ -426,13 +495,15 @@ public sealed class RecentWorkTests
                 await _signals.WaitAsync(ct);
             }
 
-            public ValueTask DisposeAsync()
+            public async ValueTask DisposeAsync()
             {
+                if (owner.BeforeDisposal is { } beforeDisposal)
+                    await beforeDisposal(Realm);
+
                 lock (owner._gate)
                     _ = owner._subscriptions.Remove(this);
 
                 _ = Interlocked.Exchange(ref _waiting, null)?.TrySetResult();
-                return ValueTask.CompletedTask;
             }
         }
     }

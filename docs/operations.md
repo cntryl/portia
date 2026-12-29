@@ -86,6 +86,13 @@ anyone has fixed the cause. It then fails and is suspended again, with its check
 Deploy a reader that supports it.
 [Worker deployment](application-setup.md)
 
+For a versioned projector, `PreparingVersion` identifies a database failure while preparing to
+replay. `ActivatingVersion` identifies a failure while making the rebuilt model available to reads.
+After either failure, the worker reloads the committed checkpoint before retrying under its current
+ownership. A committed batch is kept when only activation needs another attempt.
+If a due retry is parked behind a saturated dependency lane, its phase becomes `waiting_for_dispatch`
+with reason `dependency_lane`. Its failure count stays visible while it waits.
+
 ### When a commit's outcome is unknown
 
 A commit can succeed after its reply is lost. Status reports `commit_outcome_unknown`, and the retry

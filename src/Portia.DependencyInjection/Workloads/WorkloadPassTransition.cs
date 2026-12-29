@@ -24,6 +24,8 @@ sealed partial class WorkloadPassTransition(
     int _consecutiveFailures;
     ProjectionCheckpoint? _failedAt;
 
+    internal int? PendingFailures => _consecutiveFailures == 0 ? null : _consecutiveFailures;
+
     internal async ValueTask<Decision> StepAsync(bool woken, CancellationToken ct)
     {
         if (ct.IsCancellationRequested)

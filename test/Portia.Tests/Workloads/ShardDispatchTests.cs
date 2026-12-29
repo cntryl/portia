@@ -850,6 +850,65 @@ public sealed class ShardDispatchTests
             });
     }
 
+    /// <summary>A revoked pass keeps its failure even if its cancellation callback and cleanup also fail.</summary>
+    [Fact]
+    public async Task ShouldPreservePassFailureGivenRevokedCancellationAndCleanupAlsoFail()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var clock = new ManualTestClock();
+        var removed = new WorkloadIdentity("work", new TenantId("removed"));
+        var membership = new WorkloadPartition([removed], key => key == removed);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var primary = new InvalidProgramException("The pass failed.");
+        var callbackFailure = new InvalidOperationException("The cancellation callback failed.");
+        var cleanupFailure = new IOException("The workload cleanup failed.");
+        var dispatcher = new ShardDispatch(new PassGate(1), clock, TimeSpan.FromSeconds(1));
+
+        // Act
+        var running = dispatcher.RunAsync(() => Volatile.Read(ref membership), (_, _, _) =>
+            new ShardDispatch.Assignment(FailAfterRevocationAsync, _ => ValueTask.FromException(cleanupFailure)),
+            lifetime.Token);
+        Exception? observed;
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await canceling.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            release.TrySetResult();
+            observed = await Record.ExceptionAsync(() => running.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await lifetime.CancelAsync();
+        }
+
+        // Assert
+        Assert.Same(primary, observed);
+        var secondary = Assert.IsType<AggregateException>(ProcessorFailureException.RecordedCleanup(primary))
+            .Flatten().InnerExceptions;
+        Assert.Contains(callbackFailure, secondary);
+        Assert.Contains(cleanupFailure, secondary);
+
+        async ValueTask<ShardDispatch.Schedule> FailAfterRevocationAsync(bool woken, CancellationToken stop)
+        {
+            using var callback = stop.Register(() =>
+            {
+                canceling.TrySetResult();
+                throw callbackFailure;
+            });
+            started.TrySetResult();
+            await release.Task;
+            throw primary;
+        }
+    }
+
     /// <summary>A suspended workload runs again only when its key is assigned again.</summary>
     [Fact]
     public async Task ShouldStaySuspendedUntilReassignmentGivenWakeupsAndRescans()

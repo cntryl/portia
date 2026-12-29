@@ -162,6 +162,8 @@ Cntryl.Portia.ProcessorFailureException.Error.get -> Cntryl.Portia.RequestError?
 Cntryl.Portia.ProcessorFailureException.IsTransient.get -> bool
 Cntryl.Portia.ProcessorFailureException.CleanupException.get -> System.Exception?
 Cntryl.Portia.ProcessorFailureStage.Loading = 5 -> Cntryl.Portia.ProcessorFailureStage
+Cntryl.Portia.ProcessorFailureStage.PreparingVersion = 6 -> Cntryl.Portia.ProcessorFailureStage
+Cntryl.Portia.ProcessorFailureStage.ActivatingVersion = 7 -> Cntryl.Portia.ProcessorFailureStage
 Cntryl.Portia.GetProcessorStatus
 Cntryl.Portia.GetProcessorStatus.<Clone>$() -> Cntryl.Portia.GetProcessorStatus!
 Cntryl.Portia.GetProcessorStatus.Deconstruct(out string! Processor, out string? Tenant) -> void

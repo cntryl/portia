@@ -91,7 +91,8 @@ sealed class PortiaMcpServerTool(
             PortiaTelemetry.RecordCanceled(receive);
             throw;
         }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested &&
+                                                           exception.InnerException is not EventStreamCommitUnknownException)
         {
             PortiaTelemetry.RecordOutcome(receive, false, null);
             return InternalFailure;
@@ -101,7 +102,9 @@ sealed class PortiaMcpServerTool(
             PortiaTelemetry.RecordOutcome(receive, false, null);
             PortiaTelemetry.RecordRunnerFault(nameof(PortiaMcpServerTool), RunnerFaultStage.Execution,
                 exception, logger);
-            return exception is EventStreamCommitUnknownException ? UnknownCommit : InternalFailure;
+            return exception is EventStreamCommitUnknownException or
+                OperationCanceledException { InnerException: EventStreamCommitUnknownException }
+                ? UnknownCommit : InternalFailure;
         }
     }
 }

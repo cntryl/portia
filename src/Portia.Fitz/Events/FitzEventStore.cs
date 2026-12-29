@@ -787,6 +787,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                         ct).ConfigureAwait(false);
                 }
 
+                ct.ThrowIfCancellationRequested();
                 commitRequested = true;
                 await session.CommitAsync(StreamCommitMode.Sync, ct).ConfigureAwait(false);
             }
@@ -835,11 +836,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                             + $"'{expectedStreamPosition}'.", writeFailure);
                     }
 
-                    if (commitRequested && (writeFailure is not OperationCanceledException || !ct.IsCancellationRequested))
+                    if (commitRequested)
                     {
-                        throw new EventStreamCommitUnknownException(
+                        var unknown = new EventStreamCommitUnknownException(
                             $"The commit outcome for a stream in area '{stream.Area}' could not be confirmed.",
                             writeFailure);
+
+                        if (writeFailure is OperationCanceledException && ct.IsCancellationRequested)
+                            throw new OperationCanceledException(unknown.Message, unknown, ct);
+
+                        throw unknown;
                     }
 
                     ExceptionDispatchInfo.Throw(writeFailure);
@@ -851,7 +857,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         }
         catch (Exception exception)
         {
-            telemetryOutcome = exception is EventStreamCommitUnknownException
+            telemetryOutcome = exception is EventStreamCommitUnknownException or
+                OperationCanceledException { InnerException: EventStreamCommitUnknownException }
                 ? "unknown"
                 : PortiaTelemetry.ExceptionOutcome(exception, ct);
             throw;

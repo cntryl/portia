@@ -79,15 +79,16 @@ sealed class WorkloadRunner(WorkerRuntime worker, IDomainEventNotifier? notifier
                     await subscription.WaitAsync(backstop.Token).ConfigureAwait(false);
                     woken = true;
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested && backstop.IsCancellationRequested)
+                catch (OperationCanceledException error) when (!ct.IsCancellationRequested &&
+                    backstop.IsCancellationRequested && !FatalFailure.Contains(error))
                 {
                     // Sweep durable state in case a reconnect or bounded buffer lost a notification.
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                catch (OperationCanceledException error) when (ct.IsCancellationRequested && !FatalFailure.Contains(error))
                 {
                     break;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!FatalFailure.Contains(ex))
                 {
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, ex,
                         worker.Logger);
@@ -126,7 +127,11 @@ sealed class WorkloadRunner(WorkerRuntime worker, IDomainEventNotifier? notifier
         var execution = new OwnedWorkload(worker, notifier, registration, identity, ownership, turn);
         var continuation = false;
         Exception? failure = null;
-        return new ShardDispatch.Assignment(StepAsync, saveTime => execution.EndAsync(failure, saveTime)) { Turn = turn };
+        return new ShardDispatch.Assignment(StepAsync, saveTime => execution.EndAsync(failure, saveTime))
+        {
+            Turn = turn,
+            ObserveDependencyWait = execution.ObserveDependencyWait
+        };
 
         async ValueTask<ShardDispatch.Schedule> StepAsync(bool woken, CancellationToken ct)
         {

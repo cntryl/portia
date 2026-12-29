@@ -145,7 +145,9 @@ encoded batch. An exact match confirms the save, including on an identical retry
 was unavailable. A different batch at the expected position still yields a concurrency conflict.
 `EventStreamCommitUnknownException` means Portia could not confirm the requested commit. Retry
 the frozen save or reconcile the recorded business outcome before deciding whether to run the
-operation again.
+operation again. If cancellation interrupts a requested Fitz commit before its outcome can be
+confirmed, the cancellation exception carries `EventStreamCommitUnknownException` as its
+`InnerException`. The same reconciliation applies.
 
 A redelivered command or a reactor replayed after checkpoint failure can execute application
 logic again. Use an explicit

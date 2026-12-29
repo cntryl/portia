@@ -220,7 +220,9 @@ In the default stateless HTTP mode and over stdio, client cancellation flows thr
 and prompts to the dispatched request. Portia disposes the operation scope when cancellation ends the
 call. The stable MCP SDK 2.4.0 fixes stdio cancellation notification ordering; the qualification
 suite exercises each primitive on both supported protocol revisions. A timeout imposed by
-`OperationDeadline` returns a sanitized failure, while caller cancellation remains cancellation.
+`OperationDeadline` returns a sanitized failure. If the deadline interrupts an unconfirmed
+event-stream commit for a tool call, the failure kind is `CommitOutcomeUnknown`. Caller
+cancellation remains cancellation.
 Stateful Streamable HTTP cancellation remains limited by the SDK's open [transport cancellation
 work](https://github.com/modelcontextprotocol/csharp-sdk/pull/1377); it is not covered by Portia's
 current qualification.

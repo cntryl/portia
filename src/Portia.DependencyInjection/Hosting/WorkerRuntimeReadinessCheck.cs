@@ -44,13 +44,14 @@ sealed class WorkerRuntimeReadinessCheck(
             .ThenBy(pair => pair.Key.Name, StringComparer.Ordinal).Take(NamedBootstraps);
         var number = 0;
 
-        foreach (var (identity, status) in blockers)
+        foreach (var (identity, status, elapsed) in blockers)
         {
             var prefix = $"bootstrap_{++number}_";
             var waiting = status.Phase is "retry_wait" or "pending" or "failed";
             data[prefix + "name"] = identity.Name;
             data[prefix + "phase"] = status.Phase;
             data[prefix + "attempt"] = (status.Failures ?? 0) + (waiting ? 0 : 1);
+            data[prefix + "elapsed_seconds"] = elapsed.TotalSeconds;
 
             if (status.Since is { } since)
                 data[prefix + "since"] = since;
@@ -66,6 +67,7 @@ sealed class WorkerRuntimeReadinessCheck(
         {
             var worker = admission.ObserveWorker();
             data["worker_admission_target"] = worker.Target;
+            data["worker_admission_paused"] = worker.Target == 0;
             data["worker_admission_maximum"] = worker.Maximum;
             data["worker_admission_in_flight"] = worker.InFlight;
             data["worker_admission_queued"] = worker.Queued;

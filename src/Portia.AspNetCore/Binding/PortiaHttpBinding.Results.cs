@@ -24,15 +24,18 @@ public static partial class PortiaHttpBinding
     /// <returns>A problem-details result.</returns>
     public static IResult Problem(int statusCode, string message) => new ProblemResult(statusCode, message);
 
-    /// <summary>Logs an HTTP execution fault and returns a safe problem response.</summary>
+    /// <summary>Maps an exception at the HTTP boundary to a safe problem response.</summary>
     /// <param name="context">The current HTTP request.</param>
-    /// <param name="exception">The unexpected failure, recorded through Portia's telemetry contract.</param>
+    /// <param name="exception">The exception that reached the HTTP boundary.</param>
     /// <returns>
-    ///     A retryable 503 problem for a classified unavailable dependency, or a 500 problem that
-    ///     identifies an unconfirmed event-stream commit when applicable.
+    ///     A transient 409 problem for event-stream concurrency, a retryable 503 problem for an unavailable
+    ///     dependency, or a 500 problem that identifies an unconfirmed commit when applicable.
     /// </returns>
     public static IResult Unexpected(HttpContext context, Exception exception)
     {
+        if (exception is EventStreamConcurrencyException)
+            return ResultHttpExtensions.ToProblem(RequestBus.ConcurrencyError(), "urn:portia:problem:concurrent-change");
+
         PortiaTelemetry.RecordRunnerFault("Http", RunnerFaultStage.Execution, exception,
             context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Cntryl.Portia.Http"));
         return exception switch

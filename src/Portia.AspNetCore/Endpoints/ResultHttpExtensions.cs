@@ -86,9 +86,9 @@ public static class ResultHttpExtensions
         }
     }
 
-    static RequestErrorResult ToProblem(RequestError error) => new(error);
+    internal static IResult ToProblem(RequestError error, string? type = null) => new RequestErrorResult(error, type);
 
-    sealed class RequestErrorResult(RequestError error) : IResult
+    sealed class RequestErrorResult(RequestError error, string? type) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -112,7 +112,7 @@ public static class ResultHttpExtensions
             else
             {
                 await PortiaProblemDetails.WriteAsync(httpContext, httpContext.Response.StatusCode, error.Message,
-                        error.IsTransient)
+                        error.IsTransient, type)
                     .ConfigureAwait(false);
             }
         }

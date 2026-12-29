@@ -21,6 +21,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
     {
         /// <summary>Lets a step that has to wait give its dispatch slot back. Null keeps the slot for the whole step.</summary>
         internal DispatchTurn? Turn { get; init; }
+
+        internal Action? ObserveDependencyWait { get; init; }
     }
 
 
@@ -265,7 +267,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 scan = null;
 
                 if (recent is not null && parked == 0)
-                    await recent.StopAsync().ConfigureAwait(false);
+                    recent.Stop();
 
                 if (delayed.Min is { } due && due.Due <= now)
                 {
@@ -541,6 +543,7 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             entry.Place = lane.Add(entry);
             entry.WokenWhileParked = woken;
             parked++;
+            entry.Assignment.ObserveDependencyWait?.Invoke();
         }
 
         void Unpark(Entry entry)
@@ -624,19 +627,25 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
         async ValueTask EndRevokedPassAsync(ActivePass running, SaveBudget budget)
         {
             using var lifetime = running.Lifetime;
+            var completion = Task.WhenAll(running.Cancellation, running.Result);
             Exception? failure = null;
 
             try
             {
-                await Task.WhenAll(running.Cancellation, running.Result).ConfigureAwait(false);
+                await completion.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested && completion.IsCanceled)
             {
             }
             catch (Exception exception)
             {
-                failure = exception;
-                throw;
+                failure = running.Result.Exception?.InnerExceptions[0] ?? exception;
+
+                foreach (var secondary in completion.Exception?.InnerExceptions ?? [])
+                {
+                    if (!ReferenceEquals(failure, secondary))
+                        ProcessorFailureException.RecordCleanup(failure, secondary);
+                }
             }
             finally
             {
@@ -649,6 +658,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                     ProcessorFailureException.RecordCleanup(failure, exception);
                 }
             }
+
+            if (failure is not null)
+                ExceptionDispatchInfo.Capture(failure).Throw();
         }
     }
 

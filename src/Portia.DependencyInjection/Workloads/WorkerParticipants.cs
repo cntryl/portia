@@ -13,9 +13,10 @@ static class WorkerParticipants
     )
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var running = Array.ConvertAll(participants, start => start(lifetime.Token));
-        _ = await Task.WhenAny(running).ConfigureAwait(false);
+        var running = Array.ConvertAll(participants, start => Start(start, lifetime.Token));
+        var first = await Task.WhenAny(running).ConfigureAwait(false);
         Exception? cancellationFailure = null;
+        Exception? loggingFailure = null;
 
         try
         {
@@ -24,14 +25,22 @@ static class WorkerParticipants
         catch (Exception exception)
         {
             cancellationFailure = exception;
-            PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup, exception,
-                logger);
+
+            try
+            {
+                PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup, exception,
+                    logger);
+            }
+            catch (Exception diagnostic)
+            {
+                loggingFailure = diagnostic;
+            }
         }
 
         // Cancelling application callbacks may fail. The hosted lifetime still includes every
         // participant's asynchronous cleanup, and the participant's original fault stays primary.
         var completion = Task.WhenAll(running);
-        Exception? failure = null;
+        var failure = first.Exception?.InnerExceptions[0];
 
         try
         {
@@ -42,29 +51,47 @@ static class WorkerParticipants
         }
         catch (Exception exception)
         {
-            failure = exception;
+            failure ??= exception;
 
             foreach (var secondary in completion.Exception?.InnerExceptions ?? [])
             {
-                if (!ReferenceEquals(exception, secondary))
-                    ProcessorFailureException.RecordCleanup(exception, secondary);
+                if (!ReferenceEquals(failure, secondary))
+                    ProcessorFailureException.RecordCleanup(failure, secondary);
             }
         }
 
+        failure ??= cancellationFailure;
+
         if (failure is not null)
         {
-            if (cancellationFailure is not null)
+            if (cancellationFailure is not null && !ReferenceEquals(failure, cancellationFailure))
                 ProcessorFailureException.RecordCleanup(failure, cancellationFailure);
+
+            if (loggingFailure is not null && !ReferenceEquals(failure, loggingFailure))
+                ProcessorFailureException.RecordCleanup(failure, loggingFailure);
 
             ExceptionDispatchInfo.Capture(failure).Throw();
         }
 
-        if (cancellationFailure is not null)
-            ExceptionDispatchInfo.Capture(cancellationFailure).Throw();
-
         if (!stoppingToken.IsCancellationRequested)
         {
             throw new InvalidOperationException("The workload coordinator or tenant directory stopped unexpectedly.");
+        }
+    }
+
+    static Task Start(Func<CancellationToken, Task> start, CancellationToken ct)
+    {
+        try
+        {
+            return start(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Task.FromCanceled(ct);
+        }
+        catch (Exception exception)
+        {
+            return Task.FromException(exception);
         }
     }
 }
