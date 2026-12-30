@@ -4,6 +4,12 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.13
+
+- Update Fitz .NET to 4.7.3. When the broker supports filter references, repeated processor reads
+  reuse a session-local registration and avoid resending the exclusion list. Older brokers continue
+  to use inline filters. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
+
 ## 0.26.12
 
 - Workers try memory reclaim before restricting admission. At critical pressure they continue one

@@ -58,14 +58,20 @@ See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) fo
 
 Portia derives Fitz stream filters from generated reactor and projector handlers. It excludes
 an event only when the broker recognizes its exact registered discriminator and schema version
-and the processor cannot handle that type. Untagged records, unknown versions, and brokers
-that lack filtering support use ordinary reads. Versioned projectors verify retained history before
-preparing a rebuild and can use filtered reads during replay. A filtered range separates contiguous
-handler groups. All groups in the page share one projection transaction.
+and the processor cannot handle that type. Untagged records and unknown versions reach ordinary
+deserialization. Brokers that lack filtering support use ordinary reads. Versioned projectors verify
+retained history before preparing a rebuild and can use filtered reads during replay. A filtered range
+separates contiguous handler groups. All groups in the page share one projection transaction.
 
-Processors share each exclusion clause and its encoded discriminator in memory. The current
-Fitz protocol sends the exclusion list with each filtered read. A compact filter must preserve
-delivery of untagged events and unrecognized schema versions.
+Processors share exclusion clauses in memory. Fitz .NET 4.7.3 registers a filter on first use when
+the broker negotiates Wire 3 capability 7 (`stream_read_filter_ref`). Later reads on that session can
+send a short reference while the filter is cached. After reconnect, the client registers the filter
+again. A broker without the capability or with a full registration quota receives the inline filter.
+The cache defaults to 256 entries and 16 MiB per client. For a larger working set, pass a
+`ClientConfig` to `AddFitz` and size `MaxStreamReadFilterCacheEntries` and
+`MaxStreamReadFilterCacheBytes` alongside the broker quotas and worker memory budget. Set the entry
+limit to zero to send inline filters on every read.
+[Broker filter quotas and large-workload preset](https://github.com/cntryl/fitz/blob/9e770e1e3e4ab291f04a004afec4a5b4318bb7fb/docs/operations/resource-limits.md#stream-read-filters) ·
 [Portia request-size issue](https://github.com/cntryl/portia/issues/838) ·
 [Fitz protocol](https://github.com/cntryl/fitz/issues/851) ·
 [Fitz .NET client](https://github.com/cntryl/fitz-dotnet/issues/175)

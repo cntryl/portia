@@ -183,6 +183,7 @@ jobs:
           --security-opt no-new-privileges:true
     env:
       FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
+      FITZ_TEST_REQUIRE_FILTER_REFERENCES: "true"
     steps:
       - *checkout
       - *setup_dotnet
