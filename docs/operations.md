@@ -115,6 +115,13 @@ transaction limit below `PartitionStopTimeout`. [Fitz setup](fitz.md)
 
 ## Slow and waiting processors
 
+`host_memory_critical` means the worker can process one pass at a time. `host_memory_emergency`
+means new passes are waiting for a measured reserve. Queries can serve the last committed view
+with its usual freshness status. Lease renewals and the existing checkpoint fences still apply.
+Reclaim logs report observed headroom before and after collection, managed bytes, and managed
+committed bytes. Use those readings and the cgroup usage gauge to distinguish a shortage of
+container headroom from managed allocations that collection can reclaim.
+
 Processor status separates waiting from working. The stage names the current operation, `HoldsPermit`
 shows whether it holds a worker slot, and `LastProgressAt` is the last batch confirmed since this
 worker took ownership. Work with no recent progress reports `long_running` after 30 seconds. Change

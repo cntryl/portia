@@ -218,7 +218,7 @@ public sealed class WorkloadPassCheckpointTests
         var owner = new OwnedWorkload(runtime, null, registration, new WorkloadIdentity(registration.Name),
             new WorkloadOwnership(stopping.Token));
         var first = await owner.StepAsync(true, ct);
-        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 1, 512, true, false));
         await stopping.CancelAsync();
 
         // Act

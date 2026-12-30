@@ -12,7 +12,8 @@ sealed class WorkerAdmission(
     TimeProvider clock,
     IEnumerable<CapacityClassifier>? classifiers = null,
     bool hostSized = false,
-    IEnumerable<WorkerDependencyCapacity>? dependencyCapacities = null) : IScheduledRequestAdmission
+    IEnumerable<WorkerDependencyCapacity>? dependencyCapacities = null,
+    int? startingTarget = null) : IScheduledRequestAdmission
 {
     internal const string Events = "events";
     internal const string Projections = "projections";
@@ -20,6 +21,7 @@ sealed class WorkerAdmission(
     const string WorkerLimit = "worker";
     const int MaximumQueuedWaiters = 256;
     const int MissingSampleLimit = 30;
+    const int CriticalEventsPerPass = 32;
 
     readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
     readonly WorkerDependencyCapacity[] _dependencyCapacities = [.. dependencyCapacities ?? []];
@@ -28,16 +30,18 @@ sealed class WorkerAdmission(
     readonly LinkedList<Waiter> _priority = [];
     readonly LinkedList<Waiter> _ordinary = [];
     int _active;
+    int _retained;
     int _streak;
-    int _target = maximum;
+    int _target = startingTarget ?? maximum;
     int _hostPressureStreak;
     bool _hostPressureActive;
-    bool _memoryPaused;
+    bool _memoryCritical;
+    bool _memoryEmergency;
+    int _reserveRecoverySamples;
     int _missingSamples;
     // Waits use elapsed time. The wall clock is only for reporting, because it can be set back.
     readonly long _started = clock.GetTimestamp();
     TimeSpan _hostRecoveryAt;
-    TimeSpan _idleSince;
     DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
     string _hostReason = hostSized ? "host_capacity" : "configured";
 
@@ -65,10 +69,25 @@ sealed class WorkerAdmission(
             };
         }
 
-        var maximum = (sampler ?? new RuntimeWorkerHostPressureSampler()).Sample()
-            .RecommendedConcurrency(configured.MaxConcurrentPasses);
+        WorkerHostPressureSample sample;
+
+        try
+        {
+            sample = (sampler ?? new RuntimeWorkerHostPressureSampler()).Sample();
+        }
+        catch (Exception exception) when (!FatalFailure.Contains(exception))
+        {
+            sample = new WorkerHostPressureSample(Environment.ProcessorCount, 0, 0, false, false);
+            return new WorkerAdmission(sample.ProcessorCeiling(configured.MaxConcurrentPasses), clock, classifiers,
+                hostSized: true, dependencyCapacities, startingTarget: 1)
+            {
+                StallThreshold = configured.StallThreshold
+            };
+        }
+
+        var maximum = sample.ProcessorCeiling(configured.MaxConcurrentPasses);
         return new WorkerAdmission(maximum, clock, classifiers, hostSized: true,
-            dependencyCapacities: dependencyCapacities)
+            dependencyCapacities, startingTarget: sample.RecommendedConcurrency(maximum))
         {
             StallThreshold = configured.StallThreshold
         };
@@ -173,15 +192,21 @@ sealed class WorkerAdmission(
     // Every permit in use. The worker's limit bounds it.
     readonly HashSet<Permit> _held = [];
 
-    Permit Grant(Budget[] budgets)
+    Permit Grant(Budget[] budgets, bool continuation)
     {
-        var permit = new Permit(this, budgets, clock.GetTimestamp());
+        if (!continuation)
+            _retained++;
+
+        var permit = new Permit(this, budgets, clock.GetTimestamp(), !continuation);
         _ = _held.Add(permit);
         return permit;
     }
 
     /// <summary>The slots a sharded worker starts passes from. A pass that waits here is waiting for the worker too.</summary>
-    internal PassGate Turns { get; } = new(maximum);
+    internal PassGate Turns { get; } = new(startingTarget ?? maximum);
+
+    // A stalled lease on admission and a live scope are different resource lifetimes.
+    bool CanEnter(bool continuation = false) => _active < _target && (continuation || !_memoryCritical || _retained == 0);
 
     // Shards that stopped starting work because the worker is full. Freed capacity can suit work they have not
     // offered yet, even if it suits none of the passes that are already queued.
@@ -191,7 +216,7 @@ sealed class WorkerAdmission(
     {
         lock (_sync)
         {
-            if (_active >= _target)
+            if (!CanEnter())
             {
                 _ = _stalled.Add(changed);
                 return;
@@ -201,9 +226,15 @@ sealed class WorkerAdmission(
         changed();
     }
 
+    internal void StopWatchingCapacity(Action changed)
+    {
+        lock (_sync)
+            _ = _stalled.Remove(changed);
+    }
+
     void SignalStalled()
     {
-        if (_stalled.Count == 0 || _active >= _target)
+        if (_stalled.Count == 0 || !CanEnter())
             return;
 
         // The callbacks only complete a signal whose continuations run elsewhere.
@@ -218,7 +249,7 @@ sealed class WorkerAdmission(
         get
         {
             lock (_sync)
-                return _active >= _target;
+                return !CanEnter();
         }
     }
 
@@ -246,6 +277,15 @@ sealed class WorkerAdmission(
         }
     }
 
+    internal int RetainedPasses
+    {
+        get
+        {
+            lock (_sync)
+                return _retained;
+        }
+    }
+
     // Publishing with every sample keeps the gauges current for a listener that attaches later.
     internal void ObserveHostPressure(WorkerHostPressureSample sample)
     {
@@ -254,12 +294,12 @@ sealed class WorkerAdmission(
         bool memoryPaused;
 
         lock (_sync)
-            (target, memoryPaused) = (_target, _memoryPaused);
+            (target, memoryPaused) = (_target, _memoryEmergency);
 
         AdmissionMetrics.RecordLimit(target, Maximum, memoryPaused);
     }
 
-    /// <summary>Ends shedding that no longer has evidence and allows at least one recovery slot.</summary>
+    /// <summary>Keep emergency protection until a fresh reading confirms the reserve.</summary>
     internal void ObserveMissingSample()
     {
         int target;
@@ -267,14 +307,17 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             _hostPressureStreak = 0;
+            _reserveRecoverySamples = 0;
 
-            if (!_hostPressureActive || ++_missingSamples < MissingSampleLimit)
+            if (_memoryEmergency || _memoryCritical || _missingSamples >= MissingSampleLimit ||
+                ++_missingSamples < MissingSampleLimit)
+            {
                 return;
+            }
 
-            _memoryPaused = false;
             _hostPressureActive = false;
-            _missingSamples = 0;
-            target = _target = Math.Max(1, _target);
+            target = _target = 1;
+            Turns.SetMaximum(1);
             _hostReason = "host_pressure_unknown";
             _hostAdjustedAt = clock.GetUtcNow();
             Dispatch();
@@ -289,44 +332,53 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             _missingSamples = 0;
-            var memoryPaused = sample.MemoryLimitBytes > 0 &&
-                               sample.AvailableMemoryBytes <= sample.MemoryLimitBytes / (_memoryPaused ? 10 : 20);
 
-            if (memoryPaused)
+            if (_memoryEmergency)
             {
-                if (!_memoryPaused)
+                if (!sample.TrustedMemoryHeadroom || sample.AvailableMemoryBytes <= 2 * sample.EmergencyReserve)
                 {
-                    _memoryPaused = true;
-                    _hostPressureActive = true;
-                    _hostPressureStreak = 0;
-                    _target = 0;
-                    _hostReason = "host_memory_critical";
-                    _hostAdjustedAt = clock.GetUtcNow();
-                    _idleSince = Elapsed;
-                    AdmissionMetrics.Record("host_reduction");
-                }
-                else if (_target == 0 && _active == 0 && Elapsed - _idleSince >= StallThreshold)
-                {
-                    // Nothing is left that could finish and free memory, so waiting longer cannot help.
-                    _target = 1;
-                    _hostAdjustedAt = clock.GetUtcNow();
-                    Dispatch();
+                    _reserveRecoverySamples = 0;
+                    return;
                 }
 
+                if (++_reserveRecoverySamples < 2)
+                    return;
+
+                _memoryEmergency = false;
+                SetHostTarget(1, "host_memory_critical", "host_recovery");
                 return;
             }
 
-            if (_memoryPaused)
+            if (sample.MemoryEmergency)
             {
-                _memoryPaused = false;
-                _target = 1;
-                _hostReason = "host_memory_recovery";
-                _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
-                Dispatch();
+                _memoryEmergency = true;
+                _memoryCritical = true;
+                _hostPressureActive = true;
+                _reserveRecoverySamples = 0;
+                SetHostTarget(0, "host_memory_emergency", "host_reduction");
                 return;
             }
 
+            if (sample.MemoryLimitBytes > 0 && sample.AvailableMemoryBytes <= sample.MemoryLimitBytes / (_memoryCritical ? 10 : 20))
+            {
+                _memoryCritical = true;
+                _hostPressureActive = true;
+                SetHostTarget(1, "host_memory_critical", "host_reduction");
+                return;
+            }
+
+            if (_memoryCritical)
+            {
+                // Unknown headroom cannot justify increasing the memory commitment.
+                if (!sample.TrustedMemoryHeadroom && sample.MemoryLimitBytes <= 0)
+                    return;
+
+                _memoryCritical = false;
+                SetHostTarget(1, "host_memory_recovery", "host_recovery");
+                return;
+            }
+
+            var ceiling = hostSized ? sample.RecommendedConcurrency(Maximum) : Maximum;
             var reason = sample.PressureReason;
 
             if (reason is not null)
@@ -335,38 +387,45 @@ sealed class WorkerAdmission(
                     return;
 
                 _hostPressureStreak = 0;
-                var next = Math.Max(1, _target / 2);
+                var next = Math.Min(ceiling, Math.Max(1, _target / 2));
                 var hostReason = $"host_{reason}";
 
                 if (_hostPressureActive && next == _target && _hostReason == hostReason)
                     return;
 
                 _hostPressureActive = true;
-                _target = next;
-                _hostReason = hostReason;
-                _hostAdjustedAt = clock.GetUtcNow();
-                _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
-                Dispatch();
-                AdmissionMetrics.Record("host_reduction");
+                SetHostTarget(next, hostReason, "host_reduction");
                 return;
             }
 
             _hostPressureStreak = 0;
 
-            if ((!_hostPressureActive && _target >= Maximum) || Elapsed < _hostRecoveryAt)
+            if (_target > ceiling)
+            {
+                SetHostTarget(ceiling, "host_capacity", "host_reduction");
+                return;
+            }
+
+            if ((!_hostPressureActive && _target >= ceiling) || Elapsed < _hostRecoveryAt)
                 return;
 
             _hostPressureActive = false;
-
-            if (_target < Maximum)
-                _target++;
-
-            _hostReason = "host_recovery";
-            _hostAdjustedAt = clock.GetUtcNow();
-            _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
-            Dispatch();
-            AdmissionMetrics.Record("host_recovery");
+            SetHostTarget(_target < ceiling ? _target + 1 : _target, "host_recovery", "host_recovery");
         }
+    }
+
+    void SetHostTarget(int target, string reason, string decision)
+    {
+        if (_target == target && _hostReason == reason)
+            return;
+
+        _target = target;
+        _hostReason = reason;
+        _hostAdjustedAt = clock.GetUtcNow();
+        _hostRecoveryAt = Elapsed + TimeSpan.FromSeconds(1);
+        Turns.SetMaximum(Math.Max(1, target));
+        Dispatch();
+        AdmissionMetrics.Record(decision);
     }
 
     TimeSpan Elapsed => clock.GetElapsedTime(_started);
@@ -377,7 +436,7 @@ sealed class WorkerAdmission(
     {
         lock (_sync)
         {
-            return _memoryPaused ||
+            return _memoryCritical ||
                    (_priority.Count != 0 || _ordinary.Count != 0 || Turns.Waiting != 0) &&
                    clock.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(100);
         }
@@ -387,6 +446,15 @@ sealed class WorkerAdmission(
     {
         lock (_sync)
         {
+            if (_memoryCritical)
+            {
+                return processing with
+                {
+                    MaxBatchSize = Math.Min(processing.MaxBatchSize, CriticalEventsPerPass),
+                    MaxEventsPerPass = Math.Min(processing.MaxEventsPerPass, CriticalEventsPerPass)
+                };
+            }
+
             if (!_hostPressureActive && _target >= Maximum)
                 return processing;
 
@@ -418,12 +486,13 @@ sealed class WorkerAdmission(
         string[] dependencies,
         bool priority,
         CancellationToken ct,
-        Func<bool>? wake = null
+        Func<bool>? wake = null,
+        bool continuation = false
     )
     {
         while (true)
         {
-            if (await TryEnterAsync(dependencies, priority, ct, wake).ConfigureAwait(false) is { } permit)
+            if (await TryEnterAsync(dependencies, priority, ct, wake, continuation).ConfigureAwait(false) is { } permit)
                 return permit;
 
             await Task.Delay(TimeSpan.FromMilliseconds(10), clock, ct).ConfigureAwait(false);
@@ -434,7 +503,8 @@ sealed class WorkerAdmission(
         string[] dependencies,
         bool priority,
         CancellationToken ct,
-        Func<bool>? wake = null
+        Func<bool>? wake = null,
+        bool continuation = false
     )
     {
         ct.ThrowIfCancellationRequested();
@@ -447,13 +517,13 @@ sealed class WorkerAdmission(
             var budgets = Array.ConvertAll(dependencies, GetBudget);
 
             // A queue full of work for one dependency does not refuse work that can start at once.
-            if (_priority.Count + _ordinary.Count >= MaximumQueuedWaiters &&
-                (_active >= _target || !Array.TrueForAll(budgets, Fits)))
+            if (!continuation && _priority.Count + _ordinary.Count >= MaximumQueuedWaiters &&
+                (!CanEnter() || !Array.TrueForAll(budgets, Fits)))
             {
                 return null;
             }
 
-            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
+            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake, continuation));
 
             foreach (var budget in budgets)
             {
@@ -464,7 +534,7 @@ sealed class WorkerAdmission(
             }
 
             Dispatch();
-            waitingFor = _active >= _target
+            waitingFor = !CanEnter(continuation)
                 ? WorkerLimit
                 : Array.Find(budgets, static budget => !Fits(budget))?.Name ?? WorkerLimit;
         }
@@ -584,11 +654,11 @@ sealed class WorkerAdmission(
         }
     }
 
-    static LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
+    LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
     {
         for (var node = queue.First; node is not null; node = node.Next)
         {
-            if (Array.TrueForAll(node.Value.Budgets, Fits))
+            if (CanEnter(node.Value.Continuation) && Array.TrueForAll(node.Value.Budgets, Fits))
                 return node;
         }
 
@@ -630,7 +700,7 @@ sealed class WorkerAdmission(
                 budget.Granted = Elapsed;
             }
 
-            node.Value.Ready.SetResult(Grant(node.Value.Budgets));
+            node.Value.Ready.SetResult(Grant(node.Value.Budgets, node.Value.Continuation));
         }
 
         SignalStalled();
@@ -649,8 +719,6 @@ sealed class WorkerAdmission(
                 if (permit.Abandon is not null)
                     Detach(permit);
             }
-
-            _idleSince = Elapsed;
 
             foreach (var budget in budgets)
                 budget.Active--;
@@ -701,9 +769,10 @@ sealed class WorkerAdmission(
         AdmissionMetrics.Record(pressure ? "reduction" : "recovery");
     }
 
-    sealed class Waiter(Budget[] budgets, Func<bool>? wake)
+    sealed class Waiter(Budget[] budgets, Func<bool>? wake, bool continuation)
     {
         internal bool Promoted => wake?.Invoke() == true;
+        internal bool Continuation { get; } = continuation;
         internal Budget[] Budgets { get; } = budgets;
         internal TaskCompletionSource<Permit> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -727,7 +796,7 @@ sealed class WorkerAdmission(
         internal DateTimeOffset Adjusted = now;
     }
 
-    internal sealed class Permit(WorkerAdmission owner, Budget[] budgets, long started) : IDisposable, IScheduledRequestPermit
+    internal sealed class Permit(WorkerAdmission owner, Budget[] budgets, long started, bool ownsScope) : IDisposable, IScheduledRequestPermit
     {
         internal long Started { get; } = started;
         internal Budget[] Budgets { get; } = budgets;
@@ -868,11 +937,33 @@ sealed class WorkerAdmission(
         void IScheduledRequestPermit.Fail(Exception error) => Fail(error);
 
         int _disposed;
+        bool _finished;
+
+        // Schema preparation keeps the scope and releases its processing capacity.
+        internal void ReleaseForPreparation()
+        {
+            EndAbandonment();
+            _ = TryRelease(false);
+        }
 
         public void Dispose()
         {
-            if (!TryRelease(false))
-                owner.Finish(this);
+            lock (owner._sync)
+            {
+                if (_finished)
+                    return;
+
+                _finished = true;
+
+                if (ownsScope)
+                    owner._retained--;
+
+                if (!TryRelease(false))
+                {
+                    owner.Finish(this);
+                    owner.Dispatch();
+                }
+            }
         }
 
         bool TryRelease(bool stalled)

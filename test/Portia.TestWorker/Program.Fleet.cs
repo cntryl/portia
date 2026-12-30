@@ -129,11 +129,16 @@ static partial class Program
             {
                 var sample = sampler.Sample();
 
-                if (File.Exists(Path.Combine(Signals, "pressure")))
+                const int mib = 1024 * 1024;
+                var headroom = PressureHeadroom(sample.MemoryLimitBytes);
+
+                if (headroom is { } target && sample.MemoryLimitBytes == 512L * mib)
                 {
-                    if (sample.AvailableMemoryBytes > sample.MemoryLimitBytes / 6)
+                    var available = sample.AvailableMemoryBytes;
+
+                    if (available > target + mib)
                     {
-                        const int bytes = 8 * 1024 * 1024;
+                        var bytes = (int)Math.Min(8L * mib, available - target);
                         var block = Marshal.AllocHGlobal(bytes);
                         pressure.Add(block);
 
@@ -141,13 +146,14 @@ static partial class Program
                             Marshal.WriteByte(block, offset, 1);
                     }
                 }
-                else if (pressure.Count > 0)
+                else if (pressure.Count > 0 && !File.Exists(Path.Combine(Signals, "hold-memory")))
                 {
                     ReleasePressure();
                 }
 
                 var readiness = await probes.CheckAsync(PortiaProbeKind.Readiness, stopping);
                 var runtime = readiness.Entries["portia_worker_runtime"].Data;
+                var reason = (string)runtime["worker_admission_reason"];
                 var observation = new FleetObservation(true,
                     Interlocked.Read(ref gates.Grants), Interlocked.Read(ref gates.Active),
                     Interlocked.Read(ref gates.Ready), Interlocked.Read(ref gates.ReadyStarts),
@@ -155,9 +161,10 @@ static partial class Program
                     Interlocked.Read(ref gates.SkippedSchedules), Interlocked.Read(ref gates.LostSchedules),
                     sample.MemoryPressure, sample.MemoryLimitBytes, sample.MemoryLimitBytes - sample.AvailableMemoryBytes,
                     (int)runtime["worker_admission_target"], (int)runtime["worker_admission_maximum"],
-                    ((string)runtime["worker_admission_reason"]).StartsWith("host_memory", StringComparison.Ordinal),
+                    reason.StartsWith("host_memory", StringComparison.Ordinal),
                     (int)runtime["bootstrap_incomplete"],
-                    Interlocked.Read(ref gates.LeaseReleases), Interlocked.Read(ref gates.LeaseLosses));
+                    Interlocked.Read(ref gates.LeaseReleases), Interlocked.Read(ref gates.LeaseLosses), reason,
+                    ReadCgroupMemory("memory.peak"), ReadCgroupOom());
                 var signal = Path.Combine(Signals, worker);
                 await File.WriteAllBytesAsync(signal + ".new",
                     JsonSerializer.SerializeToUtf8Bytes(observation, FleetObservationJson.Default.FleetObservation), stopping);
@@ -195,6 +202,33 @@ static partial class Program
 
             return false;
         }
+    }
+
+    static long? PressureHeadroom(long limit)
+    {
+        const long mib = 1024 * 1024;
+
+        if (File.Exists(Path.Combine(Signals, "emergency-memory")))
+            return 7 * mib;
+
+        if (File.Exists(Path.Combine(Signals, "serial-memory")))
+            return 20 * mib;
+
+        return File.Exists(Path.Combine(Signals, "pressure")) ? limit / 6 : null;
+    }
+
+    static long ReadCgroupMemory(string counter) => long.TryParse(File.ReadAllText(Path.Combine("/sys/fs/cgroup", counter)),
+        CultureInfo.InvariantCulture, out var value) ? value : throw new InvalidDataException($"Invalid cgroup counter {counter}.");
+
+    static long ReadCgroupOom()
+    {
+        foreach (var line in File.ReadLines("/sys/fs/cgroup/memory.events"))
+        {
+            if (line.StartsWith("oom ", StringComparison.Ordinal))
+                return long.Parse(line.AsSpan(4), CultureInfo.InvariantCulture);
+        }
+
+        throw new InvalidDataException("The cgroup oom counter is missing.");
     }
 
     static void ConsumeCpu(CancellationToken ct)

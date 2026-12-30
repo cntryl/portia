@@ -111,6 +111,11 @@ jobs:
             fi
           done
 
+      - name: Enforce the paired Accounts latency budget
+        run: >-
+          dotnet bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll
+          accounts compare artifacts/accounts-performance
+
       - name: Upload Accounts measurements
         if: always()
         uses: actions/upload-artifact@v7

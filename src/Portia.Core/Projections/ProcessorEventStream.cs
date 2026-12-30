@@ -3,7 +3,10 @@ namespace Cntryl.Portia;
 // Own the enumerator outside the pass's catch boundary so source cleanup cannot replace a handler failure.
 sealed class ProcessorEventStream : IAsyncDisposable
 {
-    readonly IAsyncEnumerator<DomainEventRecord> _source;
+    internal const int MaxBatchPayloadBytes = 1024 * 1024;
+
+    readonly IAsyncEnumerator<DomainEventRecord>? _source;
+    readonly IAsyncEnumerator<ProcessorReplayRecord>? _sizedSource;
     readonly CheckpointIdentity _identity;
 
     public ProcessorEventStream(
@@ -18,7 +21,10 @@ sealed class ProcessorEventStream : IAsyncDisposable
 
         try
         {
-            _source = reader.ReadAsync(identity.Pattern, checkpoint.Cursor, ct).GetAsyncEnumerator(ct);
+            if (reader is IProcessorReplaySource sized)
+                _sizedSource = sized.ReadReplayAsync(identity.Pattern, checkpoint.Cursor, ct).GetAsyncEnumerator(ct);
+            else
+                _source = reader.ReadAsync(identity.Pattern, checkpoint.Cursor, ct).GetAsyncEnumerator(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -31,16 +37,18 @@ sealed class ProcessorEventStream : IAsyncDisposable
         }
     }
 
-    public DomainEventRecord Current => _source.Current;
+    public DomainEventRecord Current => _sizedSource?.Current.Record ?? _source!.Current;
+    public int PayloadBytes => _sizedSource?.Current.PayloadBytes ?? 0;
     public ProjectionCheckpoint Checkpoint { get; set; }
     public Exception? Failure { get; set; }
-    public ValueTask<bool> MoveNextAsync() => _source.MoveNextAsync();
+    public ValueTask<bool> MoveNextAsync() => _sizedSource?.MoveNextAsync() ?? _source!.MoveNextAsync();
 
     public async ValueTask DisposeAsync()
     {
         try
         {
-            await _source.DisposeAsync().ConfigureAwait(false);
+            var dispose = _sizedSource?.DisposeAsync() ?? _source!.DisposeAsync();
+            await dispose.ConfigureAwait(false);
         }
         catch (Exception cleanup) when (Failure is not null)
         {

@@ -92,6 +92,7 @@ sealed class ReactorRunner(
         var effectIdentity = reactor.EffectIdentity;
         var batchSize = reactor.IsBatch || reactor.SupportsCheckpointBatching ? options.MaxBatchSize : 1;
         var records = new List<DomainEventRecord>();
+        var bufferedBytes = 0;
         var processed = 0;
         var budgetExhausted = false;
         var sourceCheckpoints = checkpoints as IReactionCheckpointSourceStore;
@@ -113,15 +114,17 @@ sealed class ReactorRunner(
 
             while (await ReadNextAsync().ConfigureAwait(false))
             {
+                var payloadBytes = source.PayloadBytes;
+
+                if (records.Count != 0 && payloadBytes > ProcessorEventStream.MaxBatchPayloadBytes - bufferedBytes)
+                    await CommitBufferedAsync().ConfigureAwait(false);
+
                 records.Add(source.Current);
+                bufferedBytes += payloadBytes;
                 processed++;
 
-                if (records.Count == batchSize)
-                {
-                    checkpoint = await CommitAsync().ConfigureAwait(false);
-                    source.Checkpoint = checkpoint;
-                    options.RecordProgress?.Invoke();
-                }
+                if (records.Count == batchSize || bufferedBytes >= ProcessorEventStream.MaxBatchPayloadBytes)
+                    await CommitBufferedAsync().ConfigureAwait(false);
 
                 if (processed >= options.MaxEventsPerPass ||
                     records.Count == 0 && options.ShouldYield?.Invoke() == true)
@@ -132,10 +135,7 @@ sealed class ReactorRunner(
             }
 
             if (records.Count != 0)
-            {
-                checkpoint = await CommitAsync().ConfigureAwait(false);
-                options.RecordProgress?.Invoke();
-            }
+                await CommitBufferedAsync().ConfigureAwait(false);
 
             source.Checkpoint = checkpoint;
             return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint, processed);
@@ -156,6 +156,14 @@ sealed class ReactorRunner(
                 innerException: ex);
             source.Failure = failure;
             throw failure;
+        }
+
+        async ValueTask CommitBufferedAsync()
+        {
+            checkpoint = await CommitAsync().ConfigureAwait(false);
+            source.Checkpoint = checkpoint;
+            bufferedBytes = 0;
+            options.RecordProgress?.Invoke();
         }
 
         async ValueTask<ProjectionPassResult?> TryRunFilteredAsync(IFilteredProcessorSource filtered)

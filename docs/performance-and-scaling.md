@@ -347,13 +347,13 @@ The 512 MiB worker containers set `DOTNET_GCConserveMemory=9` and
 favor compaction at lower memory pressure and can increase pause times. The launcher also sets
 [`MALLOC_ARENA_MAX=2`](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)
 to limit the number of glibc allocation arenas on machines with many visible CPUs. The run records
-these settings in `options.workerEnvironment`. They apply only to the benchmark worker containers.
-Portia leaves application GC and allocator policies unchanged.
+these settings in `options.workerEnvironment`. The worker's pressure-triggered collection uses
+the application's selected runtime configuration.
 
 - Each of 1,000 tenants has 215 projectors and 258 reactors across 40 areas. Each cold start
   creates eight fresh containers with a 512 MiB memory limit, 0.5 CPU, no swap and no automatic
   restart. Every start must reach 473,000 active and ready workloads.
-- The third fleet stays up for 30 minutes. The coordinator appends batches of probes at one-minute
+- The third fleet stays up for one hour. The coordinator appends batches of probes at one-minute
   intervals. Each probe has a unique event ID. The coordinator checks every matching processor's
   durable cursor and effect after dispatch. Projectors commit their marker with their checkpoint.
   Reactors commit a marker keyed by tenant, reactor and probe before checkpointing. Replaying the
@@ -361,7 +361,7 @@ Portia leaves application GC and allocator policies unchanged.
 - Each worker must keep at least 10% of its memory limit free through the cold starts and ordinary
   load. The gate checks the kernel's `memory.peak` against 460.8 MiB for each worker separately.
   Missing readings or unverified limits fail qualification. The reserve is available during
-  recovery. OOM kills, restarts and unexpected exits fail the entire run.
+  recovery. Cgroup OOM events, OOM kills, restarts and unexpected exits fail the entire run.
 - Before killing the busiest worker, the coordinator commits a probe on one of its tenants. The
   seven survivors must restore all workloads. A second probe must advance that tenant's pattern.
   The coordinator tries the old reactor checkpoint and projection cursor, requires both stale
@@ -371,10 +371,27 @@ Portia leaves application GC and allocator policies unchanged.
 Each phase is flushed to `artifacts/pattern-scale/*.jsonl`. Use the per-worker current and peak
 cgroup bytes for container memory, `managedHeapMegabytes` for approximate managed allocation
 and `managedCommittedMegabytes` for the GC's committed memory at the last collection.
-Compare successive `allocatedMegabytes` readings to measure allocation rates. A timeout, failed probe, missing effect, stale
+Use `gcPauseMilliseconds` to measure cumulative GC pause time, and `commitToVerifiedMs` to track how
+long durable checkpoints and effects take to become visible after an append. Compare successive
+`allocatedMegabytes` readings to measure allocation rates. A timeout, failed probe, missing effect, stale
 write or incomplete recovery returns a nonzero exit code. A successful run ends with `complete`.
-The full qualification allows 15 minutes for each startup and 100 minutes for the whole run.
-`--startup`, `--limit` and `--probe` take seconds. The qualification has no throughput target.
+The full qualification allows 15 minutes for each startup and 130 minutes for the whole run.
+`--startup`, `--limit` and `--probe` take seconds.
+
+Run the [constrained memory fleet](../test/Portia.Tests/Fleet/ConstrainedFleetMemoryTests.cs) to
+exercise three quarter-CPU workers with no swap. The test holds memory pressure in the serial
+band, fills the emergency reserve, and increases the container limit in place. It checks durable
+probe deadlines, lease renewals, automatic reopening, read-model values, and reactor effects.
+
+Use the resource each operation owns when comparing memory profiles.
+
+| Area | What bounds the working set | What to measure |
+| --- | --- | --- |
+| Worker | Running scopes, indexed membership, bounded notification hints, and retry state keyed by owned workload | Memory after tenant churn and retries, including scopes whose permits were returned. Backlog must make durable progress and dropped hints must be covered by a checkpoint scan. |
+| Fitz and Cassie | Fitz sends bounded replay pages and shares filter clauses. Full Fitz processor batches account for serialized payload bytes. Cassie typed paging materializes the requested rows with a 200-row limit. | Replay with wide events and mixed types, and Cassie page and transaction allocations with representative row widths. The row limit makes application row width part of the memory budget. |
+| Request transports | HTTP bounds generated JSON bodies and flushes streamed results incrementally. MCP bounds response size and operation time. Fitz limits requests in flight and bounds the pending queue. | Large results, slow readers, and cancellation through the normal HTTP, MCP, and RPC entry points. MCP tool handlers should bound their results before serialization. |
+| Storage adapters | The AWS, Azure, and Google adapters expose object response streams. The caller owns their disposal. | Large objects with a slow or canceled consumer and steady memory across repeated reads. |
+| Compiler and test hosts | Compiler caches follow Roslyn compilation lifetimes. In-memory stores retain test data for the fixture lifetime, and the in-memory Fitz RPC transport bounds unread reply frames. | Persistent compiler edits, fixture teardown, and blocked RPC writers. [Compiler qualification](compiler-benchmarks.md) |
 
 Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
 upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
@@ -439,10 +456,14 @@ Each native Linux Arm64 job builds both revisions with the candidate's benchmark
 the latest provider images, records their digests, and starts fresh providers for every independent process run. The app
 and providers have separate CPU cores. A warmup and six same-build observations precede
 six paired comparisons, with the two run orders used equally.
+The workflow checks the median of the six candidate-to-baseline ratios for command-append p95
+and mixed-traffic commit-to-visible p99. Either metric can increase by up to 10%.
 Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
 
 The workload starts the Accounts API and worker entry points. It sends demo-authenticated requests
 through the HTTP pipeline and compares Fitz KV and PostgreSQL projections backed by Fitz events.
+Read batches use four callers, matching the sample snapshot cache's pending-load budget for distinct
+accounts. Baseline and candidate use the same width and workload.
 Each row records elapsed time, individual HTTP latencies and body bytes, process-wide managed
 allocation and retained bytes after collection, provider call counts, and configured read-cache
 operations. Fitz counts requests from the broker metrics listener. PostgreSQL counts commands from

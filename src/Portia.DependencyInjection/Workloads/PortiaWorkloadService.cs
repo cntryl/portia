@@ -111,6 +111,7 @@ sealed class PortiaWorkloadService(
 
         // The host is sampled in real time, whatever clock the application schedules its work with.
         var hostPressure = new HostPressureMonitor(_passes, _hostPressureSampler, TimeProvider.System, _logger);
+        hostPressure.SampleNow(stoppingToken);
 
         if (!HasWorkloads)
         {

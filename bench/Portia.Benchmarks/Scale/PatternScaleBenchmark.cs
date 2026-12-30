@@ -448,7 +448,7 @@ sealed record PatternScaleOptions(
             Projectors: Int("projectors", smoke ? 4 : 215),
             Reactors: Int("reactors", smoke ? 4 : 258),
             Areas: Int("areas", smoke ? 2 : 40),
-            Limit: Seconds("limit", smoke ? 60 : qualify ? 6000 : 180),
+            Limit: Seconds("limit", smoke ? 60 : qualify ? 7800 : 180),
             Startup: Seconds("startup", smoke ? 30 : qualify ? 900 : 90),
             Idle: Seconds("idle", smoke ? 5 : 20),
             Samples: Int("samples", smoke ? 3 : 10),
@@ -512,9 +512,9 @@ sealed record PatternScaleOptions(
             throw new ArgumentException("--restart-broker requires --workers, the dedicated benchmark broker and current workers.");
 
         if (options.Qualify && (smoke || options.Tenants != 1000 || options.Projectors != 215 || options.Reactors != 258 ||
-                                options.Areas != 40 || options.Workers != 8 || options.Limit <= TimeSpan.FromMinutes(30)))
+                                options.Areas != 40 || options.Workers != 8 || options.Limit <= TimeSpan.FromHours(1)))
         {
-            throw new ArgumentException("--qualify requires 1,000 tenants, 215 projectors, 258 reactors, 40 areas, eight workers and time for startup, a 30-minute soak and recovery.");
+            throw new ArgumentException("--qualify requires 1,000 tenants, 215 projectors, 258 reactors, 40 areas, eight workers and time for startup, a one-hour soak and recovery.");
         }
 
         return options;

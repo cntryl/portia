@@ -7,6 +7,35 @@ public sealed class RecentWorkTests
 {
     const int Idle = 300;
 
+    /// <summary>Look-ahead holds only the newest hints that belong to the shard.</summary>
+    [Fact]
+    public async Task ShouldKeepBoundedOwnedHintsGivenAHotRealm()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var keys = Enumerable.Range(0, Idle).Select(StartingShard.Processor).ToArray();
+        var members = keys.ToHashSet();
+        var workloads = keys.Append(StartingShard.Processor(Idle)).Select(identity => new CoordinatedWorkload(identity.Name,
+            WorkloadScope.PerTenant, static (_, _) => Task.CompletedTask, Source: EventStreamPattern.ForTenant(identity.Name)));
+        var source = new RecentEvents();
+        await using var shard = new RecentWork(source, source, new WorkloadStreamIndex(workloads), null).Open(ct);
+        shard.Observe(new WorkloadPartition(keys, members.Contains));
+
+        // Act
+        foreach (var key in keys)
+            await source.CommitAndWaitForReadAsync(key);
+
+        await source.CommitAndWaitForReadAsync(StartingShard.Processor(Idle));
+        var hints = new List<WorkloadIdentity>();
+
+        while (shard.TryTake(out var next))
+            hints.Add(next);
+
+        // Assert
+        Assert.Equal(256, hints.Count);
+        Assert.Equal(keys.Reverse().Take(256), hints);
+    }
+
     /// <summary>An event committed while the shard had no owner still puts its processor first.</summary>
     [Fact]
     public async Task ShouldRunProcessorFirstGivenAnEventBeforeTheShardStarted()

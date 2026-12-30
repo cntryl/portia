@@ -4,6 +4,20 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.12
+
+- Workers try memory reclaim before restricting admission. At critical pressure they continue one
+  small pass at a time. A measured emergency reserve pauses new passes while leases keep renewing,
+  and fresh readings reopen admission automatically. Worker status and metrics report reclaim,
+  headroom, and retained scopes.
+- Fitz shares exclusion clauses across processors and bounds replay pages and materialized handler
+  batches by bytes. Untagged events, unknown schema versions, and checkpoint evidence retain their
+  existing handling.
+- Shards bound recent-work hints and release capacity callbacks when their wait ends. The in-memory
+  Fitz RPC transport applies backpressure to slow consumers.
+- The worker sizing guide covers glibc arena tuning and admission thresholds for small Linux
+  containers. [Worker sizing](docs/application-setup.md#size-small-linux-workers)
+
 ## 0.26.11
 
 - Worker admission discounts clean, reclaimable cgroup file cache, including active file cache.

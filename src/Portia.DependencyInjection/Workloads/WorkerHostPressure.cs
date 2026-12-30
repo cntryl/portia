@@ -36,7 +36,9 @@ public readonly struct WorkerHostPressureSample
         long memoryLimitBytes,
         bool memoryPressure,
         bool threadPoolStarved,
-        bool cpuThrottled
+        bool cpuThrottled,
+        bool? trustedMemoryHeadroom = null,
+        long? rawMemoryUsageBytes = null
     )
     {
         AvailableProcessorCount = availableProcessorCount;
@@ -45,6 +47,8 @@ public readonly struct WorkerHostPressureSample
         MemoryPressure = memoryPressure;
         ThreadPoolStarved = threadPoolStarved;
         CpuThrottled = cpuThrottled;
+        TrustedMemoryHeadroom = trustedMemoryHeadroom ?? memoryLimitBytes > 0;
+        RawMemoryUsageBytes = rawMemoryUsageBytes;
     }
 
     /// <summary>Gets the processor count visible to this process.</summary>
@@ -63,21 +67,34 @@ public readonly struct WorkerHostPressureSample
     public bool ThreadPoolStarved { get; }
 
     internal bool CpuThrottled { get; }
+    internal bool TrustedMemoryHeadroom { get; }
+    internal long? RawMemoryUsageBytes { get; }
+
+    internal long EmergencyReserve => Math.Max(1L, Math.Min(8L * 1024 * 1024, MemoryLimitBytes / 50));
+
+    internal bool MemoryLow => MemoryPressure || MemoryLimitBytes > 0 && AvailableMemoryBytes <= MemoryLimitBytes / 5;
+
+    internal bool MemoryEmergency => TrustedMemoryHeadroom && AvailableMemoryBytes <= EmergencyReserve;
+
+    internal int ProcessorCeiling(int ceiling) => (int)Math.Min(ceiling, Math.Max(1, AvailableProcessorCount) * 2L);
+
+    internal WorkerHostPressureSample IncludeCpuThrottling(bool throttled) => !throttled || CpuThrottled ? this :
+        new WorkerHostPressureSample(AvailableProcessorCount, AvailableMemoryBytes, MemoryLimitBytes, MemoryPressure,
+            ThreadPoolStarved, cpuThrottled: true, TrustedMemoryHeadroom, RawMemoryUsageBytes);
 
     internal int RecommendedConcurrency(int ceiling)
     {
-        var cpuTarget = Math.Max(1, AvailableProcessorCount) * 2L;
         var memoryTarget = MemoryLimitBytes <= 0
             ? ceiling
             : Math.Max(1, (int)Math.Min(ceiling, AvailableMemoryBytes / (128L * 1024 * 1024)));
-        return (int)Math.Max(1, Math.Min(ceiling, Math.Min(cpuTarget, memoryTarget)));
+        return Math.Min(ProcessorCeiling(ceiling), memoryTarget);
     }
 
     internal string? PressureReason => CpuThrottled
         ? "cpu_throttling"
-        : MemoryPressure && ThreadPoolStarved
+        : MemoryLow && ThreadPoolStarved
             ? "memory_and_thread_pool"
-            : MemoryPressure
+            : MemoryLow
                 ? "memory"
                 : ThreadPoolStarved
                     ? "thread_pool_starvation"
@@ -105,7 +122,9 @@ sealed class RuntimeWorkerHostPressureSampler(
         var memoryPressure = limit > 0 &&
                              ((memory.HighMemoryLoadThresholdBytes > 0 && load >= memory.HighMemoryLoadThresholdBytes) ||
                               available <= limit / 5);
-        var container = sampleContainer is null ? ReadContainerMemory(ContainerCounters.Value) : sampleContainer();
+        var container = sampleContainer is null
+            ? ReadContainerMemoryUsage(ContainerCounters.Value)
+            : FromEstimate(sampleContainer());
 
         if (container.Limit > 0)
         {
@@ -130,7 +149,10 @@ sealed class RuntimeWorkerHostPressureSampler(
                                 (availableWorkers == 0 || queued >= Math.Max(8L, ThreadPool.ThreadCount * 2L));
 
         return new WorkerHostPressureSample(availableProcessorCount, available, limit, memoryPressure,
-            threadPoolStarved, cpuThrottled);
+            threadPoolStarved, cpuThrottled, container.Limit > 0, container.Raw);
+
+        static (long Limit, long InUse, long? Raw) FromEstimate((long Limit, long InUse) value) =>
+            (value.Limit, value.InUse, null);
     }
 
     bool ReadContainerCpuThrottling()
@@ -262,7 +284,13 @@ sealed class RuntimeWorkerHostPressureSampler(
 
     internal static (long Limit, long InUse) ReadContainerMemory(IEnumerable<(string Usage, string Limit)> counters)
     {
-        (long Limit, long InUse) tightest = default;
+        var usage = ReadContainerMemoryUsage(counters);
+        return (usage.Limit, usage.InUse);
+    }
+
+    static (long Limit, long InUse, long? Raw) ReadContainerMemoryUsage(IEnumerable<(string Usage, string Limit)> counters)
+    {
+        (long Limit, long InUse, long? Raw) tightest = default;
 
         foreach (var (usagePath, limitPath) in counters)
         {
@@ -280,7 +308,7 @@ sealed class RuntimeWorkerHostPressureSampler(
                 var inUse = usage - ReadReclaimableFileCache(usagePath, usage);
 
                 if (tightest.Limit == 0 || limit - inUse < tightest.Limit - tightest.InUse)
-                    tightest = (limit, inUse);
+                    tightest = (limit, inUse, usage);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

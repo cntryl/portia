@@ -1,6 +1,9 @@
 using BenchmarkDotNet.Running;
 using Cntryl.Portia;
 
+if (args is ["accounts", "compare", var directory])
+    return AccountsLatencyQualification.Compare(directory);
+
 if (args is ["accounts", var provider, var artifact])
     return await AccountsBenchmark.RunAsync(provider, artifact);
 

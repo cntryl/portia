@@ -63,6 +63,13 @@ that lack filtering support use ordinary reads. Versioned projectors verify reta
 preparing a rebuild and can use filtered reads during replay. A filtered range separates contiguous
 handler groups. All groups in the page share one projection transaction.
 
+Processors share each exclusion clause and its encoded discriminator in memory. The current
+Fitz protocol sends the exclusion list with each filtered read. A compact filter must preserve
+delivery of untagged events and unrecognized schema versions.
+[Portia request-size issue](https://github.com/cntryl/portia/issues/838) ·
+[Fitz protocol](https://github.com/cntryl/fitz/issues/851) ·
+[Fitz .NET client](https://github.com/cntryl/fitz-dotnet/issues/175)
+
 For both full and filtered reads, Fitz stores the last scanned record's identity with the
 checkpoint. This includes a trailing unrelated event and the last record of a successful
 reactor prefix. Before resuming, Portia checks the recorded position against the source.

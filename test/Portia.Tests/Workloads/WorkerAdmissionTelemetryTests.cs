@@ -58,11 +58,13 @@ public sealed class WorkerAdmissionTelemetryTests
         gate.ObserveHostPressure(new WorkerHostPressureSample(2, 400, 512, false, false));
         gate.ObserveHostPressure(new WorkerHostPressureSample(2, 1, 512, true, false));
         gate.ObserveHostPressure(new WorkerHostPressureSample(2, 400, 512, false, false));
+        gate.ObserveHostPressure(new WorkerHostPressureSample(2, 400, 512, false, false));
 
         // Assert
         Assert.Equal(
         [
             ("portia.admission.target", 8), ("portia.admission.maximum", 8), ("portia.admission.memory_paused", 0),
+            ("portia.admission.target", 0), ("portia.admission.maximum", 8), ("portia.admission.memory_paused", 1),
             ("portia.admission.target", 0), ("portia.admission.maximum", 8), ("portia.admission.memory_paused", 1),
             ("portia.admission.target", 1), ("portia.admission.maximum", 8), ("portia.admission.memory_paused", 0)
         ], values);

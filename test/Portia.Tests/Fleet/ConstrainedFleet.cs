@@ -51,13 +51,13 @@ sealed class ConstrainedFleet : IAsyncDisposable
     internal CassieProjectionDatabase Projections { get; private set; } = null!;
 
     /// <summary>Starts the providers and creates the workers.</summary>
-    internal static async Task<ConstrainedFleet> CreateAsync(int workerCount, CancellationToken ct)
+    internal static async Task<ConstrainedFleet> CreateAsync(int workerCount, CancellationToken ct, string cpuQuota = "0.5")
     {
         var fleet = new ConstrainedFleet(workerCount);
 
         try
         {
-            await fleet.InitializeAsync(ct);
+            await fleet.InitializeAsync(cpuQuota, ct);
             return fleet;
         }
         catch
@@ -223,7 +223,7 @@ sealed class ConstrainedFleet : IAsyncDisposable
         }
     }
 
-    async Task InitializeAsync(CancellationToken ct)
+    async Task InitializeAsync(string cpuQuota, CancellationToken ct)
     {
         var (fitz, cassie) = (_name + "-fitz", _name + "-cassie");
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
@@ -273,7 +273,7 @@ sealed class ConstrainedFleet : IAsyncDisposable
 
         foreach (var (worker, id) in Workers.Zip(WorkerIds))
         {
-            await DockerAsync("create", "--name", worker, "--network", _name, "--cpus", "0.5",
+            await DockerAsync("create", "--name", worker, "--network", _name, "--cpus", cpuQuota,
                 "--memory", "512m", "--memory-swap", "512m", "--init",
                 "--mount", $"type=bind,source={workerFiles},target=/app,readonly",
                 "--mount", $"type=bind,source={_signals},target=/signals", WorkerImage,

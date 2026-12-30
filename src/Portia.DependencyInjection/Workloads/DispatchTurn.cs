@@ -33,6 +33,8 @@ sealed class DispatchTurn(WorkerAdmission admission, IEnumerable<string> depende
     /// <summary>Signals once the worker has capacity again, whether or not this step gets it.</summary>
     internal void WhenNotFull(Action changed) => admission.WhenNotFull(changed);
 
+    internal void StopWatchingCapacity(Action changed) => admission.StopWatchingCapacity(changed);
+
     internal void Begin(PassGate gate, Action changed)
     {
         lock (_sync)

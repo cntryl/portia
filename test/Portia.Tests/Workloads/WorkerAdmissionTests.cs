@@ -5,29 +5,31 @@ public sealed class WorkerAdmissionTests
 {
     /// <summary>Near exhaustion stops new admission until current memory headroom recovers.</summary>
     [Fact]
-    public async Task ShouldPauseAdmissionGivenCriticalMemoryPressure()
+    public async Task ShouldPauseAdmissionGivenEmergencyMemoryPressure()
     {
         // Arrange
         var clock = new ManualTestClock();
         var gate = new WorkerAdmission(2, clock);
         var ct = TestContext.Current.CancellationToken;
-        var critical = new WorkerHostPressureSample(1, 16L * 1024 * 1024, 512L * 1024 * 1024, true, false);
+        var emergency = new WorkerHostPressureSample(1, 7L * 1024 * 1024, 512L * 1024 * 1024, true, false);
+        var healthy = new WorkerHostPressureSample(1, 256L * 1024 * 1024, 512L * 1024 * 1024, false, false);
 
         // Act
-        gate.ObserveHostPressure(critical);
+        gate.ObserveHostPressure(emergency);
         var waiting = gate.EnterAsync([], false, ct);
         var admittedWhileCritical = waiting.IsCompleted;
         clock.Advance(TimeSpan.FromSeconds(2));
-        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256L * 1024 * 1024, 512L * 1024 * 1024, false, false));
+        gate.ObserveHostPressure(healthy);
+        gate.ObserveHostPressure(healthy);
         using var permit = await waiting.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         // Assert
         Assert.False(admittedWhileCritical);
     }
 
-    /// <summary>Low headroom pauses admission even when a sampler omits the pressure flag.</summary>
+    /// <summary>Critical headroom serializes admission even when a sampler omits the pressure flag.</summary>
     [Fact]
-    public void ShouldPauseAdmissionGivenLowHeadroomWithoutPressureFlag()
+    public void ShouldSerializeAdmissionGivenLowHeadroomWithoutPressureFlag()
     {
         // Arrange
         var gate = new WorkerAdmission(8, new ManualTestClock());
@@ -40,11 +42,11 @@ public sealed class WorkerAdmissionTests
         var observation = gate.ObserveWorker();
 
         // Assert
-        Assert.Equal(0, observation.Target);
+        Assert.Equal(1, observation.Target);
         Assert.Equal("host_memory_critical", observation.Reason);
     }
 
-    /// <summary>Critical memory recovery holds a hysteresis band before another pause can occur.</summary>
+    /// <summary>Critical admission stays serial until headroom leaves the recovery band.</summary>
     [Fact]
     public void ShouldHoldRecoveryBandGivenMemoryPressureFlaps()
     {
@@ -63,16 +65,17 @@ public sealed class WorkerAdmissionTests
         // Act
         gate.ObserveHostPressure(critical);
         gate.ObserveHostPressure(nearLimit);
-        var paused = gate.ObserveWorker();
+        var serial = gate.ObserveWorker();
         gate.ObserveHostPressure(recovered);
         var recovering = gate.ObserveWorker();
         gate.ObserveHostPressure(critical);
         var flapped = gate.ObserveWorker();
 
         // Assert
-        Assert.Equal(0, paused.Target);
+        Assert.Equal("host_memory_critical", serial.Reason);
         Assert.Equal(1, recovering.Target);
-        Assert.Equal(0, flapped.Target);
+        Assert.Equal("host_memory_recovery", recovering.Reason);
+        Assert.Equal("host_memory_critical", flapped.Reason);
     }
 
     /// <summary>Setting the wall clock back must not hold a recovered worker at reduced concurrency.</summary>
@@ -99,14 +102,14 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(4, gate.ObserveWorker().Target);
     }
 
-    /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
+    /// <summary>The processor ceiling bounds dependencies independently of the initial memory target.</summary>
     [Fact]
     public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()
     {
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton<IWorkerHostPressureSampler>(new RuntimeWorkerHostPressureSampler(
-            static () => (512L * 1024 * 1024, 225L * 1024 * 1024)));
+            static () => (512L * 1024 * 1024, 225L * 1024 * 1024), static () => (2, 1)));
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -114,9 +117,9 @@ public sealed class WorkerAdmissionTests
         var budget = admission.Observe([WorkerAdmission.Projections]).Single();
 
         // Assert
-        Assert.Equal(2, admission.Maximum);
+        Assert.Equal(4, admission.Maximum);
         Assert.Equal(2, admission.ObserveWorker().Target);
-        Assert.Equal(2, budget.Maximum);
+        Assert.Equal(4, budget.Maximum);
     }
 
     /// <summary>A half-CPU cgroup quota bounds admission below the host processor count.</summary>
@@ -380,7 +383,9 @@ public sealed class WorkerAdmissionTests
         var ct = TestContext.Current.CancellationToken;
         var gate = new WorkerAdmission(4, new ManualTestClock());
         IScheduledRequestAdmission schedules = gate;
-        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 16, 512, true, false));
+        var moderate = new WorkerHostPressureSample(1, 64, 512, true, false);
+        gate.ObserveHostPressure(moderate);
+        gate.ObserveHostPressure(moderate);
 
         for (var i = 0; i < 29; i++)
             gate.ObserveMissingSample();

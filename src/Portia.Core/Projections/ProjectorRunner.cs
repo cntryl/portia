@@ -156,6 +156,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         async ValueTask ReadFullAsync()
         {
             var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
+            var bufferedBytes = 0;
             await using var source = new ProcessorEventStream(_reader, identity, scan.Position, ct);
             source.Checkpoint = checkpoint;
 
@@ -169,10 +170,16 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                         return;
                     }
 
+                    var payloadBytes = source.PayloadBytes;
+
+                    if (records.Count != 0 && payloadBytes > ProcessorEventStream.MaxBatchPayloadBytes - bufferedBytes)
+                        await ProcessRecordsAsync().ConfigureAwait(false);
+
                     records.Add(source.Current);
+                    bufferedBytes += payloadBytes;
                     processed++;
 
-                    if (records.Count == batchSize)
+                    if (records.Count == batchSize || bufferedBytes >= ProcessorEventStream.MaxBatchPayloadBytes)
                         await ProcessRecordsAsync().ConfigureAwait(false);
 
                     if (processed >= options.MaxEventsPerPass ||
@@ -205,6 +212,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                     new ProcessorSource(last), records.Count).ConfigureAwait(false);
                 source.Checkpoint = checkpoint;
                 records.Clear();
+                bufferedBytes = 0;
             }
         }
 

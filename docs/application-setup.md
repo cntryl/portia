@@ -644,13 +644,32 @@ the worker.
 The default worker admission target uses available processors and memory headroom. An explicit
 `MaxConcurrentPasses` sets the starting target and ceiling. Sustained memory or thread pool
 pressure reduces local concurrency, workload starts, and the size of fresh processing passes.
-On Linux, the worker estimates available memory after allowing for clean filesystem cache on
-the active and inactive reclaim lists. Shared memory and dirty or writeback pages stay charged.
-If the cache statistics are unavailable, the worker uses the reported cgroup usage. Event 2010
-records entry into a pause or the minimum admission target with the observed headroom and reason.
 Healthy samples restore capacity gradually. The worker retains its leases and subscriptions,
 and replay preserves the recorded batch boundaries. Processor status shows the current target,
 ceiling, running and queued passes, and the reason for the latest adjustment.
+
+#### Size small Linux workers
+
+On glibc-based images, try `MALLOC_ARENA_MAX=2` and measure peak usage and catch-up time with
+your own workload. The setting limits glibc allocation arenas and applies to images such as
+Ubuntu. Alpine uses musl and has its own allocator. A reported warm-restart comparison on
+512 MiB Ubuntu workers observed about 45 MB less memory per worker after setting the arena limit.
+[Worker measurements](https://github.com/cntryl/portia/issues/839)
+
+On Linux, estimated headroom credits eligible clean filesystem cache. Shared memory stays charged,
+including `shmem` from .NET JIT and loader mappings. Dirty and writeback pages stay charged too.
+When cache statistics are unavailable, the worker uses reported cgroup usage.
+
+| Estimated headroom at 512 MiB | Worker response |
+| --- | --- |
+| 20% or less, about 102 MiB free | Try reclaim and reduce admission if pressure persists |
+| 5% or less, about 26 MiB free | Admit one small pass at a time above the emergency reserve |
+| 8 MiB or less | Pause new passes and keep leases renewing |
+
+Two trusted readings above 16 MiB reopen serial admission in this example. Headroom above 10%
+allows the normal target to recover. Event 2010 reports admission restrictions and event 2011
+reports reclaim time, managed memory, and headroom before and after collection.
+[Worker memory qualification](performance-and-scaling.md#qualify-worker-memory)
 
 When the directory supports `IResumableTenantDirectory`, Portia keeps one cursor across watch
 reconnects; its offset is in-process state and is not a durable restart checkpoint. Ordinary
