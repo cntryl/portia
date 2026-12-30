@@ -20,6 +20,57 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>Successive processor passes reuse a negotiated filter and still advance over excluded events.</summary>
+    [Fact]
+    public async Task ShouldReuseFilterGivenSuccessiveProcessorPages()
+    {
+        // Arrange
+        const uint filterReferenceCapability = 7;
+        const int inlineRead = 604;
+        const int registerFilter = 611;
+        const int referencedRead = 613;
+        var ct = TestContext.Current.CancellationToken;
+        await using var writer = await _broker.CreateClientAsync();
+        var operations = new ConcurrentQueue<int>();
+        await using var reader = new FitzClient(writer.Config with
+        {
+            TransportFactory = config => new RecordingTransport(
+                TransportResolver.Resolve(config with { TransportFactory = null }), operations.Enqueue)
+        });
+        await reader.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(5)), ct);
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited"));
+        var events = new FitzEventStore(reader.Stream, serializer);
+        var destination = new FitzEventStore(writer.Stream, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"filter-reference-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var selection = new[] { typeof(ValueChanged) };
+        await destination.AppendAsync(stream, 0,
+        [
+            DomainEventSeed.Attach(new ValueAudited("excluded"), id, 1),
+            DomainEventSeed.Attach(new ValueChanged(2), id, 2)
+        ], ct);
+        var expectReferences = Environment.GetEnvironmentVariable("FITZ_TEST_REQUIRE_FILTER_REFERENCES") == "true"
+                               || reader.CapabilityIds.Contains(filterReferenceCapability);
+
+        // Act
+        var first = await events.ReadProcessorPageAsync(pattern, EventCursor.Start, selection, 3, ct);
+        await destination.AppendAsync(stream, 2, [DomainEventSeed.Attach(new ValueChanged(3), id, 3)], ct);
+        var second = await events.ReadProcessorPageAsync(pattern, first!.NextCursor, selection, 2, ct);
+
+        // Assert
+        Assert.Equal(new ValueChanged(2), Assert.Single(first.Events).Event);
+        Assert.Equal(2, first.Scanned);
+        Assert.True(first.CaughtUp);
+        Assert.Equal(new ValueChanged(3), Assert.Single(second!.Events).Event);
+        Assert.Equal(1, second.Scanned);
+        Assert.True(second.CaughtUp);
+        Assert.Equal(await destination.GetTailCursorAsync(pattern, ct), second.NextCursor);
+        var expectedReads = expectReferences ? new[] { registerFilter, referencedRead, referencedRead } : [inlineRead, inlineRead];
+        Assert.Equal(expectedReads, operations.Where(operation => operation is inlineRead or registerFilter or referencedRead));
+    }
+
     /// <summary>Replay advances past a single event larger than its requested page budget.</summary>
     [Fact]
     public async Task ShouldKeepReplayProgressGivenEventExceedsPageBudget()
