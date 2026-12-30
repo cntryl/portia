@@ -6,6 +6,64 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>A large event catalog contributes one immutable clause for each distinct exclusion.</summary>
+    [Fact]
+    public void ShouldShareExclusionsGivenManyProcessorSelectionsAndCatalogVersions()
+    {
+        // Arrange
+        const int exclusions = 1024;
+        const int processors = 64;
+        Type[] tags = [typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(int),
+            typeof(uint), typeof(long), typeof(ulong), typeof(float), typeof(double), typeof(decimal)];
+        var catalog = new DomainEventTypeCatalog().Register<ValueChanged>(1, "test.value.changed")
+            .Register<ValueAudited>(1, "test.value.audited");
+        var register = typeof(DomainEventTypeCatalog).GetMethod(nameof(DomainEventTypeCatalog.Register))!;
+
+        for (var index = 0; index < exclusions; index++)
+        {
+            var type = typeof(CatalogEvent<,,>).MakeGenericType(tags[index / 144], tags[index / 12 % 12], tags[index % 12]);
+            _ = register.MakeGenericMethod(type).Invoke(catalog, [index + 1, "test.catalog.event"]);
+        }
+
+        var store = new FitzEventStore(new ProgressClient(new StreamReadBatch([], 0, 0, true)), TestJson.DomainSerializer(catalog));
+
+        // Act
+        var filters = Enumerable.Range(0, processors).Select(index => store.CreateProcessorFilter(
+            [index % 2 == 0 ? typeof(ValueChanged) : typeof(ValueAudited)])!).ToArray();
+        var uniqueClauses = filters.SelectMany(filter => filter.Clauses).Distinct(ReferenceEqualityComparer.Instance).Count();
+
+        // Assert
+        Assert.All(filters, filter => Assert.Equal(exclusions + 1, filter.Clauses.Count));
+        Assert.Equal(exclusions + 2, uniqueClauses);
+        Assert.Same(filters[0].Clauses[^1].Value, filters[1].Clauses[^1].Value);
+    }
+
+    sealed record CatalogEvent<TFirst, TSecond, TThird> : DomainEvent;
+
+    /// <summary>Fitz must apply a byte budget before returning either kind of replay page.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldBoundReplayBytesGivenFilteredOrFullRead(bool filtered)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new ProgressClient(new StreamReadBatch([], 0, 0, true));
+        var catalog = new DomainEventTypeCatalog().Register<ValueChanged>(1, "test.value.changed")
+            .Register<ValueAudited>(1, "test.value.audited");
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(catalog));
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        if (filtered)
+            await store.ReadProcessorPageAsync(pattern, EventCursor.Start, [typeof(ValueChanged)], 512, ct);
+        else
+            _ = await store.ReadAsync(pattern, ct: ct).ToListAsync(ct);
+
+        // Assert
+        Assert.Equal(256UL * 1024, Assert.Single(client.ByteBudgets));
+    }
+
     /// <summary>Pages share a filter while the catalog and handler selection still describe the same events.</summary>
     [Fact]
     public async Task ShouldReuseFilterGivenRepeatedReadsAndRefreshGivenChangedSelection()

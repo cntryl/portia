@@ -47,7 +47,7 @@ public sealed class WorkerHostPressureRegressionTests
     [InlineData(0, 170, 0, 170)]
     [InlineData(0, 0, 170, 170)]
     [InlineData(0, 0, 0, 0)]
-    public void ShouldPauseGivenFilePagesCannotBeReclaimed(int shared, int dirty, int writeback, int active)
+    public void ShouldSerializeGivenFilePagesCannotBeReclaimed(int shared, int dirty, int writeback, int active)
     {
         // Arrange
         using var container = new MemoryCounters(512, 491);
@@ -64,7 +64,7 @@ public sealed class WorkerHostPressureRegressionTests
         // Assert
         Assert.Equal(21 * MiB, sample.AvailableMemoryBytes);
         Assert.True(sample.MemoryPressure);
-        Assert.Equal(0, status.Target);
+        Assert.Equal(1, status.Target);
         Assert.Equal("host_memory_critical", status.Reason);
     }
 
@@ -137,7 +137,7 @@ public sealed class WorkerHostPressureRegressionTests
         gate.ObserveHostPressure(sampler.Sample());
         var reduced = gate.ObserveWorker();
         container.WriteUsage(509);
-        container.WriteStats(490, 19, active: 19);
+        container.WriteStats(506, 3, active: 3);
         gate.ObserveHostPressure(sampler.Sample());
         var paused = gate.ObserveWorker();
 
@@ -146,7 +146,7 @@ public sealed class WorkerHostPressureRegressionTests
         Assert.Equal(1, reduced.Target);
         Assert.StartsWith("host_memory", reduced.Reason);
         Assert.Equal(0, paused.Target);
-        Assert.Equal("host_memory_critical", paused.Reason);
+        Assert.Equal("host_memory_emergency", paused.Reason);
     }
 
     /// <summary>A worker logs pressure at its admission floor and on entry into a full pause.</summary>
@@ -160,9 +160,10 @@ public sealed class WorkerHostPressureRegressionTests
         var gate = new WorkerAdmission(2, clock);
         var logger = new CapturingLogger();
         var moderate = new WorkerHostPressureSample(2, 96, 512, true, false);
-        var critical = new WorkerHostPressureSample(2, 10, 512, true, false);
-        var sampler = new SampleSequence([moderate, moderate, moderate, critical, critical]);
-        var loop = new HostPressureMonitor(gate, sampler, clock, logger).RunAsync(lifetime.Token);
+        var critical = new WorkerHostPressureSample(2, 5, 512, true, false);
+        var sampler = new SampleSequence([moderate, moderate, moderate, moderate, critical, critical]);
+        var loop = new HostPressureMonitor(gate, sampler, clock, logger, new HostMemoryReclaimer(clock, static () => { }))
+            .RunAsync(lifetime.Token);
 
         // Act
         try
@@ -179,9 +180,9 @@ public sealed class WorkerHostPressureRegressionTests
         }
 
         // Assert
-        Assert.Collection(logger.Entries,
+        Assert.Collection(logger.Entries.Where(entry => entry.Level == LogLevel.Warning),
             entry => AssertPressure(entry.Level, entry.Message, "host_memory", 96),
-            entry => AssertPressure(entry.Level, entry.Message, "host_memory_critical", 10));
+            entry => AssertPressure(entry.Level, entry.Message, "host_memory_emergency", 5));
     }
 
     /// <summary>Sustained pressure needs current evidence before direct schedules are shed indefinitely.</summary>
@@ -267,7 +268,7 @@ public sealed class WorkerHostPressureRegressionTests
 
         // Assert
         Assert.True(continued);
-        Assert.Equal(0, gate.ObserveWorker().Target);
+        Assert.Equal(1, gate.ObserveWorker().Target);
     }
 
     static void AssertPressure(LogLevel level, string message, string reason, int available)
@@ -290,7 +291,7 @@ public sealed class WorkerHostPressureRegressionTests
 
         public WorkerHostPressureSample Sample() => _calls++ == 0
             ? throw new IOException("sample unavailable")
-            : new WorkerHostPressureSample(2, 10, 512, true, false);
+            : new WorkerHostPressureSample(2, 16, 512, true, false);
     }
 
     sealed class ThrowingLogger : ILogger

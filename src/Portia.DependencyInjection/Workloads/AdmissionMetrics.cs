@@ -16,7 +16,14 @@ static class AdmissionMetrics
         "Passes the worker admits at once without host pressure");
 
     static readonly Gauge<long> MemoryPaused = PortiaTelemetry.Meter.CreateGauge<long>("portia.admission.memory_paused",
-        null, "1 while critically low memory pauses admission, otherwise 0");
+        null, "1 while the worker protects its emergency memory reserve, otherwise 0");
+
+    static readonly Gauge<long> MemoryLimit = PortiaTelemetry.Meter.CreateGauge<long>("portia.worker.memory.limit", "By");
+    static readonly Gauge<long> MemoryHeadroom = PortiaTelemetry.Meter.CreateGauge<long>("portia.worker.memory.headroom", "By");
+    static readonly Gauge<long> MemoryUsage = PortiaTelemetry.Meter.CreateGauge<long>("portia.worker.memory.cgroup.usage", "By");
+    static readonly Histogram<double> ReclaimDuration = PortiaTelemetry.Meter.CreateHistogram("portia.worker.memory.reclaim.duration",
+        "s", null, null, PortiaTelemetry.LatencyBuckets);
+    static readonly Histogram<long> ReclaimHeadroom = PortiaTelemetry.Meter.CreateHistogram<long>("portia.worker.memory.reclaim.headroom", "By");
 
     // A failing listener cannot abort admission or leak an already granted permit.
     internal static void Record(string reason)
@@ -48,6 +55,38 @@ static class AdmissionMetrics
             Target.Record(target);
             Maximum.Record(maximum);
             MemoryPaused.Record(memoryPaused ? 1 : 0);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    internal static void RecordMemory(WorkerHostPressureSample sample)
+    {
+        try
+        {
+            if (sample.MemoryLimitBytes > 0)
+            {
+                var source = new KeyValuePair<string, object?>("portia.source", sample.TrustedMemoryHeadroom ? "measured" : "gc");
+                MemoryLimit.Record(sample.MemoryLimitBytes, source);
+                MemoryHeadroom.Record(sample.AvailableMemoryBytes, source);
+            }
+
+            if (sample.RawMemoryUsageBytes is { } usage)
+                MemoryUsage.Record(usage);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    internal static void RecordReclaim(HostMemoryReclaimer.Attempt attempt)
+    {
+        try
+        {
+            var outcome = new KeyValuePair<string, object?>("portia.outcome", attempt.Outcome);
+            ReclaimDuration.Record(attempt.Duration.TotalSeconds, outcome);
+            ReclaimHeadroom.Record(attempt.AdditionalHeadroom, outcome);
         }
         catch (Exception)
         {

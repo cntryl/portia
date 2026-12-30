@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -10,11 +11,12 @@ namespace Cntryl.Portia;
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
 public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer,
-    IProjectionRebuildSource, IFilteredProcessorSource, IRecentStreamSource
+    IProjectionRebuildSource, IFilteredProcessorSource, IRecentStreamSource, IProcessorReplaySource
 {
     const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
-    const ulong ProgressReadByteBudget = 256 * 1024;
+    // Fitz can prefetch one additional page. The broker includes a larger record alone if it fits one frame.
+    const ulong ReadByteBudget = 256 * 1024;
     readonly Func<IStreamClient> _appends;
     readonly TimeProvider _clock;
     readonly ILogger<FitzEventStore>? _logger;
@@ -22,6 +24,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     readonly IStreamClient _streams;
     readonly FitzEventWakeups _wakeups;
     readonly ConditionalWeakTable<IReadOnlyList<Type>, ProcessorFilter> _processorFilters = [];
+    readonly ConcurrentDictionary<(string Name, int Version), StreamFilterClause> _exclusions = [];
 
     // Realm and area positions this store has seen inside the source, per pattern route. Older brokers
     // expose no realm or area head, so an empty read cannot tell a caught-up cursor from one beyond the
@@ -103,11 +106,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         // Exclude only exact schema versions with a known incompatible CLR type. Untagged records
         // and versions absent from this catalog still take the ordinary deserialization path.
         var clauses = serializer.DescribeExcludedEvents(eventTypes)
-            .Select(discriminator => new StreamFilterClause
+            .Select(discriminator => _exclusions.GetOrAdd(discriminator, static excluded => new StreamFilterClause
             {
                 Kind = StreamFilterClauseKind.NotEquals,
-                Value = EncodeDiscriminator(discriminator)
-            })
+                Value = EncodeDiscriminator(excluded)
+            }))
             .ToArray();
         var filter = clauses.Length == 0 ? null : new StreamFilterSet { Clauses = Array.AsReadOnly(clauses) };
         _processorFilters.AddOrUpdate(eventTypes, new ProcessorFilter(eventTypes.ToArray(), catalogSize, filter));
@@ -321,6 +324,19 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         EventStreamPattern pattern,
         EventCursor cursor,
         CancellationToken ct
+    ) => ReadPatternAsync(pattern, cursor, static (record, _) => record, ct);
+
+    IAsyncEnumerable<ProcessorReplayRecord> IProcessorReplaySource.ReadReplayAsync(
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        CancellationToken ct
+    ) => ReadPatternAsync(pattern, cursor, static (record, bytes) => new ProcessorReplayRecord(record, bytes), ct);
+
+    IAsyncEnumerable<T> ReadPatternAsync<T>(
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        Func<DomainEventRecord, int, T> select,
+        CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(pattern);
@@ -337,7 +353,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             nameof(pattern),
             "pattern",
             () => (route, offset, bound),
-            (item, nextOffset, binding) => MapPatternRecord(item, pattern, offset, nextOffset, binding),
+            (item, nextOffset, binding) => select(MapPatternRecord(item, pattern, offset, nextOffset, binding), item.Record!.Body.Length),
             ct);
     }
 
@@ -504,7 +520,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 // Metadata gives the source position, but cannot establish whether retention has
                 // withheld an event inside those bounds. Verify a bounded range before counting it.
                 var resourcePage = await ReadBatchAsync(pattern.ToString(), offset,
-                        Math.Min(head - offset, ReadPageSize), maxBytes: ProgressReadByteBudget, ct: ct)
+                        Math.Min(head - offset, ReadPageSize), ct: ct)
                     .ConfigureAwait(false);
                 var observed = InspectProgressRecords(pattern, offset, resourcePage.Items, exclusiveHead: head);
                 lowerBound = observed.Count;
@@ -535,8 +551,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
 
             var patternPage = await ReadBatchAsync(pattern.ToString(), offset,
-                    Math.Min(patternHead - offset, ReadPageSize),
-                    maxBytes: ProgressReadByteBudget, ct: ct)
+                    Math.Min(patternHead - offset, ReadPageSize), ct: ct)
                 .ConfigureAwait(false);
             var patternRecords = InspectProgressRecords(pattern, offset, patternPage.Items,
                 exclusiveHead: patternHead);
@@ -549,8 +564,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
         // Older brokers do not expose pattern metadata. Inspect one bounded page without
         // deserializing application payloads.
-        var legacyPage = await ReadBatchAsync(pattern.ToString(), offset, ReadPageSize,
-                maxBytes: ProgressReadByteBudget, ct: ct)
+        var legacyPage = await ReadBatchAsync(pattern.ToString(), offset, ReadPageSize, ct: ct)
             .ConfigureAwait(false);
         var records = InspectProgressRecords(pattern, offset, legacyPage.Items);
 
@@ -596,7 +610,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
         while (offset < head)
         {
-            var page = await ReadBatchAsync(route, offset, head - offset, maxBytes: ProgressReadByteBudget, ct: ct)
+            var page = await ReadBatchAsync(route, offset, head - offset, ct: ct)
                 .ConfigureAwait(false);
 
             foreach (var record in page.Records)
@@ -632,8 +646,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         // Empty reads initialize their cursor from the requested offset. Verify one preceding
         // position before calling a nonzero checkpoint caught up: the checkpoint may be ahead
         // of a restored or replaced source. This adds at most one source entry to the probe.
-        var preceding = await ReadBatchAsync(pattern.ToString(), offset - 1, 1,
-            maxBytes: ProgressReadByteBudget, ct: ct).ConfigureAwait(false);
+        var preceding = await ReadBatchAsync(pattern.ToString(), offset - 1, 1, ct: ct).ConfigureAwait(false);
         var observed = InspectProgressRecords(pattern, offset - 1, preceding.Items, countFrom: offset);
 
         if (!preceding.CaughtUp)
@@ -925,12 +938,12 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
     // Both reads share this page loop. Only a null source, record mapping, and next-page offset
     // math record a fault; resolving the initial route and offset leaves the outcome untouched.
-    async IAsyncEnumerable<DomainEventRecord> ReadPagesAsync(
+    async IAsyncEnumerable<T> ReadPagesAsync<T>(
         object? source,
         string sourceName,
         string telemetryTarget,
         Func<(string Route, ulong StartOffset, FitzEventCursor.Binding? Binding)> open,
-        Func<StreamReadItem, ulong, FitzEventCursor.Binding, DomainEventRecord> map,
+        Func<StreamReadItem, ulong, FitzEventCursor.Binding, T> map,
         [EnumeratorCancellation] CancellationToken ct
     )
     {
@@ -963,7 +976,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             try
             {
                 batches = _streams.ReadAsync(route, startOffset, StreamReadMode.Replay,
-                    new StreamReadOptions { BatchSize = ReadPageSize }, ct).GetAsyncEnumerator(ct);
+                    new StreamReadOptions { BatchSize = ReadPageSize, MaxBytes = ReadByteBudget }, ct).GetAsyncEnumerator(ct);
             }
             catch (Exception ex)
             {
@@ -999,7 +1012,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 foreach (var item in page.Items)
                 {
-                    DomainEventRecord result;
+                    T result;
 
                     try
                     {
@@ -1069,22 +1082,20 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         string route,
         ulong offset,
         ulong limit,
-        ulong? maxBytes = null,
         StreamFilterSet? filter = null,
         CancellationToken ct = default
-    ) => ReadBatchAsync(_streams, route, offset, limit, maxBytes, filter, ct);
+    ) => ReadBatchAsync(_streams, route, offset, limit, filter, ct);
 
     static async ValueTask<StreamReadBatch> ReadBatchAsync(
         IStreamClient streams,
         string route,
         ulong offset,
         ulong limit,
-        ulong? maxBytes = null,
         StreamFilterSet? filter = null,
         CancellationToken ct = default
     )
     {
-        var options = new StreamReadOptions { BatchSize = limit, MaxBytes = maxBytes, Filter = filter };
+        var options = new StreamReadOptions { BatchSize = limit, MaxBytes = ReadByteBudget, Filter = filter };
         return await streams.ReadAsync(route, offset, StreamReadMode.Replay, options, ct)
             .FirstAsync(ct).ConfigureAwait(false);
     }

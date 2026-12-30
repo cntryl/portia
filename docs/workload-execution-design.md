@@ -69,16 +69,21 @@ The ceiling applies to each worker, and pressure halves only the matching depend
 only explicit pool-full or capacity refusals; ordinary business errors should not reduce admission.
 The aggregate resource budget still needs to account for every replica.
 
-At critical memory pressure, the worker stops admitting new passes and lets held permits drain.
-If the measurements then fail for 30 samples in a row, it admits one pass at a time until one succeeds.
-It does the same when memory is still critical and nothing has held a permit for `StallThreshold`, because
-no remaining work could free memory by finishing.
-Critical pause uses measured container headroom, independent of a sampler's pressure flag. It enters
-below 5% and recovers above 10%, then restarts with a one-permit ramp. Worker status reports the
-current target and pause reason. A permit covers the work through scope cleanup.
-Unless `MaxConcurrentPasses` is configured, automatic admission also applies the container's
-cgroup CPU quota, CPU throttling, and memory headroom to the worker ceiling.
-The effective quota also bounds tenant, single-process, and Fitz sharded startup fan-out.
+When the worker observes memory pressure, it can request an aggressive compacting collection and
+resample headroom before reducing admission. Collection cooldown is shared across the process. It
+starts at 30 seconds and grows to five minutes for slow, failed, or ineffective attempts.
+
+At 5% headroom or less, the worker admits one pass at a time and caps a fresh pass at 32 events.
+The next eligible pass can start when the current scope finishes. Existing scopes keep counting
+after they give back admission capacity, including during separate schema preparation. Passes
+yield at a batch boundary. Above 10% headroom, normal targets recover gradually.
+
+At the emergency reserve, the lower of 2% of the measured limit and 8 MiB, new passes wait. Two
+trusted readings above twice the reserve reopen serial admission. Missing readings keep the stop
+in place and produce warnings. Lease renewal has its own lifetime and holds no pass permit.
+
+The automatic ceiling uses the processor quota and the configured maximum. Headroom constrains the
+current target and its startup fan-out, so a worker can take advantage of a live memory-limit increase.
 
 Cassie releases the ordinary processing connection and admission slots before waiting for
 the database's single schema lane. It opens a separate connection, checks the claim and
@@ -87,6 +92,8 @@ reacquires its permits before continuing. Prepared versions skip this lane.
 
 Inspect `Execution.Admission` locally or via Fitz for target, maximum, in-flight and waiting
 counts, and adjustment time and reason.
+Readiness also reports `worker_admission_retained`, the scopes and granted passes still consuming
+memory, including work that returned its logical permit.
 The meter records `portia.admission.decision` with `portia.reason` values `reduction`, `recovery`,
 and `saturation`, plus queue time by dependency and gauges for the current target,
 maximum and memory pause. [Instruments](observability.md#instruments)
@@ -96,6 +103,8 @@ maximum and memory pause. [Instruments](observability.md#instruments)
 
 Each admitted pass opens a fresh scope, loads the stored checkpoint, and reads the next events. An
 idle workload stops there and commits nothing. A pass with events runs each batch and commits once.
+Fitz bounds each replay request by count and bytes. Full replay also bounds a materialized handler
+batch to 1 MiB of encoded event bodies. A supported event that exceeds a limit can advance by itself.
 
 A projector commits its read-model updates with its checkpoint. A reactor saves its checkpoint after
 the batch's effects succeed. The save compares the stored checkpoint with the one the pass loaded,

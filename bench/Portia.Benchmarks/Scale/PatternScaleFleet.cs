@@ -278,7 +278,7 @@ static partial class PatternScaleFleet
                 var soakStarted = Stopwatch.GetTimestamp();
                 var nextProbe = TimeSpan.FromMinutes(1);
 
-                while (Stopwatch.GetElapsedTime(soakStarted) < TimeSpan.FromMinutes(30))
+                while (Stopwatch.GetElapsedTime(soakStarted) < TimeSpan.FromHours(1))
                 {
                     EnsureNoUnexpectedExits(workers, "soak");
 
@@ -410,9 +410,17 @@ static partial class PatternScaleFleet
         }
     }
 
-    static void RequireHeadroom(IEnumerable<Worker> workers, int expected) =>
+    static void RequireHeadroom(List<Worker> workers, int expected)
+    {
         PatternScaleQualification.RequireMemoryHeadroom(workers.Select(worker =>
             (worker.PeakCgroupMemory, worker.HasExpectedLimits)), expected);
+
+        foreach (var worker in workers)
+        {
+            if (worker.OomEvents != 0)
+                throw new InvalidOperationException($"Worker {worker.Index} did not report zero cgroup OOM events ({worker.OomEvents}).");
+        }
+    }
 
     static async Task StopWorkersAsync(List<Worker> workers, PatternScaleBenchmark.PhaseLog log)
     {
@@ -456,6 +464,7 @@ static partial class PatternScaleFleet
     {
         var first = new List<double>();
         var all = new List<double>();
+        var durable = new List<double>();
         var failures = new Dictionary<string, int>(StringComparer.Ordinal);
 
         for (var sample = 0; sample < options.Samples; sample++)
@@ -465,6 +474,7 @@ static partial class PatternScaleFleet
             var id = Guid.NewGuid();
             var probe = probes[id] = new ProbeState(shape.ProcessorsInArea(area));
             var aggregate = Uuid.CreateVersion4();
+            long committed = 0;
             string outcome;
 
             try
@@ -472,6 +482,7 @@ static partial class PatternScaleFleet
                 probe.Appended = DateTimeOffset.UtcNow.UtcTicks;
                 await events.AppendAsync(new EventStreamAddress(tenant, area, aggregate.ToString()), 0,
                     [DomainEventSeed.Attach(new ScaleBenchmarkEvent(id), aggregate, 1)], ct);
+                committed = Stopwatch.GetTimestamp();
                 outcome = await Task.WhenAny(probe.Done.Task, Task.Delay(options.Probe, ct)) == probe.Done.Task
                     ? "handled"
                     : "timed_out";
@@ -484,6 +495,7 @@ static partial class PatternScaleFleet
             if (outcome == "handled")
             {
                 await durability.VerifyAsync(tenant, area, id, options.Probe, ct);
+                durable.Add(Stopwatch.GetElapsedTime(committed).TotalMilliseconds);
                 first.Add(TimeSpan.FromTicks(probe.First - probe.Appended).TotalMilliseconds);
                 all.Add(TimeSpan.FromTicks(probe.Last - probe.Appended).TotalMilliseconds);
             }
@@ -500,6 +512,7 @@ static partial class PatternScaleFleet
             failures,
             appendToFirstMs = Percentiles(first),
             appendToAllMs = Percentiles(all),
+            commitToVerifiedMs = Percentiles(durable),
             duplicateHandling = probes.Values.Sum(probe => Math.Max(0, probe.Handled - probe.Expected))
         });
 
@@ -577,11 +590,13 @@ static partial class PatternScaleFleet
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
                     cgroupMemoryBytes = CgroupValue("memory.current"),
                     cgroupPeakMemoryBytes = CgroupValue("memory.peak"),
+                    cgroupOomEvents = CgroupOomEvents(),
                     cgroupMemoryLimitBytes = CgroupValue("memory.max"),
                     cgroupCpuMax = CgroupText("cpu.max"),
                     cgroupSwapMaxBytes = CgroupValue("memory.swap.max"),
                     managedHeapBytes = GC.GetTotalMemory(false),
                     managedCommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes,
+                    gcPauseMilliseconds = GC.GetTotalPauseDuration().TotalMilliseconds,
                     allocatedBytes = GC.GetTotalAllocatedBytes(),
                     exceptions = exceptions.Top(5),
                     samples = exceptions.Samples(3)
@@ -628,6 +643,20 @@ static partial class PatternScaleFleet
         {
             return "";
         }
+    }
+
+    static long CgroupOomEvents()
+    {
+        foreach (var line in CgroupText("memory.events").Split('\n'))
+        {
+            if (line.StartsWith("oom ", StringComparison.Ordinal) &&
+                long.TryParse(line.AsSpan(4), CultureInfo.InvariantCulture, out var count))
+            {
+                return count;
+            }
+        }
+
+        return -1;
     }
 
     static long Active(IEnumerable<Worker> workers) => workers.Where(worker => !worker.Killed).Sum(worker => worker.Active);
@@ -702,6 +731,8 @@ static partial class PatternScaleFleet
         long _workingSet;
         long _cgroupMemory;
         long _peakCgroupMemory;
+        long _oomEvents = -1;
+        double _gcPauseMilliseconds;
         long _managedHeap;
         long _managedCommitted;
         long _allocated;
@@ -753,6 +784,7 @@ static partial class PatternScaleFleet
         internal double CpuSeconds => Volatile.Read(ref _cpu);
         internal long CgroupMemory => Interlocked.Read(ref _cgroupMemory);
         internal long PeakCgroupMemory => Interlocked.Read(ref _peakCgroupMemory);
+        internal long OomEvents => Interlocked.Read(ref _oomEvents);
         internal bool UnexpectedExit => !Killed && (_process.HasExited || _reader.IsCompleted);
         internal string? Image { get; private set; }
         internal bool HasExpectedLimits => _memoryLimit == 512L * 1_048_576 && _swapLimit == 0 && _cpuLimit == "50000 100000";
@@ -859,6 +891,8 @@ static partial class PatternScaleFleet
             workingSetMegabytes = Interlocked.Read(ref _workingSet),
             cgroupMemoryBytes = CgroupMemory,
             peakCgroupMemoryBytes = PeakCgroupMemory,
+            cgroupOomEvents = OomEvents,
+            gcPauseMilliseconds = Volatile.Read(ref _gcPauseMilliseconds),
             cgroupMemoryMegabytes = CgroupMemory / 1_048_576,
             peakCgroupMemoryMegabytes = PeakCgroupMemory / 1_048_576,
             managedHeapMegabytes = Interlocked.Read(ref _managedHeap) / 1_048_576,
@@ -953,6 +987,13 @@ static partial class PatternScaleFleet
                         Interlocked.Exchange(ref _workingSet, root.GetProperty("workingSetMegabytes").GetInt64());
                         Interlocked.Exchange(ref _cgroupMemory, root.GetProperty("cgroupMemoryBytes").GetInt64());
                         Interlocked.Exchange(ref _peakCgroupMemory, root.GetProperty("cgroupPeakMemoryBytes").GetInt64());
+
+                        if (root.TryGetProperty("cgroupOomEvents", out var oom))
+                            Interlocked.Exchange(ref _oomEvents, oom.GetInt64());
+
+                        if (root.TryGetProperty("gcPauseMilliseconds", out var pause))
+                            Volatile.Write(ref _gcPauseMilliseconds, pause.GetDouble());
+
                         Interlocked.Exchange(ref _managedHeap, root.GetProperty("managedHeapBytes").GetInt64());
                         Interlocked.Exchange(ref _managedCommitted, root.GetProperty("managedCommittedBytes").GetInt64());
                         Interlocked.Exchange(ref _allocated, root.GetProperty("allocatedBytes").GetInt64());

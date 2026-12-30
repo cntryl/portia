@@ -13,6 +13,7 @@ namespace Cntryl.Portia;
 sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource source, WorkloadStreamIndex index, ILogger? logger)
 {
     const int EventsPerRealm = 64;
+    const int MaximumHintsPerShard = 256;
 
     // Looking up a realm costs about as much as one pass, so it only pays when it can reorder several.
     internal const int MinimumProcessors = 8;
@@ -101,6 +102,7 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
         readonly Dictionary<string, RealmWatch> _watches = [with(StringComparer.Ordinal)];
         readonly Dictionary<string, Task> _stopping = [with(StringComparer.Ordinal)];
         HashSet<string> _realms = [];
+        WorkloadPartition? _membership;
         long _sequence;
 
         /// <summary>Reconciles watches against the shard's current realms.</summary>
@@ -110,26 +112,21 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
                 .CountBy(static realm => realm, StringComparer.Ordinal)
                 .Where(static realm => realm.Value >= MinimumProcessors)
                 .Select(static realm => realm.Key).ToHashSet(StringComparer.Ordinal);
-            var departed = false;
 
             foreach (var realm in _realms.Except(realms))
-            {
                 StopWatch(realm);
-                departed = true;
-            }
 
-            if (departed)
+            lock (_gate)
             {
-                lock (_gate)
-                {
-                    foreach (var (identity, found) in _found)
-                    {
-                        if (realms.Contains(found.Realm))
-                            continue;
+                _membership = membership;
 
-                        _ = _order.Remove(found);
-                        _ = _found.Remove(identity);
-                    }
+                foreach (var (identity, found) in _found)
+                {
+                    if (realms.Contains(found.Realm) && membership.Contains(identity))
+                        continue;
+
+                    _ = _order.Remove(found);
+                    _ = _found.Remove(identity);
                 }
             }
 
@@ -168,14 +165,12 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
         /// <summary>Ends the watches once every processor has started and has its own subscription.</summary>
         internal void Stop()
         {
-            if (_watches.Count == 0)
-                return;
-
             foreach (var realm in _watches.Keys)
                 StopWatch(realm);
 
             lock (_gate)
             {
+                _membership = null;
                 _found.Clear();
                 _order.Clear();
             }
@@ -230,12 +225,12 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
             }
         }
 
-        // One place per processor, moved forward by a newer event, so this never outgrows the shard.
+        // Keep only recent hints for owned processors. The ordinary membership scan covers dropped hints.
         void Add(string realm, WorkloadIdentity identity, ulong committedAt, CancellationToken stop)
         {
             lock (_gate)
             {
-                if (stop.IsCancellationRequested)
+                if (stop.IsCancellationRequested || _membership?.Contains(identity) != true)
                     return;
 
                 if (_found.TryGetValue(identity, out var previous))
@@ -244,6 +239,14 @@ sealed class RecentWork(IDomainEventNotifier notifier, IRecentStreamSource sourc
                         return;
 
                     _ = _order.Remove(previous);
+                }
+                else if (_found.Count == MaximumHintsPerShard && _order.Max is { } oldest)
+                {
+                    if (oldest.CommittedAt >= committedAt)
+                        return;
+
+                    _ = _order.Remove(oldest);
+                    _ = _found.Remove(oldest.Identity);
                 }
 
                 _ = _order.Add(_found[identity] = new Found(identity, committedAt, ++_sequence, realm));

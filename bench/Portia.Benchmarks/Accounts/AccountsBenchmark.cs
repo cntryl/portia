@@ -46,7 +46,9 @@ static class AccountsBenchmark
         if (provider == "Postgres")
             settings["ConnectionStrings:AccountsProjection"] = Required("PORTIA_ACCOUNTS_POSTGRES");
 
-        var width = smoke ? 4 : 32;
+        // The Accounts snapshot cache can admit four distinct loads. Keep the same offered width
+        // for both cache policies so the latency rows measure completed requests under bounded load.
+        const int width = 4;
         var rounds = smoke ? 3 : 64;
         var backlog = smoke ? 16 : 512;
         var rows = new List<Row>();

@@ -162,8 +162,18 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 // A pass waits for the worker itself, so nothing else here could be admitted either.
                 if (active.Keys.FirstOrDefault(static entry => entry.Assignment.Turn is { WorkerFull: true }) is { } full)
                 {
-                    full.Assignment.Turn!.WhenNotFull(pulse);
-                    await WaitUntilAsync(changed, reconcileAt).ConfigureAwait(false);
+                    var turn = full.Assignment.Turn!;
+                    turn.WhenNotFull(pulse);
+
+                    try
+                    {
+                        await WaitUntilAsync(changed, reconcileAt).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        turn.StopWatchingCapacity(pulse);
+                    }
+
                     continue;
                 }
 

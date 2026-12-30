@@ -261,9 +261,9 @@ public sealed class WorkerIsolationTests
         Assert.Equal(beforeRejoin + 1, otherAnnouncements);
     }
 
-    /// <summary>A pause needs current evidence. Without any, the worker resumes slowly instead of staying silent.</summary>
+    /// <summary>Missing samples cannot establish that the emergency reserve is available again.</summary>
     [Fact]
-    public async Task ShouldResumeGivenSamplerFailsDuringMemoryPause()
+    public async Task ShouldKeepEmergencyStopAndWarnGivenSamplerFails()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -280,7 +280,7 @@ public sealed class WorkerIsolationTests
         await AdvanceUntilAsync(clock, () => sampler.Calls >= 5, ct);
         var briefly = gate.ObserveWorker().Target;
         await AdvanceUntilAsync(clock, () => sampler.Calls >= 60, ct);
-        var resumed = gate.ObserveWorker();
+        var missing = gate.ObserveWorker();
         gate.ObserveHostPressure(new WorkerHostPressureSample(4, 1, 1024, false, false));
         var measured = gate.ObserveWorker().Target;
         await lifetime.CancelAsync();
@@ -289,10 +289,11 @@ public sealed class WorkerIsolationTests
         // Assert
         Assert.Equal(0, paused);
         Assert.Equal(0, briefly);
-        Assert.Equal(1, resumed.Target);
-        Assert.Equal("host_pressure_unknown", resumed.Reason);
+        Assert.Equal(0, missing.Target);
+        Assert.Equal("host_memory_emergency", missing.Reason);
         Assert.Equal(0, measured);
-        Assert.InRange(logger.Entries.Count, 1, 10);
+        Assert.Contains(logger.Entries, entry => entry.Message.Contains("trusted headroom reading", StringComparison.Ordinal));
+        Assert.InRange(logger.Entries.Count, 2, 14);
     }
 
     /// <summary>A bootstrap that still waits for its first turn is outstanding work, so the worker is not ready.</summary>

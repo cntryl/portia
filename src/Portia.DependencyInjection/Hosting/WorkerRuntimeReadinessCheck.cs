@@ -70,6 +70,7 @@ sealed class WorkerRuntimeReadinessCheck(
             data["worker_admission_paused"] = worker.Target == 0;
             data["worker_admission_maximum"] = worker.Maximum;
             data["worker_admission_in_flight"] = worker.InFlight;
+            data["worker_admission_retained"] = admission.RetainedPasses;
             data["worker_admission_queued"] = worker.Queued;
             data["worker_admission_reason"] = worker.Reason;
             data["worker_admission_adjusted_at"] = worker.AdjustedAt;

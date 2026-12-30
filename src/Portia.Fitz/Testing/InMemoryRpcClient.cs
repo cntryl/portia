@@ -185,7 +185,7 @@ public sealed class InMemoryRpcClient(TimeProvider timeProvider) : IRpcClient
     sealed class WorkerInvocation : IRpcResponseWriter, IDisposable
     {
         readonly Lock _gate = new();
-        readonly Channel<RpcResponseFrame> _frames = Channel.CreateUnbounded<RpcResponseFrame>();
+        readonly Channel<RpcResponseFrame> _frames = Channel.CreateBounded<RpcResponseFrame>(1);
         readonly CancellationTokenSource _workerCancellation = new();
         readonly TaskCompletionSource<RpcCancellationOutcome> _cancellation;
         readonly CancellationTokenRegistration _callerRegistration;
@@ -225,24 +225,47 @@ public sealed class InMemoryRpcClient(TimeProvider timeProvider) : IRpcClient
             _ = DisposeWorkerAsync();
         }
 
-        public ValueTask SendAsync(ReadOnlyMemory<byte> body, bool isFinal, CancellationToken ct = default)
+        public async ValueTask SendAsync(ReadOnlyMemory<byte> body, bool isFinal, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            lock (_gate)
+
+            if (isFinal && body.IsEmpty)
+            {
+                lock (_gate)
+                {
+                    RequireOpen();
+                    Complete();
+                    return;
+                }
+            }
+
+            while (await _frames.Writer.WaitToWriteAsync(ct).ConfigureAwait(false))
+            {
+                lock (_gate)
+                {
+                    RequireOpen();
+                    ct.ThrowIfCancellationRequested();
+
+                    // Another writer can use the slot first. Take a copy only once the slot is ours.
+                    if (_frames.Reader.Count != 0)
+                        continue;
+
+                    _ = _frames.Writer.TryWrite(new RpcResponseFrame(body.ToArray(), _sequence++));
+
+                    if (isFinal)
+                        Complete();
+
+                    return;
+                }
+            }
+
+            throw new InvalidOperationException("The RPC call has already completed.");
+
+            void RequireOpen()
             {
                 if (_terminal)
                     throw new InvalidOperationException("The RPC call has already completed.");
-
-                var sequence = _sequence++;
-
-                if (!isFinal || !body.IsEmpty)
-                    _ = _frames.Writer.TryWrite(new RpcResponseFrame(body.ToArray(), sequence));
-
-                if (isFinal)
-                    Complete();
             }
-
-            return ValueTask.CompletedTask;
         }
 
         async Task RunAsync(

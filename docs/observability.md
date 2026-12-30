@@ -132,6 +132,11 @@ dimensions.
 | `portia.admission.target` | Gauge | `{pass}` | none |
 | `portia.admission.maximum` | Gauge | `{pass}` | none |
 | `portia.admission.memory_paused` | Gauge | none | none |
+| `portia.worker.memory.limit` | Gauge | `By` | `portia.source` |
+| `portia.worker.memory.headroom` | Gauge | `By` | `portia.source` |
+| `portia.worker.memory.cgroup.usage` | Gauge | `By` | none |
+| `portia.worker.memory.reclaim.duration` | Histogram | `s` | `portia.outcome` |
+| `portia.worker.memory.reclaim.headroom` | Histogram | `By` | `portia.outcome` |
 | `portia.read_cache.operation` | Counter | `{operation}` | `portia.cache.name`, `portia.operation` |
 | `portia.tenant_directory.operation.duration` | Histogram | `s` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.tenant_directory.event.count` | Counter | `{event}` | `portia.operation`, `portia.phase`, `portia.outcome` |

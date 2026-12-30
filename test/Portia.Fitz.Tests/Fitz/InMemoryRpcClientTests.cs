@@ -6,6 +6,52 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class InMemoryRpcClientTests
 {
+    /// <summary>A slow consumer limits queued replies, and disposal frees a blocked writer.</summary>
+    [Fact]
+    public async Task ShouldBackpressureAndCancelProducerGivenCallerLeavesFramesUnread()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var rpc = new InMemoryRpcClient();
+        var thirdWrite = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var producerEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var worker = await rpc.RegisterWorkerAsync("rpc://test", async (_, writer, deadline) =>
+        {
+            try
+            {
+                await writer.SendAsync(new byte[] { 1 }, false, deadline);
+                await writer.SendAsync(new byte[] { 2 }, false, deadline);
+                var sending = writer.SendAsync(new byte[] { 3 }, false, deadline).AsTask();
+                thirdWrite.SetResult(sending);
+                await sending;
+            }
+            finally
+            {
+                producerEnded.SetResult();
+            }
+        }, ct: ct);
+        var call = rpc.CallStreamingAsync("rpc://test", ReadOnlyMemory<byte>.Empty, ct);
+
+        // Act
+        bool hasFirst;
+        bool waited;
+
+        await using (var frames = call.GetAsyncEnumerator(ct))
+        {
+            hasFirst = await frames.MoveNextAsync();
+            var sending = await thirdWrite.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            waited = !sending.IsCompleted;
+        }
+
+        await producerEnded.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var cancellation = await call.Cancellation.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.True(hasFirst);
+        Assert.True(waited);
+        Assert.Equal(RpcCancellationOutcome.Forwarded, cancellation);
+    }
+
     /// <summary>Fitz 2 calls carry their budget and complete their cancellation result.</summary>
     [Fact]
     public async Task ShouldExposeCompletionAndBudgetGivenFitzInterface()

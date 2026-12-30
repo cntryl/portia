@@ -20,6 +20,116 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>Replay advances past a single event larger than its requested page budget.</summary>
+    [Fact]
+    public async Task ShouldKeepReplayProgressGivenEventExceedsPageBudget()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueAudited>(1, "test.value.audited"));
+        var events = new FitzEventStore(client.Stream, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"byte-budget-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var body = new string('x', 320 * 1024);
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueAudited(body), id, 1)], ct);
+        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(7), id, 2)], ct);
+
+        // Act
+        var head = await events.ReadProcessorPageAsync(pattern, EventCursor.Start, [typeof(ValueAudited)], 8, ct);
+        var tail = await events.ReadProcessorPageAsync(pattern, head!.NextCursor, [typeof(ValueAudited)], 8, ct);
+        var replay = await events.ReadAsync(pattern, ct: ct).ToListAsync(ct);
+
+        // Assert
+        Assert.Equal(body.Length, Assert.IsType<ValueAudited>(Assert.Single(head.Events).Event).Reason.Length);
+        Assert.Equal(1, head.Scanned);
+        Assert.False(head.CaughtUp);
+        Assert.Empty(tail!.Events);
+        Assert.Equal(1, tail.Scanned);
+        Assert.True(tail.CaughtUp);
+        Assert.Equal(2, replay.Count);
+        Assert.Equal(head.NextCursor, replay[0].NextCursor);
+        Assert.Equal(tail.NextCursor, replay[1].NextCursor);
+    }
+
+    /// <summary>Filtering cannot hide a schema version the reader has yet to understand.</summary>
+    [Fact]
+    public async Task ShouldReportNewerSchemaGivenFilteredReadAndSharedExclusions()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var reader = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueAudited>(1, "test.value.audited").Register<ValueChanged>(1, "test.value.changed")));
+        var writer = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueAudited>(2, "test.value.audited")));
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"unknown-schema-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var selection = new[] { typeof(ValueAudited) };
+        _ = reader.CreateProcessorFilter([typeof(ValueAudited)]);
+        await writer.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueAudited("new schema"), id, 1)], ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => reader.ReadProcessorPageAsync(pattern, EventCursor.Start, selection, 8, ct).AsTask());
+
+        // Assert
+        Assert.IsType<NewerEventSchemaVersionException>(error);
+    }
+
+    /// <summary>Full replay commits a bounded materialized batch even when its transport uses many pages.</summary>
+    [Fact]
+    public async Task ShouldCommitBoundedPayloadBatchesGivenFullReplayOfWideEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueAudited>(1, "test.value.audited"));
+        var events = new FitzEventStore(client.Stream, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"batch-budget-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var body = new string('x', 320 * 1024);
+
+        for (var index = 0UL; index < 4; index++)
+            await events.AppendAsync(stream, index, [DomainEventSeed.Attach(new ValueAudited(body), id, index + 1)], ct);
+
+        var target = new RecordingProjectionTarget();
+        var projector = TestProcessors.Projector(new AuditedProjector(), target, pattern, "byte-bounded");
+        var reaction = new AuditedReactor();
+        var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://portia/state/byte-bounded-replay");
+        var reactor = TestProcessors.Reactor(reaction, checkpoints, pattern, "byte-bounded");
+
+        // Act
+        var projected = await new ProjectorRunner(events).RunAsync(projector, ProjectionCheckpoint.Start, ct: ct);
+        var reacted = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(2, target.CommittedCursors.Count);
+        Assert.Equal([3, 1], reaction.BatchSizes);
+        Assert.Equal(projected, reacted);
+        Assert.Equal(await events.GetTailCursorAsync(pattern, ct), reacted.Cursor);
+    }
+
+    internal sealed class AuditedProjector : IProjectorHandler<ValueAudited>
+    {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueAudited> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    internal sealed class AuditedReactor : IBatchReactorHandler<ValueAudited>
+    {
+        internal List<int> BatchSizes { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueAudited>> contexts, CancellationToken ct)
+        {
+            BatchSizes.Add(contexts.Count);
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
     /// <summary>Dependency readiness includes a borrowed coordination connection only when Fitz owns fleet decisions.</summary>
     [Theory]
     [InlineData(false)]

@@ -729,39 +729,39 @@ public sealed class WorkerDeadlockTests
         Assert.Equal(2, started);
     }
 
-    /// <summary>A memory pause frees nothing once no work is running, so it cannot wait for memory forever.</summary>
+    /// <summary>Stall detection cannot override a measured emergency when the worker drains.</summary>
     [Fact]
-    public async Task ShouldAdmitOneAtATimeGivenMemoryStaysCriticalWithNothingRunning()
+    public async Task ShouldKeepEmergencyStoppedGivenAllPassesDrain()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var clock = new ManualTestClock();
         var gate = new WorkerAdmission(4, clock);
-        var critical = new WorkerHostPressureSample(4, 1, 1024, false, false);
+        var emergency = new WorkerHostPressureSample(4, 1, 1024, false, false);
         var running = await gate.EnterAsync([], false, ct);
-        gate.ObserveHostPressure(critical);
-        var first = gate.EnterAsync([], false, ct);
-        var second = gate.EnterAsync([], false, ct);
+        gate.ObserveHostPressure(emergency);
+        var first = gate.EnterAsync([], false, pending.Token);
 
         // Act
         clock.Advance(gate.StallThreshold);
-        gate.ObserveHostPressure(critical);
+        gate.ObserveHostPressure(emergency);
         var whileRunning = first.IsCompleted;
         running.Dispose();
-        gate.ObserveHostPressure(critical);
+        gate.ObserveHostPressure(emergency);
         var justDrained = first.IsCompleted;
         clock.Advance(gate.StallThreshold);
-        gate.ObserveHostPressure(critical);
-        var admitted = await Record.ExceptionAsync(() => first.WaitAsync(TimeSpan.FromSeconds(2), ct));
-        gate.ObserveHostPressure(critical);
-        var both = second.IsCompleted;
+        gate.ObserveHostPressure(emergency);
+        var admitted = first.IsCompleted;
+        await pending.CancelAsync();
+        var canceled = await Record.ExceptionAsync(() => first);
 
         // Assert
         Assert.False(whileRunning);
         Assert.False(justDrained);
-        Assert.Null(admitted);
-        Assert.False(both);
-        Assert.Equal("host_memory_critical", gate.ObserveWorker().Reason);
+        Assert.False(admitted);
+        Assert.IsAssignableFrom<OperationCanceledException>(canceled);
+        Assert.Equal("host_memory_emergency", gate.ObserveWorker().Reason);
     }
 
     static async Task<DispatchTurn> BeginAsync(WorkerAdmission gate, CancellationToken ct)

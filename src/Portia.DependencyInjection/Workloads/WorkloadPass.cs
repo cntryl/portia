@@ -156,6 +156,7 @@ sealed partial class WorkloadPass(
         if (permit is null)
             return new Result(Disposition.AdmissionDeferred);
 
+        using var retained = permit;
         var admissionWait = Stopwatch.GetElapsedTime(waiting);
         using var work = registration.Descriptor.Kind == ProcessorKinds.Projector && !flushSkipped
             ? new AbandonableWork(ct) : null;
@@ -181,7 +182,7 @@ sealed partial class WorkloadPass(
                         throw new PreparationDeferredException();
 
                     UntrackPermit();
-                    permit.Dispose();
+                    permit.ReleaseForPreparation();
                     observation?.Set("processing", "prepare_schema", next: "prepare_version");
 
                     try
@@ -194,7 +195,7 @@ sealed partial class WorkloadPass(
                     }
 
                     observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
-                    permit = await gate.EnterAsync(_dependencies, true, token).ConfigureAwait(false);
+                    permit = await gate.EnterAsync(_dependencies, true, token, continuation: true).ConfigureAwait(false);
                     Attach(permit, work);
                     ct.ThrowIfCancellationRequested();
                 };

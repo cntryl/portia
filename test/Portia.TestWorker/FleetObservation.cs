@@ -21,7 +21,10 @@ readonly record struct FleetObservation(
     bool MemoryLimited,
     int IncompleteBootstraps,
     long LeaseReleases,
-    long LeaseLosses)
+    long LeaseLosses,
+    string? AdmissionReason = null,
+    long PeakMemoryBytes = 0,
+    long OomEvents = 0)
 {
     internal bool Recovered => Started && !Pressured && !MemoryLimited && Target == Maximum;
 }
