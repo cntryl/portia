@@ -4,6 +4,8 @@ namespace Cntryl.Portia;
 public sealed class McpToolOptions
 {
     readonly Dictionary<string, McpJsonPropertyDescription> _propertyDescriptions = [with(StringComparer.Ordinal)];
+    bool _hasConflictingDestructiveHints;
+    bool _hasConflictingOpenWorldHints;
 
     /// <summary>Overrides the request discriminator used as the tool name.</summary>
     internal string? Name { get; private set; }
@@ -17,11 +19,15 @@ public sealed class McpToolOptions
     /// <summary>Gets or sets whether the tool may destructively change state.</summary>
     internal bool? DestructiveHint { get; private set; }
 
+    internal bool HasConflictingDestructiveHints => _hasConflictingDestructiveHints;
+
     /// <summary>Gets or sets whether repeating the same call has no additional effect.</summary>
     internal bool? IdempotentHint { get; private set; }
 
     /// <summary>Gets or sets whether the tool may interact with entities outside a closed domain.</summary>
     internal bool? OpenWorldHint { get; private set; }
+
+    internal bool HasConflictingOpenWorldHints => _hasConflictingOpenWorldHints;
 
     internal McpVisibilityKind Access { get; private set; }
 
@@ -106,7 +112,14 @@ public sealed class McpToolOptions
     /// <summary>Marks the tool as capable of destructive state changes.</summary>
     public McpToolOptions Destructive()
     {
-        DestructiveHint = true;
+        SetDestructiveHint(true);
+        return this;
+    }
+
+    /// <summary>States that the tool does not perform destructive state changes.</summary>
+    public McpToolOptions NonDestructive()
+    {
+        SetDestructiveHint(false);
         return this;
     }
 
@@ -120,8 +133,27 @@ public sealed class McpToolOptions
     /// <summary>Marks the tool as interacting with entities outside a closed domain.</summary>
     public McpToolOptions OpenWorld()
     {
-        OpenWorldHint = true;
+        SetOpenWorldHint(true);
         return this;
+    }
+
+    /// <summary>States that the tool interacts only within a closed domain.</summary>
+    public McpToolOptions ClosedWorld()
+    {
+        SetOpenWorldHint(false);
+        return this;
+    }
+
+    void SetDestructiveHint(bool value)
+    {
+        _hasConflictingDestructiveHints |= DestructiveHint is { } current && current != value;
+        DestructiveHint = value;
+    }
+
+    void SetOpenWorldHint(bool value)
+    {
+        _hasConflictingOpenWorldHints |= OpenWorldHint is { } current && current != value;
+        OpenWorldHint = value;
     }
 }
 

@@ -50,8 +50,19 @@ public abstract class McpToolRegistration
         Title = options.Title;
         var readOnly = typeof(IReadOnlyRequest).IsAssignableFrom(requestType);
 
+        if (options.HasConflictingDestructiveHints)
+        {
+            throw new InvalidOperationException(
+                $"MCP tool '{Name}' cannot declare both destructive and non-destructive hints.");
+        }
+
         if (readOnly && options.DestructiveHint == true)
             throw new InvalidOperationException($"MCP tool '{Name}' cannot declare a destructive hint for read-only request '{requestType}'.");
+
+        if (options.HasConflictingOpenWorldHints)
+        {
+            throw new InvalidOperationException($"MCP tool '{Name}' cannot declare both open-world and closed-world hints.");
+        }
 
         ReadOnly = readOnly ? true : options.DestructiveHint == true ? false : null;
         Destructive = readOnly ? false : options.DestructiveHint;
