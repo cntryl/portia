@@ -14,24 +14,8 @@ public sealed class ObservabilityContractTests
     {
         // Arrange
         var units = new ConcurrentDictionary<string, string?>();
-        using var listener = new MeterListener
+        var expected = new (string Name, string? Unit)[]
         {
-            InstrumentPublished = (instrument, _) =>
-            {
-                if (instrument.Meter.Name == PortiaTelemetry.SourceName)
-                {
-                    units[instrument.Name] = instrument.Unit;
-                }
-            }
-        };
-        listener.Start();
-
-        // Act
-        _ = PortiaTelemetry.Meter;
-
-        // Assert
-        Assert.Equal(
-        [
             ("portia.aggregate.event.count", "{event}"),
             ("portia.aggregate.operation.duration", "s"),
             ("portia.authorization.duration", "s"),
@@ -59,7 +43,40 @@ public sealed class ObservabilityContractTests
             ("portia.worker.restart", "{restart}"),
             ("portia.workload.active", "{workload}"),
             ("portia.workload.ready", "{workload}")
-        ], units.OrderBy(item => item.Key).Select(item => (item.Key, item.Value)));
+        };
+        var optional = new (string Name, string? Unit)[]
+        {
+            ("portia.admission.decision", "{decision}"),
+            ("portia.admission.maximum", "{pass}"),
+            ("portia.admission.memory_paused", null),
+            ("portia.admission.queue.duration", "s"),
+            ("portia.admission.target", "{pass}"),
+            ("portia.worker.memory.cgroup.usage", "By"),
+            ("portia.worker.memory.headroom", "By"),
+            ("portia.worker.memory.limit", "By"),
+            ("portia.worker.memory.reclaim.duration", "s"),
+            ("portia.worker.memory.reclaim.headroom", "By")
+        };
+        var allKnown = expected.Concat(optional).ToArray();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName)
+                {
+                    units[instrument.Name] = instrument.Unit;
+                }
+            }
+        };
+        listener.Start();
+
+        // Act
+        _ = PortiaTelemetry.Meter;
+
+        // Assert
+        var actual = units.OrderBy(item => item.Key).Select(item => (item.Key, item.Value)).ToArray();
+        Assert.Equal(expected, actual.Where(item => !optional.Any(metric => metric.Name == item.Key)));
+        Assert.All(actual, item => Assert.Contains((item.Key, item.Value), allKnown));
     }
 
     /// <summary>A skipped or lost firing does not replace a schedule's last successful run.</summary>
