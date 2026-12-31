@@ -4,6 +4,12 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.14
+
+- Update Fitz .NET to 4.7.4. SDK send and receive buffers are bounded, full receive buffers recover
+  by discarding unread messages from the largest consumers, and schedule selector results stream
+  with bounded collection. RPC cleanup and receive recovery are more reliable.
+
 ## 0.26.13
 
 - Update Fitz .NET to 4.7.3. When the broker supports filter references, repeated processor reads
