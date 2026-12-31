@@ -59,7 +59,10 @@ failures. Document those on the request and its handler, and keep guards and aut
 for enforcing policy. Use `DescribedAs(...)` to override the generated request summary when needed.
 
 Portia derives the read-only tool hint from `IReadOnlyRequest`. A destructive hint on a
-read-only request fails during tool registration. Hosts select tools and their visibility
+read-only request fails during tool registration. A write can declare `.NonDestructive()` to
+publish `destructiveHint: false`; `.Destructive()` publishes `true`. `.ClosedWorld()` publishes
+`openWorldHint: false`; `.OpenWorld()` publishes `true`. Opposing declarations on one tool fail
+during registration with the tool name in the error. Hosts select tools and their visibility
 explicitly. Presentation options can supply other annotations.
 
 ```csharp
@@ -73,6 +76,20 @@ explicitly. Presentation options can supply other annotations.
 
 MCP annotations are client hints, never authorization or execution policy.
 Portia never automatically retries commands, including tools marked `Idempotent()`.
+
+Clients assign defaults when a hint is omitted. Portia preserves omission unless a request type or
+tool option supplies a value:
+
+| Omitted hint | Client default | Portia declaration |
+| --- | --- | --- |
+| `destructiveHint` | `true` | `.Destructive()` or `.NonDestructive()` |
+| `openWorldHint` | `true` | `.OpenWorld()` or `.ClosedWorld()` |
+| `readOnlyHint` | `false` | Derived as `true` from `IReadOnlyRequest` |
+| `idempotentHint` | `false` | `.Idempotent()` |
+
+The generated `McpToolRegistration` exposes nullable `ReadOnly`, `Destructive`, `Idempotent`, and
+`OpenWorld` values. A host composition test can inspect these declarations and require an explicit
+choice where the client's default is not suitable.
 
 ## Tool visibility
 
@@ -99,8 +116,9 @@ the caller is not swallowed. The policy runs once per tool for each `tools/list`
 Visibility only narrows discovery and invocation. The request's authorizers still decide every dispatch.
 
 A composition test can enumerate `McpToolRegistration` from the host's services and inspect
-`Visibility` and `VisibilityPolicyType`. `Default` identifies an omitted choice, so a test can
-require an explicit declaration even when the endpoint's default happens to be acceptable.
+`Visibility`, `VisibilityPolicyType`, and the nullable annotation values. `Default` identifies an
+omitted choice, so a test can require an explicit declaration even when the endpoint's default
+happens to be acceptable.
 Inspecting these declarations requires no policy activation. Run list and call tests with
 representative actors to prove the resulting visibility and authorization decisions.
 

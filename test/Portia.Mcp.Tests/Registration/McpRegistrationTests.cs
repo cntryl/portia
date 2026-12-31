@@ -161,6 +161,99 @@ public sealed class McpRegistrationTests
     }
 
     [Fact]
+    public async Task ShouldReturnExplicitFalseHintsGivenAdditiveClosedWorldWrite()
+    {
+        // Arrange
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        _ = builder.Services.AddPortia()
+            .AddRequestHandler<RejectGreetingHandler>()
+            .AddRequestHandler<DocumentedGreetingHandler>()
+            .AddMcpTool<RejectGreeting>(tool => tool.NonDestructive().ClosedWorld())
+            .AddMcpTool<DocumentedGreeting>()
+            .AddMcpHttp();
+        await using var app = builder.Build();
+        UseTestActor(app);
+        _ = app.MapPortiaMcp().AllowAnonymous();
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        using var client = app.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(
+                /*lang=json,strict*/ """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""",
+                Encoding.UTF8, "application/json")
+        };
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        client.DefaultRequestHeaders.Accept.ParseAdd("text/event-stream");
+
+        // Act
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = Assert.Single(body.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+            line => line.StartsWith("data: ", StringComparison.Ordinal));
+        using var json = JsonDocument.Parse(data["data: ".Length..]);
+        var tools = json.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
+        var tool = Assert.Single(tools, item => item.GetProperty("name").GetString() == "greetings.reject");
+        var annotations = tool.GetProperty("annotations");
+        Assert.False(annotations.GetProperty("destructiveHint").GetBoolean());
+        Assert.False(annotations.GetProperty("openWorldHint").GetBoolean());
+        Assert.False(annotations.TryGetProperty("readOnlyHint", out _));
+
+        var unchanged = Assert.Single(tools, item => item.GetProperty("name").GetString() == "greetings.documented");
+        var unchangedAnnotations = unchanged.GetProperty("annotations");
+        Assert.False(unchangedAnnotations.TryGetProperty("readOnlyHint", out _));
+        Assert.False(unchangedAnnotations.TryGetProperty("destructiveHint", out _));
+        Assert.False(unchangedAnnotations.TryGetProperty("idempotentHint", out _));
+        Assert.False(unchangedAnnotations.TryGetProperty("openWorldHint", out _));
+    }
+
+    [Theory]
+    [InlineData("destructive-first")]
+    [InlineData("non-destructive-first")]
+    [InlineData("open-world-first")]
+    [InlineData("closed-world-first")]
+    public void ShouldRejectOpposingToolHintsGivenContradictoryDeclarations(string declarations)
+    {
+        // Arrange
+        const string toolName = "greetings.write";
+        var application = new ServiceCollection().AddPortia().AddRequestHandler<RejectGreetingHandler>();
+
+        // Act
+        var error = Record.Exception(() => application.AddMcpTool<RejectGreeting>(tool =>
+        {
+            _ = tool.Named(toolName);
+
+            switch (declarations)
+            {
+                case "destructive-first":
+                    _ = tool.Destructive().NonDestructive();
+                    break;
+                case "non-destructive-first":
+                    _ = tool.NonDestructive().Destructive();
+                    break;
+                case "open-world-first":
+                    _ = tool.OpenWorld().ClosedWorld();
+                    break;
+                case "closed-world-first":
+                    _ = tool.ClosedWorld().OpenWorld();
+                    break;
+            }
+
+        }));
+
+        // Assert
+        var invalidOperation = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(toolName, invalidOperation.Message);
+        Assert.Contains(declarations.StartsWith("open-world", StringComparison.Ordinal) ||
+                        declarations.StartsWith("closed-world", StringComparison.Ordinal)
+            ? "open-world"
+            : "destructive", invalidOperation.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void ShouldRejectDestructiveHintGivenReadOnlyRequest()
     {
         // Arrange
