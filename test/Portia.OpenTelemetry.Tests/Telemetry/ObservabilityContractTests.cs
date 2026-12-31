@@ -32,6 +32,11 @@ public sealed class ObservabilityContractTests
         // Assert
         Assert.Equal(
         [
+            ("portia.admission.decision", "{decision}"),
+            ("portia.admission.maximum", "{pass}"),
+            ("portia.admission.memory_paused", null),
+            ("portia.admission.queue.duration", "s"),
+            ("portia.admission.target", "{pass}"),
             ("portia.aggregate.event.count", "{event}"),
             ("portia.aggregate.operation.duration", "s"),
             ("portia.authorization.duration", "s"),
@@ -56,6 +61,11 @@ public sealed class ObservabilityContractTests
             ("portia.transport.operation.duration", "s"),
             ("portia.transport.trace_context.invalid", "{request}"),
             ("portia.worker.failure", "{failure}"),
+            ("portia.worker.memory.cgroup.usage", "By"),
+            ("portia.worker.memory.headroom", "By"),
+            ("portia.worker.memory.limit", "By"),
+            ("portia.worker.memory.reclaim.duration", "s"),
+            ("portia.worker.memory.reclaim.headroom", "By"),
             ("portia.worker.restart", "{restart}"),
             ("portia.workload.active", "{workload}"),
             ("portia.workload.ready", "{workload}")
