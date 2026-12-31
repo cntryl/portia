@@ -4,6 +4,11 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.12
+
+- Update Fitz to 4.7.4. This release bounds SDK send and receive buffers, improves recovery when
+  receive buffers fill, and fixes RPC cleanup and receive buffer recovery.
+
 ## 0.26.11
 
 - Worker admission discounts clean, reclaimable cgroup file cache, including active file cache.

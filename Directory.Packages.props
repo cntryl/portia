@@ -22,8 +22,8 @@
     <PackageVersion Include="Cntryl.Conventions.CodeFixes" Version="$(ConventionsPackageVersion)" />
     <PackageVersion Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" />
     <PackageVersion Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" />
-    <PackageVersion Include="Cntryl.Fitz.Core" Version="4.7.2" />
-    <PackageVersion Include="Cntryl.Fitz.Extensions" Version="4.7.2" />
+    <PackageVersion Include="Cntryl.Fitz.Core" Version="4.7.4" />
+    <PackageVersion Include="Cntryl.Fitz.Extensions" Version="4.7.4" />
     <PackageVersion Include="coverlet.MTP" Version="10.1.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" />
